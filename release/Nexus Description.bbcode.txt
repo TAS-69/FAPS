@@ -9,7 +9,7 @@
 
 I made FAPS (Framework for Animation and Posing Systems) so that any animation you can find or make can be played on the characters of CD. Import a file, pick who plays each part, press Play. On top of that there is a full Studio for putting several characters, sounds, outfit changes, facial expressions and holds on one timeline, and sharing the result as a single pack file that anyone with FAPS can install.
 
-Holds are the part I am proudest of. A hand on a wrist, palms together, a hand on a hip: FAPS solves them on its own simulated skeletons, with real joint limits and gravity, and then puts the game's characters in that pose exactly. So the hand stays on the wrist, whatever the two bodies' sizes are.
+Holds are the part that took the most time and effort by far. A hand on a wrist, palms together, a hand on a hip: FAPS solves them on its own simulated skeletons, with real joint limits and gravity, and then puts the game's characters in that pose exactly. So the hand stays on the wrist, whatever the two bodies' sizes are.
 
 The full guide, with simple and advanced pages for every feature and the SDK, is on the [url=https://github.com/TAS-69/FAPS/wiki][b]GitHub wiki[/b][/url].
 

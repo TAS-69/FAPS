@@ -14,9 +14,10 @@ glTF file, pick who plays each part, and press Play. On top of that there is a f
 characters, sounds, outfit changes, facial expressions and holds on one timeline, and sharing the result as a single
 pack file that other players can install.
 
-Holds are the part I am proudest of. A hand on a wrist, palms together, a hand on a hip: FAPS solves them on its own
-simulated skeletons, with real joint limits and gravity, and then puts the game's characters in that pose exactly. So
-the hand stays on the wrist, whatever the two bodies' sizes are. Holds that actually hold, basically.
+Holds are the part that took the most time and effort by far. A hand on a wrist, palms together, a hand on a hip: FAPS
+solves them on its own simulated skeletons, with real joint limits and gravity, and then puts the game's characters in
+that pose exactly. So the hand stays on the wrist, whatever the two bodies' sizes are. Holds that actually hold,
+basically.
 
 The full guide, with simple and advanced pages for every feature and the SDK, is in the
 **[wiki](https://github.com/TAS-69/FAPS/wiki)**.
