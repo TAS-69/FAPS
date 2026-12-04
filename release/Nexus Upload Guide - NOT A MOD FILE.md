@@ -64,10 +64,13 @@ requirements; they are optional and described as such on the page.
 
 ## Licence and credits text
 
-- `Nexus License.bbcode.txt`: the full licence, for the description's licence section or Author notes. It has the 0BSD
-  text in full and every third-party licence in full, in spoilers, read from the package's own NOTICE files.
-- `Nexus Credits.bbcode.txt`: the open-source code F.A.P.S uses or repurposes, for the File credits field. Mods visible
-  in screenshots are not credited: none of their assets are in F.A.P.S.
+Only the description takes BBCode; these two are plain text.
+
+- `Nexus License.txt`: the licence, for the permissions / Author notes field. The part above "FULL LICENCE TEXTS" stands
+  on its own; below it are the 0BSD text and every third-party licence in full, read from the package's NOTICE files. If
+  the field is too short for all of it, stop at that line: the full texts are in the package anyway.
+- `Nexus Credits.txt`: the open-source code F.A.P.S uses or repurposes, for the File credits field. Mods visible in
+  screenshots are not credited: none of their assets are in F.A.P.S.
 
 ## Permissions
 

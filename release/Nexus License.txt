@@ -1,18 +1,40 @@
-[size=4][color=#F75C7C][b]Licence[/b][/color][/size]
+LICENCE
 
-My own F.A.P.S code is released under the [b]Zero-Clause BSD licence (0BSD)[/b]. That covers everything I wrote for F.A.P.S: the code in FAPS.asi, the SDK (faps.h and its three examples), the build scripts and tools, and the documentation and wiki. The source is on [url=https://github.com/TAS-69/FAPS]GitHub[/url].
+My own F.A.P.S code is released under the Zero-Clause BSD licence (0BSD). That covers everything I wrote for F.A.P.S: the code in FAPS.asi, the SDK (faps.h and its three examples), the build scripts and tools, and the documentation and wiki. The source is on GitHub: https://github.com/TAS-69/FAPS
 
-[b]In short:[/b]
-[list]
-[*]Use, copy, change and share it, in your own mods too: [b]allowed[/b], no need to ask.[/*]
-[*]Reupload, convert and port it: [b]allowed[/b].[/*]
-[*]Use it in paid mods or mods earning Donation Points: [b]allowed[/b].[/*]
-[*]Credit: [b]welcome, but not required[/b].[/*]
-[*]Keep the third-party notices below with any part of F.A.P.S that includes their code.[/*]
-[/list]
+In short:
+- Use, copy, change and share it, in your own mods too: allowed, no need to ask.
+- Reupload, convert and port it: allowed.
+- Use it in paid mods or mods earning Donation Points: allowed.
+- Credit: welcome, but not required.
+- Keep the third-party notices below with any part of F.A.P.S that includes their code.
 
-[b]The full text:[/b]
-[code]Zero-Clause BSD
+What the licence does not cover:
+- Third-party code built into F.A.P.S keeps its own licence (listed below). Every notice is in the package as a NOTICE file.
+- Crimson Desert, its characters and its files belong to Pearl Abyss. F.A.P.S includes none of them.
+- Animations, sounds and packs you import, make or share keep their own rights. Please only share packs whose contents you are allowed to share.
+
+Third-party code in F.A.P.S, and its licence:
+- MinHook by Tsuda Kageyu, with the Hacker Disassembler Engine by Vyacheslav Patkov: BSD 2-Clause. In F.A.P.S: hooks the game's functions. https://github.com/TsudaKageyu/minhook
+- ufbx by Samuli Raivio: MIT, or public domain (Unlicense), whichever you prefer. In F.A.P.S: reads FBX animations. https://github.com/ufbx/ufbx
+- cgltf by Johannes Kuhlmann: MIT. In F.A.P.S: reads glTF and GLB animations. https://github.com/jkuhlmann/cgltf
+- Dear ImGui by Omar Cornut: MIT. In F.A.P.S: draws every F.A.P.S window (its built-in fallback font, ProggyClean by Tristan Grimmer, is MIT too). https://github.com/ocornut/imgui
+- World Builder by Moon-yungg: MIT. In F.A.P.S: the game's camera, scene node and lens layout, which the free camera is built on. https://github.com/Moon-yungg/crimson-desert-world-builder
+- Trinity by XeTrinityz: MIT. In F.A.P.S: the DirectX 12 overlay and controller hooks F.A.P.S draws its windows through. https://github.com/XeTrinityz/Trinity
+- Master Looter by Seth (shin234 on Nexus): MIT. In F.A.P.S: the adaptation of that overlay that F.A.P.S's overlay was carried through. https://www.nexusmods.com/crimsondesert/mods/3402
+- ModActivator by the ModActivator contributors (Alzucard): MIT-0. In F.A.P.S: the overlay's keyboard, mouse and controller input layer. https://github.com/Alzucard/ModActivator
+- My own earlier code (the first FAPS, Kliffhanger and Hex Appeal) by TASx69: Zero-Clause BSD. In F.A.P.S: the game layouts, archive reader and camera route these mods share. https://github.com/TAS-69/FAPS
+
+-TASx69
+
+
+------------------------------------------------------------
+FULL LICENCE TEXTS
+------------------------------------------------------------
+
+F.A.P.S (Zero-Clause BSD)
+
+Zero-Clause BSD
 
 Copyright (C) 2026 TASx69
 
@@ -25,22 +47,14 @@ AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
 INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
 LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
 OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
-PERFORMANCE OF THIS SOFTWARE.[/code]
+PERFORMANCE OF THIS SOFTWARE.
 
-[size=4][color=#F75C7C][b]What the licence does not cover[/b][/color][/size]
+------------------------------------------------------------
+MinHook by Tsuda Kageyu, with the Hacker Disassembler Engine by Vyacheslav Patkov: BSD 2-Clause
+In the package: NOTICE-MinHook.txt
+------------------------------------------------------------
 
-[list]
-[*][b]Third-party code[/b] built into F.A.P.S keeps its own licence, listed in full below. Every notice is also in the package as a NOTICE file.[/*]
-[*][b]Crimson Desert[/b], its characters and its files belong to Pearl Abyss. F.A.P.S includes none of them.[/*]
-[*][b]Animations, sounds and packs[/b] you import, make or share keep their own rights. Please only share packs whose contents you are allowed to share.[/*]
-[/list]
-
-[size=4][color=#F75C7C][b]Third-party licences[/b][/color][/size]
-
-The open-source code F.A.P.S uses or builds on. Their terms stay in force for their parts; each full text is in its spoiler and in the package under the file name given.
-
-[url=https://github.com/TsudaKageyu/minhook][b][color=#FFCD5C]MinHook[/color][/b][/url] by [url=https://github.com/TsudaKageyu][color=#FF9E9A]Tsuda Kageyu[/color][/url], with the Hacker Disassembler Engine by Vyacheslav Patkov - [b]BSD 2-Clause[/b]. Used for: hooks the game's functions. In the package: [i]NOTICE-MinHook.txt[/i]
-[spoiler][code]MinHook - The Minimalistic API Hooking Library for x64/x86
+MinHook - The Minimalistic API Hooking Library for x64/x86
 Copyright (C) 2009-2017 Tsuda Kageyu.
 All rights reserved.
 
@@ -120,10 +134,14 @@ PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
 PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
 LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.[/code][/spoiler]
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-[url=https://github.com/ufbx/ufbx][b][color=#FFCD5C]ufbx[/color][/b][/url] by [url=https://github.com/bqqbarbhg][color=#FF9E9A]Samuli Raivio[/color][/url] - [b]MIT, or public domain (Unlicense), whichever you prefer[/b]. Used for: reads FBX files. In the package: [i]NOTICE-ufbx.txt[/i]
-[spoiler][code]------------------------------------------------------------------------------
+------------------------------------------------------------
+ufbx by Samuli Raivio: MIT, or public domain (Unlicense), whichever you prefer
+In the package: NOTICE-ufbx.txt
+------------------------------------------------------------
+
+------------------------------------------------------------------------------
 This software is available under 2 licenses -- choose whichever you prefer.
 ------------------------------------------------------------------------------
 ALTERNATIVE A - MIT License
@@ -161,19 +179,27 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
 ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-----------------------------------------[/code][/spoiler]
+----------------------------------------
 
-[url=https://github.com/jkuhlmann/cgltf][b][color=#FFCD5C]cgltf[/color][/b][/url] by [url=https://github.com/jkuhlmann][color=#FF9E9A]Johannes Kuhlmann[/color][/url] - [b]MIT[/b]. Used for: reads glTF and GLB files. In the package: [i]NOTICE-cgltf.txt[/i]
-[spoiler][code]Copyright (c) 2018-2021 Johannes Kuhlmann
+------------------------------------------------------------
+cgltf by Johannes Kuhlmann: MIT
+In the package: NOTICE-cgltf.txt
+------------------------------------------------------------
+
+Copyright (c) 2018-2021 Johannes Kuhlmann
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.[/code][/spoiler]
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-[url=https://github.com/ocornut/imgui][b][color=#FFCD5C]Dear ImGui[/color][/b][/url] by [url=https://github.com/ocornut][color=#FF9E9A]Omar Cornut[/color][/url] - [b]MIT[/b]. Used for: draws the windows (its built-in fallback font, ProggyClean by Tristan Grimmer, is MIT too). In the package: [i]NOTICE-IMGUI-LICENSE.txt[/i]
-[spoiler][code]The MIT License (MIT)
+------------------------------------------------------------
+Dear ImGui by Omar Cornut: MIT
+In the package: NOTICE-IMGUI-LICENSE.txt
+------------------------------------------------------------
+
+The MIT License (MIT)
 
 Copyright (c) 2014-2024 Omar Cornut
 
@@ -193,10 +219,14 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.[/code][/spoiler]
+SOFTWARE.
 
-[url=https://github.com/Moon-yungg/crimson-desert-world-builder][b][color=#FFCD5C]World Builder[/color][/b][/url] by [url=https://github.com/Moon-yungg][color=#FF9E9A]Moon-yungg[/color][/url] - [b]MIT[/b]. Used for: the game's camera, scene node and lens layout (free camera). In the package: [i]NOTICE-World-Builder.txt[/i]
-[spoiler][code]MIT License
+------------------------------------------------------------
+World Builder by Moon-yungg: MIT
+In the package: NOTICE-World-Builder.txt
+------------------------------------------------------------
+
+MIT License
 
 Copyright (c) 2026 Moon-yungg
 
@@ -216,10 +246,14 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.[/code][/spoiler]
+SOFTWARE.
 
-[url=https://github.com/XeTrinityz/Trinity][b][color=#FFCD5C]Trinity[/color][/b][/url] by [url=https://github.com/XeTrinityz][color=#FF9E9A]XeTrinityz[/color][/url] - [b]MIT[/b]. Used for: the DirectX 12 overlay and controller hooks. In the package: [i]NOTICE-OVERLAY-THIRD-PARTY.md[/i]
-[spoiler][code]MIT License
+------------------------------------------------------------
+Trinity by XeTrinityz: MIT
+In the package: NOTICE-OVERLAY-THIRD-PARTY.md
+------------------------------------------------------------
+
+MIT License
 
 Copyright (c) 2026 XeTrinityz
 
@@ -227,10 +261,14 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.[/code][/spoiler]
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-[url=https://www.nexusmods.com/crimsondesert/mods/3402][b][color=#FFCD5C]Master Looter[/color][/b][/url] by [url=https://www.nexusmods.com/profile/shin234][color=#FF9E9A]Seth[/color][/url] (shin234 on Nexus) - [b]MIT[/b]. Used for: the overlay adaptation F.A.P.S's overlay was carried through. In the package: [i]NOTICE-OVERLAY-LICENSE.txt[/i]
-[spoiler][code]MIT License
+------------------------------------------------------------
+Master Looter by Seth (shin234 on Nexus): MIT
+In the package: NOTICE-OVERLAY-LICENSE.txt
+------------------------------------------------------------
+
+MIT License
 
 Copyright (c) 2026 Seth
 
@@ -250,10 +288,14 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.[/code][/spoiler]
+SOFTWARE.
 
-[url=https://github.com/Alzucard/ModActivator][b][color=#FFCD5C]ModActivator[/color][/b][/url] by ModActivator contributors ([url=https://github.com/Alzucard][color=#FF9E9A]Alzucard[/color][/url]) - [b]MIT-0[/b]. Used for: the overlay's input layer. In the package: [i]NOTICE-ModActivator-MIT-0.txt[/i]
-[spoiler][code]MIT No Attribution License (MIT-0)
+------------------------------------------------------------
+ModActivator by the ModActivator contributors (Alzucard): MIT-0
+In the package: NOTICE-ModActivator-MIT-0.txt
+------------------------------------------------------------
+
+MIT No Attribution License (MIT-0)
 
 Copyright (c) 2026 ModActivator contributors
 
@@ -270,10 +312,14 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.[/code][/spoiler]
+SOFTWARE.
 
-My own earlier code, from the first [b][color=#FFCD5C]FAPS[/color][/b], [b][color=#FFCD5C]Kliffhanger[/color][/b] and [url=https://www.nexusmods.com/crimsondesert/mods/4279][b][color=#FFCD5C]Hex Appeal[/color][/b][/url], by [url=https://www.nexusmods.com/profile/TASx69][color=#FF9E9A]TASx69[/color][/url] - [b]Zero-Clause BSD[/b]. Used for: the game layouts, archive reader and camera route these mods share. In the package: [i]NOTICE-Game-Layout.txt[/i]
-[spoiler][code]Zero-Clause BSD
+------------------------------------------------------------
+My own earlier code (the first FAPS, Kliffhanger and Hex Appeal) by TASx69: Zero-Clause BSD
+In the package: NOTICE-Game-Layout.txt
+------------------------------------------------------------
+
+Zero-Clause BSD
 
 Copyright (C) 2026 TAS-69
 
@@ -286,6 +332,4 @@ AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
 INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
 LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
 OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
-PERFORMANCE OF THIS SOFTWARE.[/code][/spoiler]
-
--TASx69
+PERFORMANCE OF THIS SOFTWARE.

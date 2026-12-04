@@ -1,0 +1,20 @@
+CREDITS
+
+F.A.P.S is my own code, built on the open-source projects below. Thank you to everyone who made them and shared them openly. Each one keeps its own licence, and every notice is included in the package.
+
+Built into F.A.P.S:
+- MinHook by Tsuda Kageyu, with the Hacker Disassembler Engine by Vyacheslav Patkov: hooks the game's functions. BSD 2-Clause. https://github.com/TsudaKageyu/minhook
+- ufbx by Samuli Raivio: reads FBX animations. MIT, or public domain (Unlicense), whichever you prefer. https://github.com/ufbx/ufbx
+- cgltf by Johannes Kuhlmann: reads glTF and GLB animations. MIT. https://github.com/jkuhlmann/cgltf
+- Dear ImGui by Omar Cornut: draws every F.A.P.S window (its built-in fallback font, ProggyClean by Tristan Grimmer, is MIT too). MIT. https://github.com/ocornut/imgui
+
+Repurposed in F.A.P.S:
+- World Builder by Moon-yungg: the game's camera, scene node and lens layout, which the free camera is built on. MIT. https://github.com/Moon-yungg/crimson-desert-world-builder
+- Trinity by XeTrinityz: the DirectX 12 overlay and controller hooks F.A.P.S draws its windows through. MIT. https://github.com/XeTrinityz/Trinity
+- Master Looter by Seth (shin234 on Nexus): the adaptation of that overlay that F.A.P.S's overlay was carried through. MIT. https://www.nexusmods.com/crimsondesert/mods/3402
+- ModActivator by the ModActivator contributors (Alzucard): the overlay's keyboard, mouse and controller input layer. MIT-0. https://github.com/Alzucard/ModActivator
+
+My own earlier code:
+- The game layouts, archive reader and camera route are shared with the first FAPS, Kliffhanger and Hex Appeal (https://www.nexusmods.com/crimsondesert/mods/4279), all by TASx69. Zero-Clause BSD.
+
+-TASx69
