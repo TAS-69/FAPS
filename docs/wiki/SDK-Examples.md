@@ -1,6 +1,6 @@
 # SDK examples
 
-*For mod authors.* Three complete examples come in the package's `SDK` folder (and
+*For mod authors.* Three complete examples come in the separate SDK download (`FAPS-SDK-1.0.0.zip`) and the main download's `SDK` folder (and
 [in the repository](https://github.com/TAS-69/FAPS/tree/main/sdk/examples)). Build them into your own ASI. All are
 Zero-Clause BSD: copy them freely.
 

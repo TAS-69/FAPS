@@ -6,14 +6,21 @@ A preparation guide, not part of the mod. Nothing has been uploaded anywhere aut
 
 | File | Nexus category | Who needs it |
 | --- | --- | --- |
-| `build\FAPS-1.0.0.zip` | **Main files** | Everyone. It is the whole mod: `FAPS.asi`, `FAPS.ini`, README, CHANGELOG, LICENSE, the SDK (`faps.h` and three examples) and every third-party notice |
+| `build\FAPS-1.0.0.zip` | **Main files** | Everyone. It is the whole mod: `FAPS.asi`, `FAPS.ini`, README, CHANGELOG, LICENSE, the SDK (`SDK\include\faps.h`, three examples, its README) and every third-party notice |
+| `build\FAPS-SDK-1.0.0.zip` | **Optional files** | Mod authors only. `faps.h`, the three examples, a README and the 0BSD licence. Not a mod: no `mod.json`, nothing to install, and players do not need it |
 
-Use **1.0.0** as the file version and the mod version. The dev number (0.6.x) is never shown on Nexus.
+Use **1.0.0** as the file version for both, and as the mod version. The dev number (0.6.x) is never shown on Nexus.
+`python package.py --release` (or `build.cmd release`) writes both ZIPs.
 
-Suggested file description:
+Suggested file description for the main file:
 
 > The whole mod: import the ZIP in DMM and switch FAPS on under ASI Mods. F.A.P.S adds no animations by itself; it plays
-> what you import or install. The SDK for mod authors is in the SDK folder inside.
+> what you import or install. The SDK for mod authors is in the SDK folder inside, and as its own download.
+
+Suggested file description for the SDK:
+
+> For mod authors: the F.A.P.S SDK 2 (faps.h) and three example mods, plain C with nothing to link. This is NOT a mod
+> and players do not need it; it is the same SDK as in the main download's SDK folder. Zero-Clause BSD.
 
 The source does not need a separate download: it is on GitHub (https://github.com/TAS-69/FAPS).
 

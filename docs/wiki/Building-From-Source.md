@@ -19,19 +19,26 @@ From any prompt, in the repository's folder:
 | `build.cmd notests` | The same without the tests, for a quick look |
 | `build.cmd release` | Builds with the release number, runs every test, writes `build\FAPS-<release>.zip`. Refuses `notests` |
 
-`build.cmd` finds Visual Studio itself (`tools\vs.cmd`). `package.py` checks the number inside the ASI before writing
-the package, so a dev ASI can never end up in a release ZIP.
+Every build also writes the SDK on its own, `build\FAPS-SDK-<version>.zip`. `build.cmd` finds Visual Studio itself
+(`tools\vs.cmd`). `package.py` checks the number inside the ASI before writing the packages, so a dev ASI can never end
+up in a release ZIP.
 
-## The package
+## The packages
 
-| In the ZIP | |
+| In `FAPS-<version>.zip` (the mod) | |
 | --- | --- |
 | `mod.json` | DMM's description of the mod |
 | `FAPS\FAPS.asi` | The mod |
 | `FAPS\FAPS.ini` | The shipped defaults |
 | `FAPS\README.md`, `CHANGELOG.md`, `LICENSE.txt` | |
-| `FAPS\SDK\` | `faps.h` and the three examples |
+| `FAPS\SDK\` | The SDK: `README.md`, `include\faps.h` and `examples\` |
 | `FAPS\NOTICE-*` | Every third-party notice |
+
+| In `FAPS-SDK-<version>.zip` (for mod authors; not a mod) | |
+| --- | --- |
+| `FAPS-SDK\README.md`, `LICENSE.txt` | What it is, how to use it, Zero-Clause BSD |
+| `FAPS-SDK\include\faps.h` | The SDK |
+| `FAPS-SDK\examples\` | `register_action.c`, `own_trigger_button.c`, `live_hold.c` |
 
 ## Tests
 

@@ -44,10 +44,12 @@ def main() -> None:
         f"{FOLDER}/README.md": ROOT / "README.md",
         f"{FOLDER}/CHANGELOG.md": ROOT / "CHANGELOG.md",
         f"{FOLDER}/LICENSE.txt": ROOT / "LICENSE",
-        f"{FOLDER}/SDK/faps.h": ROOT / "sdk" / "include" / "faps.h",
-        f"{FOLDER}/SDK/register_action.c": ROOT / "sdk" / "examples" / "register_action.c",
-        f"{FOLDER}/SDK/own_trigger_button.c": ROOT / "sdk" / "examples" / "own_trigger_button.c",
-        f"{FOLDER}/SDK/live_hold.c": ROOT / "sdk" / "examples" / "live_hold.c",
+        # The same layout as the SDK package, so the examples' "../include/faps.h" finds the header.
+        f"{FOLDER}/SDK/README.md": ROOT / "sdk" / "README.md",
+        f"{FOLDER}/SDK/include/faps.h": ROOT / "sdk" / "include" / "faps.h",
+        f"{FOLDER}/SDK/examples/register_action.c": ROOT / "sdk" / "examples" / "register_action.c",
+        f"{FOLDER}/SDK/examples/own_trigger_button.c": ROOT / "sdk" / "examples" / "own_trigger_button.c",
+        f"{FOLDER}/SDK/examples/live_hold.c": ROOT / "sdk" / "examples" / "live_hold.c",
         f"{FOLDER}/NOTICE-Game-Layout.txt": ROOT / "NOTICE-Game-Layout.txt",
         f"{FOLDER}/NOTICE-World-Builder.txt": ROOT / "NOTICE-World-Builder.txt",
         f"{FOLDER}/NOTICE-MinHook.txt": ROOT / "vendor" / "minhook" / "LICENSE.txt",
@@ -60,9 +62,27 @@ def main() -> None:
     if missing:
         raise SystemExit("Missing from the package: " + ", ".join(missing))
 
-    output = ROOT / "build" / f"FAPS-{version}.zip"
+    write(ROOT / "build" / f"FAPS-{version}.zip", files, {"mod.json": json.dumps(info, indent=2) + "\n"})
+
+    # The SDK on its own, for mod authors: not a mod (no mod.json), so DMM never takes it for one.
+    sdk = {
+        "FAPS-SDK/README.md": ROOT / "sdk" / "README.md",
+        "FAPS-SDK/LICENSE.txt": ROOT / "LICENSE",
+        "FAPS-SDK/include/faps.h": ROOT / "sdk" / "include" / "faps.h",
+        "FAPS-SDK/examples/register_action.c": ROOT / "sdk" / "examples" / "register_action.c",
+        "FAPS-SDK/examples/own_trigger_button.c": ROOT / "sdk" / "examples" / "own_trigger_button.c",
+        "FAPS-SDK/examples/live_hold.c": ROOT / "sdk" / "examples" / "live_hold.c",
+    }
+    write(ROOT / "build" / f"FAPS-SDK-{version}.zip", sdk, {})
+
+
+def write(output: Path, files: dict, extra: dict) -> None:
+    missing = [str(source) for source in files.values() if not source.is_file()]
+    if missing:
+        raise SystemExit("Missing from the package: " + ", ".join(missing))
     with ZipFile(output, "w", ZIP_DEFLATED) as archive:
-        archive.writestr("mod.json", json.dumps(info, indent=2) + "\n")
+        for name, content in extra.items():
+            archive.writestr(name, content)
         for name, source in files.items():
             archive.write(source, name)
     with ZipFile(output) as archive:

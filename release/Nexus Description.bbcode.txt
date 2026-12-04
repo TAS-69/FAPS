@@ -84,7 +84,7 @@ Although not every animation, rig and mod combination has been tested, the [url=
 
 [size=4][color=#F75C7C][b]For mod authors[/b][/color][/size]
 
-Almost everything the windows do, another mod can do through the SDK in the package's SDK folder: faps.h and three examples. It is plain C with nothing to link, and mods built against an older SDK keep working. See the [url=https://github.com/TAS-69/FAPS/wiki/SDK-Quick-Start]SDK quick start[/url] and the [url=https://github.com/TAS-69/FAPS/wiki/SDK-Reference]full reference[/url].
+Almost everything the windows do, another mod can do through the SDK: faps.h and three examples, in the main download's SDK folder and as a separate [b]F.A.P.S SDK[/b] download under Optional files. It is plain C with nothing to link, and mods built against an older SDK keep working. See the [url=https://github.com/TAS-69/FAPS/wiki/SDK-Quick-Start]SDK quick start[/url] and the [url=https://github.com/TAS-69/FAPS/wiki/SDK-Reference]full reference[/url].
 
 [size=4][color=#F75C7C][b]Source, licence and credits[/b][/color][/size]
 
