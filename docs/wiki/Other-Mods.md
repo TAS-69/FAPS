@@ -1,0 +1,70 @@
+# Other mods
+
+*Simple guide*
+
+FAPS needs no other mod besides DMM. These are the ones it knows and works with; Settings > Advanced > **Other mods**
+says which are loaded, and `FAPS.log` lists them once at startup under `[compat]`.
+
+![Other mods in Settings](images/10-other-mods.jpg)
+
+Nothing from any of these mods is included in FAPS or copied into it. Install each from its own page.
+
+## Two Reasons Body Physics
+
+[Two Reasons Body Physics](https://www.nexusmods.com/crimsondesert/mods/3636) by AlexeySova (`BodyPhysics.asi`).
+
+FAPS writes only the standard skeleton's joints, its root and the face, never a spring bone, and it poses each
+character before the step Two Reasons springs from. So breasts, buttocks and thighs keep moving with FAPS's poses,
+holds and hangs included, exactly as they do with the game's own animations.
+
+Settings > Advanced > Other mods says one of:
+
+- **loaded** - it springs from the pose FAPS gives each character, holds and all;
+- **loaded, but not a Two Reasons version FAPS knows** - FAPS still never writes its bones;
+- **in the game's folder but not loaded** - enable it in DMM and restart;
+- **not installed (optional)**.
+
+## Instant Surgery (and its remake)
+
+[Instant Surgery](https://www.nexusmods.com/crimsondesert/mods/3660) by AlexeySova. Bodies it reshapes are measured from
+their drawn bones at the start of every scene, so hands closing round a thicker thigh open to fit it and hands on a
+fuller chest rest on its surface. See [Bodies](Bodies).
+
+## Hex Appeal
+
+My own witch body and wardrobe mod. With it installed:
+
+- its witches' bodies (shaped through Instant Surgery) are measured as above;
+- its outfit and body actions are offered on pack timelines: **Change outfit**, **Change an outfit option**, **Hide the
+  outfit**, **Hide underwear** (see [Actions](Actions#hex-appeals-actions));
+- FAPS's own **Hide the outfit** and **Hide underwear** go through Hex Appeal for its witches.
+
+## Witching Hour
+
+Its summoned witches can be cast in any role, like anyone else nearby.
+
+Two things to know:
+
+- Please do not dismiss a witch (Witching Hour's numpad keys) while she is in a playing scene. Stop the scene first.
+- Witching Hour uses numpad 0 to 9; FAPS stays on numpad Enter, \*, -, + and /. If you change FAPS's keys, keep them off
+  the digits.
+
+## Kliffhanger
+
+Works alongside. FAPS, Hex Appeal and Kliffhanger share the same overlay code and take turns drawing, in either loading
+order.
+
+## ReShade
+
+When ReShade is loaded, FAPS draws through ReShade's own events by default (`UseReShadeEvents=1` in
+[Settings files](Settings-Files)), so its windows sit on top of ReShade's effects.
+
+## Outfit mods without an API
+
+Live Transmog and Pywel Wardrobe offer no way for another mod to call them, so FAPS cannot hand them its outfit actions.
+If one of them adds an API, it can take FAPS's actions with `register_handler`.
+
+## Mods using FAPS
+
+Any mod can use FAPS through its SDK: play packs, press triggers, add holds and expressions, register actions. If you
+make one, see [SDK quick start](SDK-Quick-Start).

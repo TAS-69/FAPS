@@ -1,0 +1,67 @@
+{
+ "format": 1,
+ "id": "5d0c7a2e9b1f4e63a8c4d2b7e6f1a093",
+ "name": "Hold lift",
+ "author": "",
+ "about": "Test: a face-down body, one ankle lifted over the back.",
+ "version": "1.0",
+ "repeat": false,
+ "ending": "start",
+ "roles": [
+  {
+   "name": "Lifter",
+   "x": 0,
+   "z": 0,
+   "yaw": 0
+  },
+  {
+   "name": "Lying",
+   "x": -0.93,
+   "z": -0.5,
+   "yaw": -90
+  }
+ ],
+ "clips": [
+  {
+   "role": 0,
+   "motion": "lift.motion",
+   "name": "Lift over",
+   "start": 0,
+   "length": 9,
+   "speed": 1,
+   "blendIn": 0.4,
+   "blendOut": 0.4
+  },
+  {
+   "role": 1,
+   "motion": "lie.motion",
+   "name": "Lie face down",
+   "start": 0,
+   "length": 9,
+   "speed": 1,
+   "blendIn": 0.4,
+   "blendOut": 0.4
+  }
+ ],
+ "sounds": [],
+ "events": [],
+ "sections": [],
+ "locks": [
+  {
+   "role": 0,
+   "part": "r_hand",
+   "other": 1,
+   "otherPart": "l_ankle",
+   "start": 0.8,
+   "length": 7.6,
+   "blendIn": 0.6,
+   "blendOut": 0.6,
+   "mover": "second",
+   "gap": 0,
+   "spacing": 0,
+   "strength": 1,
+   "give": 1,
+   "label": "Ankle lifted"
+  }
+ ]
+}

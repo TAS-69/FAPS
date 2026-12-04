@@ -1,0 +1,2890 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
+#include "stage.h"
+
+#include "actions.h"
+#include "addresses.h"
+#include "config.h"
+#include "pose.h"
+#include "sound.h"
+#include "triggers.h"
+#include "../core/archive.h"
+#include "../core/motion.h"
+#include "../core/sim.h"
+#include "../overlay/core/log.h"
+
+#include <DirectXMath.h>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <map>
+#include <mutex>
+#include <thread>
+
+namespace faps::stage {
+namespace {
+using namespace DirectX;
+
+double (*testClock)() = nullptr;
+
+double clockSeconds() {
+    if (testClock) return testClock();
+    static const double frequency = [] {
+        LARGE_INTEGER v;
+        QueryPerformanceFrequency(&v);
+        return double(v.QuadPart);
+    }();
+    LARGE_INTEGER v;
+    QueryPerformanceCounter(&v);
+    return double(v.QuadPart) / frequency;
+}
+
+XMVECTOR load(const Quat& q) { return XMVectorSet(q[0], q[1], q[2], q[3]); }
+XMVECTOR load(const Vec3& v) { return XMVectorSet(v[0], v[1], v[2], 0.f); }
+Quat storeQuat(FXMVECTOR q) {
+    XMFLOAT4 v;
+    XMStoreFloat4(&v, XMQuaternionNormalize(q));
+    return {v.x, v.y, v.z, v.w};
+}
+Vec3 storeVec(FXMVECTOR q) {
+    XMFLOAT3 v;
+    XMStoreFloat3(&v, q);
+    return {v.x, v.y, v.z};
+}
+
+struct Performer {
+    Cast cast;
+    std::shared_ptr<const Binding> binding;
+    std::unique_ptr<Fit> fit;
+    int measureIn = 0;
+    std::string refused;  // why the build was last refused, as logged
+    RoleSample sample;
+    bool sampled = false;
+    Placement home;        // where they stood before the scene
+    bool moved = false, held = false;
+    Fit::Output shown, from;  // last output, and the one a jump blends from
+    bool hasShown = false;
+    double blendFrom = -1.;
+    float blendSeconds = .3f, blendEase = 1.f;  // the blend under way: how long, and its curve
+    std::uint64_t lostAt = 0, waitingSince = 0;
+    float nearX = 0.f, nearZ = 0.f;  // How far this character has come to meet a shorter reach, scene metres.
+    float lockX = 0.f, lockZ = 0.f;  // How far locks have brought them, scene metres.
+    bool walked = false;   // stayed where the animation ended: not taken back home
+    std::array<bool, 2> lockedArm{};  // An arm a lock drives this moment, which partners' contacts leave alone.
+    Fit::Output unlocked;   // this moment's pose before any hold took it over
+    std::array<Fit::LimbState, 4> animLimbs{};  // diagnostics: its limbs as the animation alone has them this frame
+    float lockShare = 0.f;  // how far this moment's holds have it, 0 to 1
+    // Last frame's held pose and the animated pose under it: this frame's holds start from there, so they go on from
+    // where they were instead of finding a new answer - a knee bent the other way, a body on the other side - each frame.
+    Fit::Output heldBefore, unlockedBefore;
+    // The frame before that, so a start that swings one way and back on alternate frames is evened out.
+    Fit::Output heldEarlier, unlockedEarlier;
+    // What the holds do to each joint, on a spring: the held pose eases from one frame's answer to the next and never
+    // jumps; a last exact pass then closes what the easing left, so the hold stays welded.
+    struct Smooth {
+        bool have = false;
+        double at = 0.;
+        std::vector<XMFLOAT3> turn, spin;
+        XMFLOAT3 rootTurn{}, rootSpin{}, move{}, speed{};
+    } smooth;
+    // Its weight: how far its holds have lifted the lowest of it off where the animation has it on the floor (last
+    // frame), and its body swinging about the pivot its holds hang it from, on a lightly damped spring - it sways.
+    float animLowest = 0.f, lift = 0.f;
+    struct Hang {
+        bool have = false;
+        double at = 0.;
+        XMFLOAT3 turn{}, spin{};
+    } hang;
+    // The simulated skeleton (core/sim.h): this character's body there while holds join them to others, the fit it was
+    // built from, and whether this frame's pose - and last frame's - is the simulated body's.
+    SimBody sim;
+    const Fit* simFit = nullptr;
+    bool simulated = false, wasSimulated = false;
+    float simLetGo = 0.f;  // seconds since its last hold let go of it, while it falls or comes back to its animation
+    float simDrift = 0.f;  // how far the simulated body is from its animation (its furthest joint), metres
+    int simStuck = 0;      // frames running its holds, fully on, have been left apart or its grips turned
+    // The holds (by number) fully on when its body last started again for being stuck. While those same holds stay on,
+    // it is not started again: a hold its joints cannot close at all is left as close as they let it come, rather than
+    // the body snapping back to its animation every few frames.
+    std::vector<std::size_t> simRestartedFor;
+    bool simToldUnreachable = false;
+};
+
+struct Scene {
+    std::shared_ptr<const Pack> pack;
+    std::shared_ptr<const std::filesystem::path> folder;
+    Motions motions;
+    Timeline timeline;
+    std::vector<Performer> people;
+    bool anchored = false;
+    Vec3 anchor{};
+    float anchorYaw = 0.f;
+    double last = 0.;
+    bool scrubbed = false;
+    std::map<std::size_t, bool> sounding;
+    std::string message;
+    float sharedScale = 1.f;
+    unsigned serial = 0, triggers = 0;
+    std::vector<float> lockGaps;
+    // Diagnostics: for each held pair this tick, the joints and where the scene meant them to be in the world.
+    struct HoldProbe {
+        std::uintptr_t actorA, actorB;
+        int boneA, boneB;
+        Vec3 meantA, meantB;
+        float meantGap;
+        // The held body's hips and the two joints above the held one, where meant, for finding where drawn departs.
+        std::array<int, 3> chain{-1, -1, -1};
+        std::array<Vec3, 3> chainMeant{};
+    };
+    std::vector<HoldProbe> holdProbes;
+    // Each lock's fusing, while it is on: where the held bone sits in the holding hand, and how it is turned there,
+    // fixed when the hold begins and kept to the end, so the held part neither slips nor turns in the hand.
+    struct Fused {
+        bool have = false;
+        XMFLOAT4 turn{0, 0, 0, 1};
+        // How the holder's hand turned at its wrist to take hold, against how the animation had it: the grip it keeps.
+        XMFLOAT4 wrist{0, 0, 0, 1};
+        XMFLOAT3 place{}, away{};
+        // Where the two meet - the holding hand's frame - followed on a spring, so it never jumps however the two
+        // bodies' reach changes between frames; both are then put on it exactly.
+        bool meeting = false;
+        double at = 0.;
+        XMFLOAT3 meet{}, speed{}, spin{};
+        XMFLOAT4 meetTurn{0, 0, 0, 1};
+    };
+    std::vector<Fused> fused;
+    // Each resting hold's side, while it is on: which way the held part lies from the holding part, in the holding
+    // part's own frame, taken when the hold begins. Found afresh each frame from where the held body last was, it swung
+    // with it and the held part rocked from one side of the hand to the other every frame.
+    struct Rested {
+        bool have = false;
+        XMFLOAT3 side{};
+    };
+    std::vector<Rested> rested;
+    int holdLogged = 0;
+    // Each hold on the simulated skeleton, fixed when it begins: the bone each part rides on and where on it, how the
+    // held bone sits in the hand, and how the holding hand turned at its wrist to take hold (-1 side: no hand closes).
+    struct SimGrip {
+        bool have = false;
+        int slotA = sPelvis, slotB = sPelvis, side = -1;
+        float radius = 0.f;
+        SimPoint pointA, pointB;
+        Quat turnB{0, 0, 0, 1}, wrist{0, 0, 0, 1};
+        bool turns = false;
+    };
+    std::vector<SimGrip> simGrips;
+    double simAt = -1.;
+    // Holds and faces added while the scene plays (the SDK), after the pack's own, each with its id.
+    std::vector<Lock> liveLocks;
+    std::vector<std::uint32_t> liveLockIds;
+    std::vector<Expression> liveFaces;
+    std::vector<std::uint32_t> liveFaceIds;
+    std::uint32_t nextLive = 1;
+    // What happened, for listeners, till the next tick takes it.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> events;
+    std::string simLine;  // diagnostics: this frame's solves
+};
+
+unsigned serials = 0;  // guarded by the lock
+std::mutex lock;  // guards the scene and the wishes; held briefly by both threads
+std::unique_ptr<Scene> scene;
+std::vector<std::unique_ptr<Scene>> leaving;  // Ended scenes, given back on the game's thread.
+// What ended scenes had happen and not yet told - a trigger pressed, holds letting go - in the frame they were stopped.
+std::vector<std::pair<std::uint32_t, std::uint32_t>> endedEvents;
+// A scene put aside: its untold events are kept to be told before it is heard to close.
+void retire(std::unique_ptr<Scene>& old) {
+    if (!old) return;
+    endedEvents.insert(endedEvents.end(), old->events.begin(), old->events.end());
+    old->events.clear();
+    leaving.push_back(std::move(old));
+}
+// Actions run on the game's thread with nothing held, since other mods may call back.
+struct Due { const std::string action, value, extra; std::uintptr_t actor; bool restore; };
+std::vector<Due> due;
+std::vector<Due> soon;  // runNow, from any thread
+std::atomic<bool> partnerContacts{true};
+std::atomic<float> audioOffset{0.f};
+
+std::uint64_t voiceId(std::size_t sound) { return 1000 + sound; }
+
+// ---- Placing -----------------------------------------------------------------------------
+
+struct Spot { float x, z, yaw; };  // scene space
+
+XMVECTOR sceneToWorld(const Scene& s, FXMVECTOR place) {
+    return XMVector3Rotate(place, XMQuaternionRotationAxis(XMVectorSet(0, 1, 0, 0), s.anchorYaw)) + load(s.anchor);
+}
+
+// Where the pack puts a character, and where they stand once they have come close enough to be reached.
+Spot authoredSpot(const Performer& p) { return {p.sample.x, p.sample.z, p.sample.yaw}; }
+Spot spotOf(const Performer& p) { return {p.sample.x + p.nearX + p.lockX, p.sample.z + p.nearZ + p.lockZ, p.sample.yaw}; }
+
+XMVECTOR modelToScene(const Performer& p, FXMVECTOR place) {
+    const auto spot = spotOf(p);
+    return XMVector3Rotate(place, XMQuaternionRotationAxis(XMVectorSet(0, 1, 0, 0), spot.yaw)) + XMVectorSet(spot.x, 0, spot.z, 0);
+}
+XMVECTOR sceneToModel(const Performer& p, FXMVECTOR place) {
+    const auto spot = spotOf(p);
+    return XMVector3Rotate(place - XMVectorSet(spot.x, 0, spot.z, 0), XMQuaternionRotationAxis(XMVectorSet(0, 1, 0, 0), -spot.yaw));
+}
+
+// The scene is laid out so its first character plays where they stand, facing the way they face.
+void anchor(Scene& s) {
+    if (s.anchored) return;
+    const auto first = std::find_if(s.people.begin(), s.people.end(), [](const Performer& p) { return p.cast.actor != 0; });
+    Placement place;
+    // Where the pack puts them depends on their build, so it waits until that is known.
+    if (first == s.people.end() || !first->fit || !first->fit->measured()) return;
+    if (!readPlacement(first->cast.actor, place)) {
+        static std::uint64_t said = 0;
+        if (GetTickCount64() - said > 10000) LOG("The first character's place in the world cannot be read.");
+        said = GetTickCount64();
+        return;
+    }
+    const auto& home = s.pack->roles[static_cast<std::size_t>(first - s.people.begin())];
+    const auto spot = first->sampled ? authoredSpot(*first) : Spot{home.x, home.z, XMConvertToRadians(home.yaw)};
+    for (auto& p : s.people) if (p.cast.actor && !p.moved) readPlacement(p.cast.actor, p.home);
+    s.anchorYaw = facingOf(place.rotation) - spot.yaw;
+    const auto offset = XMVector3Rotate(XMVectorSet(spot.x, 0, spot.z, 0), XMQuaternionRotationAxis(XMVectorSet(0, 1, 0, 0), s.anchorYaw));
+    s.anchor = storeVec(load(place.position) - offset);
+    s.anchored = true;
+}
+
+// ---- Solving -------------------------------------------------------------------------------
+
+const Motion* motionOf(Scene& s, const std::string& name) { return s.motions.get(name); }
+
+void sampleEveryone(Scene& s) {
+    const double now = s.timeline.time();
+    const auto motion = [&](const std::string& name) { return motionOf(s, name); };
+    // Characters animated together share one scale, the mean of theirs, so the distance between them stays right.
+    float scale = 0.f;
+    int counted = 0;
+    std::vector<std::vector<RoleLayer>> layers;
+    for (std::size_t i = 0; i < s.people.size(); ++i) {
+        layers.push_back(roleAt(*s.pack, static_cast<int>(i), now, motion));
+        auto& p = s.people[i];
+        for (const auto& layer : layers.back()) {
+            const auto* source = motion(layer.clip->motion);
+            if (!layer.clip->shared || !source || !p.fit || !p.fit->measured()) continue;
+            scale += p.fit->leg() / source->leg;
+            ++counted;
+        }
+    }
+    s.sharedScale = scale = counted && simSettings().sharedScale ? scale / counted : 1.f;
+    for (std::size_t i = 0; i < s.people.size(); ++i)
+        s.people[i].sampled = sampleRole(*s.pack, static_cast<int>(i), layers[i], scale, motion, s.people[i].sample);
+}
+
+bool ready(Performer& p) {
+    if (!p.cast.actor) return false;
+    std::shared_ptr<const Binding> binding;
+    std::vector<Matrix> locals;
+    if (!p.fit || p.measureIn-- <= 0) {
+        if (!actorBuild(p.cast.actor, binding, locals)) {
+            if (p.refused.empty() && p.waitingSince && GetTickCount64() - p.waitingSince > 2000) {
+                p.refused = "not drawn";
+                LOG("A character has not been drawn since they were chosen, so their build is not known.");
+            }
+            if (!p.waitingSince) p.waitingSince = GetTickCount64();
+            return false;
+        }
+        if (binding != p.binding) {
+            p.binding = binding;
+            p.fit = std::make_unique<Fit>(binding);
+        }
+        // The body's own fullness as drawn - widened by a shaping mod - and then the player's adjustment for them: the
+        // parts a hand closes round or rests on are as thick as they look, and a grip opens to fit them.
+        Girth drawnGirth;
+        const bool measured = simSettings().measureGirth && actorGirth(p.cast.actor, drawnGirth);
+        p.fit->girth(measured ? combined(drawnGirth, p.cast.girth) : p.cast.girth);
+        if (measured)
+            LOG("[cast] actor %llx drawn fuller than its skeleton by chest %.2f, waist %.2f, hips %.2f, thighs %.2f, arms %.2f, calves %.2f",
+                static_cast<unsigned long long>(p.cast.actor), drawnGirth.chest, drawnGirth.waist, drawnGirth.hips, drawnGirth.thighs, drawnGirth.arms,
+                drawnGirth.calves);
+        const bool good = p.fit->measure(locals);
+        if (!good && p.refused != p.fit->problem()) {
+            p.refused = p.fit->problem();
+            LOG("A character's build cannot be used: %s.", p.refused.c_str());
+        }
+        // A body is measured once a scene, unless asked again (a new character, a Body change): measured again from
+        // frames it is drawn in mid-step, its legs read a little differently each time, and every metre it has walked
+        // grows or shrinks with them - a leap every time.
+        p.measureIn = good ? std::numeric_limits<int>::max() : 20;
+        // Which skeleton the character has, and which of the standard joints it lacks, for the log.
+        if (good) {
+            std::string missing;
+            for (int slot = 0; slot < sFingers; ++slot)
+                if (!binding->has[static_cast<std::size_t>(slot)] || binding->at[static_cast<std::size_t>(slot)] < 0) missing += " " + std::to_string(slot);
+            LOG("[cast] actor %llx: skeleton %s, %zu bones, legs %.2f m, standard joints missing:%s", static_cast<unsigned long long>(p.cast.actor),
+                binding->rig->path.c_str(), binding->rig->bones.size(), p.fit->leg(), missing.empty() ? " none" : missing.c_str());
+        }
+    }
+    return p.fit && p.fit->measured();
+}
+
+// ---- Locks ---------------------------------------------------------------------------------------
+
+// The curve holds come in and let go along, as the settings have it.
+Expression::Ease holdEase() {
+    return static_cast<Expression::Ease>(std::clamp(static_cast<int>(std::lround(simSettings().holdEase)), 0, 4));
+}
+
+// A hold's coming in (0 to its strength) and its letting go (1 to 0), apart.
+void lockPhases(const Lock& hold, double now, float& in, float& out) {
+    const double into = now - hold.start, left = hold.start + hold.length - now;
+    const auto ease = [](double t) { return faps::ease(holdEase(), static_cast<float>(t)); };
+    in = hold.strength * (hold.blendIn > 0.f ? ease(into / hold.blendIn) : 1.f);
+    out = hold.blendOut > 0.f ? ease(left / hold.blendOut) : 1.f;
+}
+
+float lockWeight(const Lock& hold, double now) {
+    const double into = now - hold.start, left = hold.start + hold.length - now;
+    if (into < 0. || left < 0.) return 0.f;
+    const auto ease = [](double t) { return faps::ease(holdEase(), static_cast<float>(t)); };
+    float w = hold.strength;
+    if (hold.blendIn > 0.f) w *= ease(into / hold.blendIn);
+    if (hold.blendOut > 0.f) w *= ease(left / hold.blendOut);
+    return w;
+}
+
+// The joint a spot sits on or ends at, for diagnostics.
+int jointOfSpot(int spot) {
+    switch (spot) {
+    case spLHand: case spLWrist: return sLHand;
+    case spRHand: case spRWrist: return sRHand;
+    case spLAnkle: case spLFoot: return sLFoot;
+    case spRAnkle: case spRFoot: return sRFoot;
+    case spLKnee: case spLCalf: return sLCalf;
+    case spRKnee: case spRCalf: return sRCalf;
+    case spLElbow: case spLForearm: return sLForearm;
+    case spRElbow: case spRForearm: return sRForearm;
+    case spHead: return sHead;
+    case spNeck: return sNeck;
+    default: return sPelvis;
+    }
+}
+
+void startFromBefore(Performer& p);
+
+// The turn of a character's place in the scene.
+XMVECTOR yawTurn(const Performer& p) { return XMQuaternionRotationAxis(XMVectorSet(0, 1, 0, 0), spotOf(p).yaw); }
+
+// Parts a hand closes around rather than lies flat on.
+bool gripsAround(int spot) {
+    switch (spot) {
+    case spLWrist: case spRWrist: case spLForearm: case spRForearm: case spLUpperArm: case spRUpperArm: case spLElbow: case spRElbow:
+    case spLAnkle: case spRAnkle: case spLCalf: case spRCalf: case spLKnee: case spRKnee: case spLThigh: case spRThigh:
+    case spNeck: case spLHand: case spRHand:
+        return true;
+    default:
+        return false;
+    }
+}
+
+XMVECTOR turnVector(FXMVECTOR q);
+XMVECTOR turnOfVector(FXMVECTOR v);
+// The shortest turn taking one direction to another.
+XMVECTOR arc(FXMVECTOR from, FXMVECTOR to) {
+    const auto a = XMVector3Normalize(from), b = XMVector3Normalize(to);
+    const float d = XMVectorGetX(XMVector3Dot(a, b));
+    if (d < -.9999f) {
+        auto axis = XMVector3Cross(a, XMVectorSet(1, 0, 0, 0));
+        if (XMVectorGetX(XMVector3LengthSq(axis)) < 1e-6f) axis = XMVector3Cross(a, XMVectorSet(0, 0, 1, 0));
+        return XMQuaternionRotationAxis(XMVector3Normalize(axis), XM_PI);
+    }
+    return XMQuaternionNormalize(XMVectorSetW(XMVector3Cross(a, b), 1.f + d));
+}
+
+// The bone a hand fuses to when it holds a spot: the hand for a hand or wrist, the foot for a foot or ankle, the head
+// for the head or neck. -1 for the rest, which the hand rests on.
+int fusedSlot(int spot) {
+    switch (spot) {
+    case spLHand: case spLWrist: return sLHand;
+    case spRHand: case spRWrist: return sRHand;
+    case spLFoot: case spLAnkle: return sLFoot;
+    case spRFoot: case spRAnkle: return sRFoot;
+    case spHead: return sHead;
+    case spNeck: return sNeck;
+    default: return -1;
+    }
+}
+
+// The nearest points of two segments.
+void nearestPoints(FXMVECTOR a0, FXMVECTOR a1, FXMVECTOR b0, XMVECTOR b1, XMVECTOR& pa, XMVECTOR& pb) {
+    const auto d1 = a1 - a0, d2 = b1 - b0, r = a0 - b0;
+    const float a = XMVectorGetX(XMVector3Dot(d1, d1)), e = XMVectorGetX(XMVector3Dot(d2, d2)), f = XMVectorGetX(XMVector3Dot(d2, r));
+    float u = 0.f, t = 0.f;
+    if (a < 1e-8f && e < 1e-8f) { pa = a0; pb = b0; return; }
+    if (a < 1e-8f) t = std::clamp(f / e, 0.f, 1.f);
+    else {
+        const float c = XMVectorGetX(XMVector3Dot(d1, r));
+        if (e < 1e-8f) u = std::clamp(-c / a, 0.f, 1.f);
+        else {
+            const float bb = XMVectorGetX(XMVector3Dot(d1, d2)), denom = a * e - bb * bb;
+            u = denom > 1e-8f ? std::clamp((bb * f - c * e) / denom, 0.f, 1.f) : 0.f;
+            t = (bb * u + f) / e;
+            if (t < 0.f) { t = 0.f; u = std::clamp(-c / a, 0.f, 1.f); }
+            else if (t > 1.f) { t = 1.f; u = std::clamp((bb - c) / a, 0.f, 1.f); }
+        }
+    }
+    pa = a0 + d1 * u;
+    pb = b0 + d2 * t;
+}
+
+// Holds every lock of this moment. Each pass brings the parts together with whatever moves them; what an arm or a leg
+// cannot reach, the scene makes up by moving the character that reaches, slowly and no further than the lock allows.
+// The held body as a weighted body hanging from its holds, its held limbs within hard limits (Debug HeldBody=1, or
+// FAPS_HELD_BODY in the tests); otherwise held limbs are closed onto the hand exactly, as before.
+bool heldBody() {
+    static const bool on = std::getenv("FAPS_HELD_BODY") != nullptr || config::number(L"Debug", L"HeldBody", 0) != 0;
+    return on;
+}
+
+void holdLocks(Scene& s, float passed) {
+    for (auto& p : s.people) {
+        p.lockedArm = {};
+        p.lockShare = 0.f;
+    }
+    s.lockGaps.assign(s.pack->locks.size(), std::numeric_limits<float>::quiet_NaN());
+    const double now = s.timeline.time();
+    const auto up = XMVectorSet(0, 1, 0, 0);
+    struct Active { const Lock* lock; int a, b, first, second; float weight; };
+    std::vector<Active> active;
+    for (const auto& held : s.pack->locks) {
+        const float w = lockWeight(held, now);
+        const int a = spotIndex(held.part), b = spotIndex(held.otherPart);
+        if (w <= 1e-3f || a < 0 || b < 0 || held.role >= static_cast<int>(s.people.size()) || held.other >= static_cast<int>(s.people.size())) continue;
+        auto& first = s.people[static_cast<std::size_t>(held.role)];
+        auto& second = s.people[static_cast<std::size_t>(held.other)];
+        if (!first.sampled || !second.sampled || !first.fit || !second.fit || !first.fit->measured() || !second.fit->measured()) continue;
+        if (held.role == held.other && a == b) continue;
+        active.push_back({&held, a, b, held.role, held.other, w});
+        // Each hold is solved in full; the finished pose is then blended with the one without it, once, by the hold's
+        // weight - so a hold coming in or going out moves the body evenly, never in a rush.
+        for (auto* who : {&first, &second})
+            if (who->lockShare <= 0.f) {
+                who->fit->finish(who->unlocked);
+                who->fit->noteStart();
+                startFromBefore(*who);
+                who->lockShare = w;
+            } else who->lockShare = (std::max)(who->lockShare, w);
+        const bool firstMoves = held.mover == Lock::Mover::first || held.mover == Lock::Mover::both;
+        const bool secondMoves = held.mover == Lock::Mover::second || held.mover == Lock::Mover::both;
+        if (firstMoves && Fit::armOf(a) >= 0) first.lockedArm[static_cast<std::size_t>(Fit::armOf(a))] = true;
+        if (secondMoves && Fit::armOf(b) >= 0) second.lockedArm[static_cast<std::size_t>(Fit::armOf(b))] = true;
+    }
+    // Resting holds no longer on let go of their side.
+    if (s.rested.size() != s.pack->locks.size()) s.rested.assign(s.pack->locks.size(), {});
+    {
+        std::vector<bool> on(s.rested.size(), false);
+        for (const auto& x : active) on[static_cast<std::size_t>(x.lock - s.pack->locks.data())] = true;
+        for (std::size_t i = 0; i < on.size(); ++i) if (!on[i]) s.rested[i].have = false;
+    }
+    std::vector<XMVECTOR> pull(s.people.size(), XMVectorZero());
+    std::vector<float> total(s.people.size(), 0.f), reach(s.people.size(), 3.f);
+    // Where each lock wants its parts, both ways, in the scene.
+    const auto goals = [&](const Active& x, XMVECTOR& firstGoal, XMVECTOR& secondGoal, XMVECTOR& firstAt, XMVECTOR& secondAt) {
+        auto& p = s.people[static_cast<std::size_t>(x.first)];
+        auto& q = s.people[static_cast<std::size_t>(x.second)];
+        const auto ballA = p.fit->spot(x.a), ballB = q.fit->spot(x.b);
+        firstAt = modelToScene(p, load(ballA.centre));
+        secondAt = modelToScene(q, load(ballB.centre));
+        auto apart = firstAt - secondAt;
+        const auto facing = XMQuaternionRotationAxis(up, spotOf(q).yaw);
+        if (XMVectorGetX(XMVector3Length(apart)) < 1e-4f) apart = XMVector3Rotate(XMVectorSet(0, 0, -1, 0), facing);
+        auto direction = XMVector3Normalize(apart);
+        // The side the two meet on is kept from the hold's start, in the leading part's frame: it follows the holder,
+        // never the held body's own last place.
+        if (x.lock->mover != Lock::Mover::neither && x.first != x.second) {
+            const bool firstLeads = x.lock->mover != Lock::Mover::first;
+            const auto& lead = firstLeads ? p : q;
+            const int slot = jointOfSpot(firstLeads ? x.a : x.b);
+            if (slot >= 0 && lead.binding && lead.binding->bone[slot] >= 0) {
+                const auto leadTurn = XMQuaternionMultiply(load(lead.fit->frame(slot).turn), yawTurn(lead));
+                auto& kept = s.rested[static_cast<std::size_t>(x.lock - s.pack->locks.data())];
+                // Kept as the way from the held part to the leading one.
+                const auto fromHeld = firstLeads ? direction : XMVectorNegate(direction);
+                if (!kept.have) {
+                    XMStoreFloat3(&kept.side, XMVector3InverseRotate(fromHeld, leadTurn));
+                    kept.have = true;
+                }
+                const auto side = XMVector3Normalize(XMVector3Rotate(XMLoadFloat3(&kept.side), leadTurn));
+                direction = firstLeads ? side : XMVectorNegate(side);
+            }
+        }
+        const auto nudge = XMVector3Rotate(XMVectorSet(x.lock->x, x.lock->y, -x.lock->z, 0), facing);
+        // Surfaces meet: each part's own size, from its own body, and the gap asked for.
+        const float distance = ballA.radius + ballB.radius + x.lock->gap;
+        firstGoal = secondAt + direction * distance + nudge;
+        secondGoal = firstAt - direction * distance - nudge;
+    };
+    // A hand closing around a part holds it at one place only: in front of its palm, one palm and one part thick away.
+    // That place comes from the hand alone, so it never flips from one side of the hand to the other.
+    const auto handOf = [](const Active& x, bool firstLeads) {
+        const int spot = firstLeads ? x.a : x.b, held = firstLeads ? x.b : x.a;
+        const int side = spot == spLHand ? 0 : spot == spRHand ? 1 : -1;
+        return side >= 0 && gripsAround(held) ? side : -1;
+    };
+    const auto gripAt = [&](const Active& x, bool firstLeads, int side) {
+        auto& lead = s.people[static_cast<std::size_t>(firstLeads ? x.first : x.second)];
+        auto& follow = s.people[static_cast<std::size_t>(firstLeads ? x.second : x.first)];
+        const auto ball = follow.fit->spot(firstLeads ? x.b : x.a);
+        return modelToScene(lead, load(lead.fit->gripPoint(side, ball.radius + x.lock->gap)));
+    };
+    // Holds where a hand holds a hand, wrist, foot, ankle, head or neck are fused below; the rest are brought together here.
+    const auto fusable = [&](const Active& x) {
+        if (x.lock->mover == Lock::Mover::neither || x.first == x.second) return false;
+        const bool firstLeads = x.lock->mover != Lock::Mover::first;
+        const int leadSpot = firstLeads ? x.a : x.b, followSpot = firstLeads ? x.b : x.a;
+        return (leadSpot == spLHand || leadSpot == spRHand) && fusedSlot(followSpot) >= 0;
+    };
+    for (int pass = 0; pass < 4; ++pass)
+        for (const auto& x : active) {
+            if (fusable(x)) continue;
+            XMVECTOR firstGoal, secondGoal, firstAt, secondAt;
+            goals(x, firstGoal, secondGoal, firstAt, secondAt);
+            auto& p = s.people[static_cast<std::size_t>(x.first)];
+            auto& q = s.people[static_cast<std::size_t>(x.second)];
+            if (x.lock->mover == Lock::Mover::second && handOf(x, true) >= 0) secondGoal = gripAt(x, true, handOf(x, true));
+            if (x.lock->mover == Lock::Mover::first && handOf(x, false) >= 0) firstGoal = gripAt(x, false, handOf(x, false));
+            // Both reaching: the first goes half way, the second all of what is left; then each takes whatever the other
+            // could not, so a short arm on one side is made up by the other.
+            const bool both = x.lock->mover == Lock::Mover::both;
+            if (x.lock->mover == Lock::Mover::first || both)
+                p.fit->drive(x.a, storeVec(sceneToModel(p, XMVectorLerp(firstAt, firstGoal, both && pass == 0 ? .5f : 1.f))), 1.f, x.lock->give);
+            if (x.lock->mover == Lock::Mover::second || both) {
+                if (both) goals(x, firstGoal, secondGoal, firstAt, secondAt);
+                q.fit->drive(x.b, storeVec(sceneToModel(q, secondGoal)), 1.f, x.lock->give);
+            }
+        }
+    // Holds a hand rests in, or one body part rests on another, are carried with the closed hands' below.
+    // ---- Fused holds -------------------------------------------------------------------------------------------
+    // A hand that holds a hand, wrist, foot, ankle, head or neck is fused to it: the held bone sits in the closed hand at
+    // one place and one turn, fixed when the hold begins. Each frame the held body goes as far as its joints let it to
+    // the hand; what it cannot, the holder's arm and back take; and the last of it is closed exactly - the held bone
+    // put in the hand, the bodies moved if a limb cannot reach - so the two never come apart and the part never turns.
+    if (s.fused.size() != s.pack->locks.size()) s.fused.assign(s.pack->locks.size(), {});
+    struct Join { Performer* lead; Performer* follow; int side, hand, bone, spot; float give, gap; Scene::Fused* state; };
+    std::vector<Join> joins;
+    {
+        std::vector<bool> on(s.fused.size(), false);
+        for (const auto& x : active) {
+            if (!fusable(x)) continue;
+            const bool firstLeads = x.lock->mover != Lock::Mover::first;
+            auto& lead = s.people[static_cast<std::size_t>(firstLeads ? x.first : x.second)];
+            auto& follow = s.people[static_cast<std::size_t>(firstLeads ? x.second : x.first)];
+            const int leadSpot = firstLeads ? x.a : x.b, followSpot = firstLeads ? x.b : x.a;
+            const int side = leadSpot == spRHand ? 1 : 0, hand = side ? sRHand : sLHand, bone = fusedSlot(followSpot);
+            if (!lead.binding || !follow.binding || lead.binding->bone[hand] < 0 || follow.binding->bone[bone] < 0) continue;
+            const auto index = static_cast<std::size_t>(x.lock - s.pack->locks.data());
+            on[index] = true;
+            joins.push_back({&lead, &follow, side, hand, bone, followSpot, x.lock->give, x.lock->gap, &s.fused[index]});
+        }
+        for (std::size_t i = 0; i < on.size(); ++i) if (!on[i]) s.fused[i].have = false;
+    }
+    const auto sceneTurn = [](const Performer& p, const Fit::Frame& f) { return XMQuaternionMultiply(load(f.turn), yawTurn(p)); };
+    static const bool fuseTrace = std::getenv("FAPS_FUSE_TRACE") != nullptr;
+    const auto trace = [&](const char* step) {
+        if (!fuseTrace || joins.empty()) return;
+        const auto& j = joins[0];
+        const auto hips = modelToScene(*j.follow, load(j.follow->fit->place(sPelvis)));
+        const auto hand = modelToScene(*j.lead, load(j.lead->fit->place(j.hand)));
+        const auto bone = modelToScene(*j.follow, load(j.follow->fit->place(j.bone)));
+        const int limb = j.bone == sLFoot ? 2 : j.bone == sRFoot ? 3 : j.bone == sLHand ? 0 : j.bone == sRHand ? 1 : -1;
+        const auto state = limb >= 0 ? j.follow->fit->limbState(limb) : Fit::LimbState{};
+        std::printf("    fuse %.3f %-12s her hips %.2f %.2f %.2f | his hand %.2f %.2f %.2f | her bone %.2f %.2f %.2f | limb range %.2f bend %.0f twist %.0f (anim %.0f)\n",
+                    s.timeline.time(), step, XMVectorGetX(hips), XMVectorGetY(hips), XMVectorGetZ(hips), XMVectorGetX(hand), XMVectorGetY(hand),
+                    XMVectorGetZ(hand), XMVectorGetX(bone), XMVectorGetY(bone), XMVectorGetZ(bone), state.range, state.bend, state.twist,
+                    limb >= 0 ? j.follow->animLimbs[static_cast<std::size_t>(limb)].twist : 0.f);
+    };
+    const auto inModel = [](const Performer& p, FXMVECTOR place, FXMVECTOR turn) {
+        Fit::Frame f;
+        f.place = storeVec(sceneToModel(p, place));
+        f.turn = storeQuat(XMQuaternionNormalize(XMQuaternionMultiply(turn, XMQuaternionInverse(yawTurn(p)))));
+        return f;
+    };
+    // Where the hand puts the held bone, and where the held bone puts the hand, scene space.
+    const auto boneGoal = [&](const Join& j, XMVECTOR& place, XMVECTOR& turn) {
+        const auto h = j.lead->fit->frame(j.hand);
+        const auto hTurn = sceneTurn(*j.lead, h);
+        turn = XMQuaternionMultiply(XMLoadFloat4(&j.state->turn), hTurn);
+        place = modelToScene(*j.lead, load(h.place)) + XMVector3Rotate(XMLoadFloat3(&j.state->place), hTurn);
+    };
+    const auto handGoal = [&](const Join& j, XMVECTOR& place, XMVECTOR& turn) {
+        const auto b = j.follow->fit->frame(j.bone);
+        turn = XMQuaternionMultiply(XMQuaternionInverse(XMLoadFloat4(&j.state->turn)), sceneTurn(*j.follow, b));
+        place = modelToScene(*j.follow, load(b.place)) - XMVector3Rotate(XMLoadFloat3(&j.state->place), turn);
+    };
+    // Bodies held together do not pass through each other: their trunks keep their own girth apart.
+    const auto separate = [&] {
+    for (const auto& j : joins) {
+        auto& lead = *j.lead;
+        auto& follow = *j.follow;
+        const auto la = modelToScene(lead, load(lead.fit->place(sPelvis))), lb = modelToScene(lead, load(lead.fit->place(sHead)));
+        const auto fa = modelToScene(follow, load(follow.fit->place(sPelvis))), fb = modelToScene(follow, load(follow.fit->place(sHead)));
+        XMVECTOR pl, pf;
+        nearestPoints(la, lb, fa, fb, pl, pf);
+        // Which way the held one stands from the holder is taken when the hold begins and kept: pushed apart always the
+        // same way, the body never flips from one side to the other.
+        if (!j.state->have) {
+            auto away = XMVectorSetY(fa - la, 0.f);
+            if (XMVectorGetX(XMVector3Length(away)) < 1e-3f) away = XMVectorSetY(pf - pl, 0.f);
+            if (XMVectorGetX(XMVector3Length(away)) < 1e-3f) away = XMVector3Rotate(XMVectorSet(0, 0, -1, 0), yawTurn(lead));
+            XMStoreFloat3(&j.state->away, XMVector3Normalize(away));
+        }
+        const float need = .14f * (lead.fit->leg() + follow.fit->leg());
+        const float apart = XMVectorGetX(XMVector3Length(pf - pl));
+        if (apart >= need) continue;
+        const auto away = XMLoadFloat3(&j.state->away) * (need - apart);
+        follow.fit->move(storeVec(XMVector3InverseRotate(away, yawTurn(follow))));
+    }
+    };
+    trace("start");
+    separate();
+    // A hold beginning: the hand closes around the part, and where the part's bone sits in it is fixed.
+    for (auto& j : joins) {
+        if (j.state->have) continue;
+        auto& lead = *j.lead;
+        auto& follow = *j.follow;
+        const auto ball = follow.fit->spot(j.spot);
+        const bool around = gripsAround(j.spot);
+        const auto axisScene = XMVector3Rotate(load(follow.fit->spotAxis(j.spot)), yawTurn(follow));
+        // The hand takes hold as a hand would of that part: palm onto it, fingers round it, the thumb whichever way the
+        // animation's hand was nearer; the wrist keeps that grip for the rest of the hold.
+        const auto before = lead.fit->localTurn(j.hand);
+        if (around) {
+            const auto centre = sceneToModel(lead, modelToScene(follow, load(ball.centre)));
+            lead.fit->grip(j.side, storeVec(centre), storeVec(XMVector3InverseRotate(axisScene, yawTurn(lead))), ball.radius, 1.f, true);
+        }
+        XMStoreFloat4(&j.state->wrist, XMQuaternionNormalize(XMQuaternionMultiply(load(lead.fit->localTurn(j.hand)), XMQuaternionInverse(load(before)))));
+        const auto h = lead.fit->frame(j.hand), b = follow.fit->frame(j.bone);
+        const auto hTurn = sceneTurn(lead, h), hPlace = modelToScene(lead, load(h.place));
+        const auto bTurn = sceneTurn(follow, b);
+        const auto bPlace = modelToScene(follow, load(b.place));
+        const auto offset = modelToScene(follow, load(ball.centre)) - bPlace;
+        const auto grip = modelToScene(lead, load(lead.fit->gripPoint(j.side, ball.radius + j.gap)));
+        XMStoreFloat4(&j.state->turn, XMQuaternionNormalize(XMQuaternionMultiply(bTurn, XMQuaternionInverse(hTurn))));
+        XMStoreFloat3(&j.state->place, XMVector3InverseRotate(grip - offset - hPlace, hTurn));
+        j.state->have = true;
+    }
+    // Each frame the holder's hand keeps the grip it took: its animated turn at the wrist, turned as it was to take hold.
+    for (const auto& j : joins) {
+            const int bone = j.lead->binding ? j.lead->binding->bone[j.hand] : -1;
+            for (const auto& joint : j.lead->unlocked.joints)
+                if (joint.bone == bone) {
+                    j.lead->fit->setLocalTurn(j.hand, storeQuat(XMQuaternionMultiply(XMLoadFloat4(&j.state->wrist), load(joint.local))));
+                    break;
+                }
+        }
+    // The holder leads: their animation plays as it is and their hand goes where it goes. The held body follows it -
+    // the held limb first, its range easing out past its usual end as it nears it, then the back, and what is left of
+    // the way by the whole body, carried: lifted off the ground if it must be, its other limbs still playing their
+    // own animation wherever it is taken.
+    for (int round = 0; round < 3; ++round)
+        for (const auto& j : joins) {
+            XMVECTOR place, turn;
+            boneGoal(j, place, turn);
+            j.follow->fit->fuse(j.bone, inModel(*j.follow, place, turn), j.give, true);
+        }
+    trace("bounded");
+    // What a held body's limbs and back left, its whole body takes: the average of what its holds ask, so two holds on
+    // one body are kept together; then each held limb closes the little that differs between them.
+    // Holds a hand rests in rather than closes on are carried together with these, so no hold is left behind.
+    struct Rest { const Active* x; Performer* lead; Performer* follow; int leadSpot, followSpot; bool firstLeads; };
+    std::vector<Rest> rests;
+    for (const auto& x : active) {
+        if (x.lock->mover == Lock::Mover::neither || fusable(x)) continue;
+        const bool firstLeads = x.lock->mover != Lock::Mover::first;
+        auto& lead = s.people[static_cast<std::size_t>(firstLeads ? x.first : x.second)];
+        auto& follow = s.people[static_cast<std::size_t>(firstLeads ? x.second : x.first)];
+        if (&lead == &follow) continue;
+        rests.push_back({&x, &lead, &follow, firstLeads ? x.a : x.b, firstLeads ? x.b : x.a, firstLeads});
+    }
+    const auto restGoal = [&](const Rest& r, XMVECTOR& followGoal, XMVECTOR& followAt, XMVECTOR& leadGoal) {
+        XMVECTOR firstGoal, secondGoal, firstAt, secondAt;
+        goals(*r.x, firstGoal, secondGoal, firstAt, secondAt);
+        followGoal = r.firstLeads ? secondGoal : firstGoal;
+        followAt = r.firstLeads ? secondAt : firstAt;
+        leadGoal = r.firstLeads ? firstGoal : secondGoal;
+    };
+    static const bool restTrace = std::getenv("FAPS_REST_TRACE") != nullptr;
+    const auto restAt = [&](const char* step) {
+        if (!restTrace || rests.empty()) return;
+        const auto& r = rests[0];
+        const int slot = jointOfSpot(r.followSpot);
+        const auto hips = modelToScene(*r.follow, load(r.follow->fit->place(sPelvis)));
+        const auto part = modelToScene(*r.follow, load(r.follow->fit->place(slot >= 0 ? slot : sPelvis)));
+        const auto below = modelToScene(*r.follow, load(r.follow->fit->place(slot >= 0 && slot + 2 < sCount ? slot + 2 : sPelvis)));
+        XMVECTOR goal, at, leadGoal;
+        restGoal(r, goal, at, leadGoal);
+        std::printf("    rest %.3f %-8s hips %.2f %.2f %.2f | joint %.2f %.2f %.2f | two down %.2f %.2f %.2f | spot %.2f %.2f %.2f goal %.2f %.2f %.2f\n",
+                    s.timeline.time(), step, XMVectorGetX(hips), XMVectorGetY(hips), XMVectorGetZ(hips), XMVectorGetX(part), XMVectorGetY(part),
+                    XMVectorGetZ(part), XMVectorGetX(below), XMVectorGetY(below), XMVectorGetZ(below), XMVectorGetX(at), XMVectorGetY(at),
+                    XMVectorGetZ(at), XMVectorGetX(goal), XMVectorGetY(goal), XMVectorGetZ(goal));
+    };
+    restAt("bounded");
+    const auto carryHeld = [&](bool restingLimbs) {
+        for (int pass = 0; pass < 3; ++pass) {
+            std::map<Performer*, std::pair<XMVECTOR, int>> miss;
+            for (const auto& j : joins) {
+                XMVECTOR place, turn;
+                boneGoal(j, place, turn);
+                auto& m = miss.try_emplace(j.follow, XMVectorZero(), 0).first->second;
+                m.first += place - modelToScene(*j.follow, load(j.follow->fit->place(j.bone)));
+                ++m.second;
+            }
+            for (const auto& r : rests) {
+                XMVECTOR goal, at, leadGoal;
+                restGoal(r, goal, at, leadGoal);
+                auto& m = miss.try_emplace(r.follow, XMVectorZero(), 0).first->second;
+                m.first += goal - at;
+                ++m.second;
+            }
+            bool moved = false;
+            for (auto& [who, m] : miss) {
+                const auto average = m.first / static_cast<float>(m.second);
+                if (XMVectorGetX(XMVector3Length(average)) < 2e-4f) continue;
+                who->fit->move(storeVec(XMVector3InverseRotate(average, yawTurn(*who))));
+                moved = true;
+            }
+            // Each held part then by its own limb: the resting ones first, the closed hands' last, so nothing turns them after.
+            for (const auto& r : rests) {
+                if (!restingLimbs) break;
+                XMVECTOR goal, at, leadGoal;
+                restGoal(r, goal, at, leadGoal);
+                r.follow->fit->drive(r.followSpot, storeVec(sceneToModel(*r.follow, goal)), 1.f, r.x->lock->give, true, false);
+            }
+            // A held hand, foot or head goes as far as its limb, wrist, ankle or neck goes within their hard limits -
+            // from the pivot to the hand the hold has the limb entirely - and the whole body is moved for the rest.
+            for (const auto& j : joins) {
+                XMVECTOR place, turn;
+                boneGoal(j, place, turn);
+                if (!heldBody()) {
+                    j.follow->fit->settle(j.bone, inModel(*j.follow, place, turn));
+                    continue;
+                }
+                j.follow->fit->reachWithin(j.bone, inModel(*j.follow, place, turn));
+                // What the held part could not be turned to, the holder's wrist gives first - his hand turned toward
+                // where her part can be, no further than a wrist turns from the grip it took - and what is left her
+                // whole body turns, about the held joint: the part never turns in the hand, no joint goes past its limit.
+                const auto part = sceneTurn(*j.follow, j.follow->fit->frame(j.bone));
+                const auto gripTurn = XMLoadFloat4(&j.state->turn);
+                const auto handNow = sceneTurn(*j.lead, j.lead->fit->frame(j.hand));
+                const auto handWanted = XMQuaternionMultiply(XMQuaternionInverse(gripTurn), part);
+                auto give = turnVector(XMQuaternionMultiply(XMQuaternionInverse(handNow), handWanted));
+                constexpr float wristGives = 1.f;
+                const float angle = XMVectorGetX(XMVector3Length(give));
+                if (angle > wristGives) give = give * (wristGives / angle);
+                if (angle > 1e-4f) {
+                    const auto handTurn = XMQuaternionMultiply(handNow, turnOfVector(give));
+                    j.lead->fit->setModelTurn(j.hand, inModel(*j.lead, XMVectorZero(), handTurn).turn);
+                }
+                const auto holds = std::count_if(joins.begin(), joins.end(), [&](const Join& o) { return o.follow == j.follow; }) +
+                                   std::count_if(rests.begin(), rests.end(), [&](const Rest& r) { return r.follow == j.follow; });
+                if (holds == 1) {
+                    boneGoal(j, place, turn);
+                    const auto wanted = inModel(*j.follow, place, turn).turn;
+                    const auto has = j.follow->fit->frame(j.bone).turn;
+                    j.follow->fit->turnBody(j.bone, storeQuat(XMQuaternionMultiply(XMQuaternionInverse(load(has)), load(wanted))));
+                }
+            }
+            if (!moved) break;
+        }
+        if (heldBody()) {
+            std::map<Performer*, std::pair<XMVECTOR, int>> miss;
+            for (const auto& j : joins) {
+                XMVECTOR place, turn;
+                boneGoal(j, place, turn);
+                auto& m = miss.try_emplace(j.follow, XMVectorZero(), 0).first->second;
+                m.first += place - modelToScene(*j.follow, load(j.follow->fit->place(j.bone)));
+                ++m.second;
+            }
+            for (auto& [who, m] : miss) {
+                const auto average = m.first / static_cast<float>(m.second);
+                if (XMVectorGetX(XMVector3Length(average)) >= 2e-4f) who->fit->move(storeVec(XMVector3InverseRotate(average, yawTurn(*who))));
+            }
+        }
+        // Holds further apart than the held limbs can make up: the holder's arms - only the arms - reach the rest.
+        for (const auto& r : rests) {
+            XMVECTOR goal, at, leadGoal;
+            restGoal(r, goal, at, leadGoal);
+            if (XMVectorGetX(XMVector3Length(goal - at)) < 2e-3f) continue;
+            // Only a holding hand or wrist reaches; a holder's trunk, legs or head keep their animation.
+            if (r.leadSpot != spLHand && r.leadSpot != spRHand && r.leadSpot != spLWrist && r.leadSpot != spRWrist) continue;
+            r.lead->fit->drive(r.leadSpot, storeVec(sceneToModel(*r.lead, leadGoal)), 1.f, 1.f, false, false);
+        }
+        for (const auto& j : joins) {
+            XMVECTOR place, turn;
+            boneGoal(j, place, turn);
+            if (XMVectorGetX(XMVector3Length(place - modelToScene(*j.follow, load(j.follow->fit->place(j.bone))))) < 2e-3f) continue;
+            handGoal(j, place, turn);
+            j.lead->fit->settle(j.hand, inModel(*j.lead, place, turn));
+        }
+    };
+    // ---- Weight and gravity ---------------------------------------------------------------------------------
+    if (heldBody())
+    // A held body carries its own weight while it is on the floor: its animation places it. As its holds lift it off,
+    // that weight goes over to the holds and the body hangs from them: it swings about its pivot - the hip of a held
+    // foot, ankle, knee or thigh, the shoulder of a held hand, wrist or arm, the base of the neck of a held head - till
+    // its weight is under it, and sways there. Its other limbs go on with their animation wherever it hangs.
+    {
+        const auto pivotSlot = [](int spot) {
+            switch (spot) {
+            case spLHand: case spLWrist: case spLForearm: case spLElbow: case spLUpperArm: case spLShoulder: return static_cast<int>(sLUpperArm);
+            case spRHand: case spRWrist: case spRForearm: case spRElbow: case spRUpperArm: case spRShoulder: return static_cast<int>(sRUpperArm);
+            case spLFoot: case spLAnkle: case spLCalf: case spLKnee: case spLThigh: return static_cast<int>(sLThigh);
+            case spRFoot: case spRAnkle: case spRCalf: case spRKnee: case spRThigh: return static_cast<int>(sRThigh);
+            case spHead: case spNeck: return static_cast<int>(sNeck);
+            default: return -1;
+            }
+        };
+        std::vector<Performer*> carried;
+        for (const auto& j : joins) if (std::find(carried.begin(), carried.end(), j.follow) == carried.end()) carried.push_back(j.follow);
+        for (const auto& r : rests) if (std::find(carried.begin(), carried.end(), r.follow) == carried.end()) carried.push_back(r.follow);
+        for (auto* who : carried) {
+            XMVECTOR pivot = XMVectorZero();
+            int count = 0;
+            // It hangs from where it is held: its whole body turns about that point till its weight is under it; its
+            // hip or shoulder is the joint its trunk then folds at, away from the held limb, within that joint's range.
+            const auto add = [&](int spot) {
+                pivot += load(who->fit->spot(spot).centre);
+                ++count;
+            };
+            (void)pivotSlot;
+            for (const auto& j : joins) if (j.follow == who) add(j.spot);
+            for (const auto& r : rests) if (r.follow == who) add(r.followSpot);
+            if (!count) continue;
+            pivot /= static_cast<float>(count);
+            const auto weight = load(who->fit->place(sPelvis)) * .35f + load(who->fit->place(sSpine1)) * .25f + load(who->fit->place(sSpine2)) * .25f +
+                                load(who->fit->place(sHead)) * .15f;
+            // On the floor while the lowest of it is where the animation has it; off it a few centimetres up, fully
+            // hanging a hand's breadth further.
+            float onFloor = std::clamp(1.f - (who->lift - .03f) / .12f, 0.f, 1.f);
+            onFloor = onFloor * onFloor * (3.f - 2.f * onFloor);
+            const auto below = weight - pivot;
+            const float drop = XMVectorGetX(XMVector3Length(below));
+            XMVECTOR goal = XMVectorZero();
+            if (drop > 1e-3f) goal = turnVector(arc(below, XMVectorSet(0, -drop, 0, 0))) * ((1.f - onFloor) * (std::min)(1.f, drop / .15f));
+            auto& h = who->hang;
+            const double dt = now - h.at;
+            if (!h.have || dt < -1e-6 || dt > .25) {
+                h.have = true;
+                XMStoreFloat3(&h.turn, goal);
+                h.spin = {};
+            } else if (dt > 1e-6) {
+                // A pendulum's own pace for a body this size, lightly damped.
+                constexpr float pace = 3.5f, damping = .3f;
+                const int steps = (std::max)(1, static_cast<int>(std::ceil(dt * 240.)));
+                const float h1 = static_cast<float>(dt) / steps;
+                auto x = XMLoadFloat3(&h.turn), v = XMLoadFloat3(&h.spin);
+                for (int k = 0; k < steps; ++k) {
+                    v += ((goal - x) * (pace * pace) - v * (2.f * damping * pace)) * h1;
+                    x += v * h1;
+                }
+                XMStoreFloat3(&h.turn, x);
+                XMStoreFloat3(&h.spin, v);
+            }
+            h.at = now;
+            const auto swing = XMLoadFloat3(&h.turn);
+            if (XMVectorGetX(XMVector3Length(swing)) > 1e-4f) who->fit->turnBodyAt(storeVec(pivot), storeQuat(turnOfVector(swing)));
+            // Off the floor, the limbs no hold has hang toward it as far as their joints let them, in the measure the body
+            // is off it; they keep the rest of their animation.
+            const float fall = (1.f - onFloor) * .85f;
+            if (fall > 1e-3f) {
+                bool held[4]{};
+                const auto mark = [&](int spot) {
+                    const int arm = Fit::armOf(spot);
+                    if (arm >= 0) held[arm] = true;
+                    else if (spot >= spLThigh && spot <= spRFoot) held[(spot - spLThigh) % 2 == 0 ? 2 : 3] = true;
+                };
+                for (const auto& j : joins) if (j.follow == who) mark(j.spot);
+                for (const auto& r : rests) if (r.follow == who) mark(r.followSpot);
+                for (int limb = 0; limb < 4; ++limb)
+                    if (!held[limb]) who->fit->dangle(limb, fall);
+            }
+        }
+        for (auto& p : s.people)
+            if (std::find(carried.begin(), carried.end(), &p) == carried.end()) p.hang.have = false;
+    }
+    trace("hung");
+    // Kept apart where their trunks would meet, then carried to the hand again.
+    separate();
+    carryHeld(true);
+    trace("carried");
+    restAt("carried");
+    // The held poses on their springs, then closed exactly once more.
+    {
+        constexpr float stiff = 16.f;
+        const double now = s.timeline.time();
+        std::vector<Performer*> held;
+        for (const auto& j : joins)
+            for (auto* who : {j.lead, j.follow})
+                if (std::find(held.begin(), held.end(), who) == held.end()) held.push_back(who);
+        // Bodies a hand only rests on are eased the same way: left out, one that found another way to meet the hand
+        // went there in a single frame.
+        for (const auto& r : rests)
+            for (auto* who : {r.lead, r.follow})
+                if (std::find(held.begin(), held.end(), who) == held.end()) held.push_back(who);
+        // The rotation vector nearest `near` for the same turn: past half a turn the short way round flips sides.
+        const auto nearest = [](FXMVECTOR t, FXMVECTOR close) {
+            const float angle = XMVectorGetX(XMVector3Length(t));
+            if (angle < 1e-5f) return t;
+            const auto other = t * (1.f - XM_2PI / angle);
+            return XMVectorGetX(XMVector3LengthSq(other - close)) < XMVectorGetX(XMVector3LengthSq(t - close)) ? other : t;
+        };
+        for (auto* who : held) {
+            auto& m = who->smooth;
+            Fit::Output pose;
+            who->fit->finish(pose);
+            const auto& base = who->unlocked;
+            if (pose.joints.size() != base.joints.size() || base.joints.empty()) continue;
+            const std::size_t count = pose.joints.size();
+            std::vector<XMVECTOR> goal(count);
+            for (std::size_t i = 0; i < count; ++i)
+                goal[i] = turnVector(XMQuaternionMultiply(XMQuaternionInverse(load(base.joints[i].local)), load(pose.joints[i].local)));
+            auto rootGoal = turnVector(XMQuaternionMultiply(XMQuaternionInverse(load(base.rootTurn)), load(pose.rootTurn)));
+            const auto moveGoal = load(pose.rootPlace) - load(base.rootPlace);
+            const double dt = now - m.at;
+            if (!m.have || m.turn.size() != count || dt < -1e-6 || dt > .25) {
+                m.have = true;
+                m.turn.resize(count);
+                m.spin.assign(count, {});
+                for (std::size_t i = 0; i < count; ++i) XMStoreFloat3(&m.turn[i], goal[i]);
+                XMStoreFloat3(&m.rootTurn, rootGoal);
+                XMStoreFloat3(&m.move, moveGoal);
+                m.rootSpin = m.speed = {};
+            } else if (dt > 1e-6) {
+                const int steps = (std::max)(1, static_cast<int>(std::ceil(dt * 240.)));
+                const float h1 = static_cast<float>(dt) / steps;
+                const auto spring = [&](XMFLOAT3& valueStored, XMFLOAT3& speedStored, FXMVECTOR target) {
+                    auto x = XMLoadFloat3(&valueStored), v = XMLoadFloat3(&speedStored);
+                    for (int k = 0; k < steps; ++k) {
+                        v += ((target - x) * (stiff * stiff) - v * (2.f * stiff)) * h1;
+                        x += v * h1;
+                    }
+                    XMStoreFloat3(&valueStored, x);
+                    XMStoreFloat3(&speedStored, v);
+                };
+                for (std::size_t i = 0; i < count; ++i) spring(m.turn[i], m.spin[i], nearest(goal[i], XMLoadFloat3(&m.turn[i])));
+                spring(m.rootTurn, m.rootSpin, nearest(rootGoal, XMLoadFloat3(&m.rootTurn)));
+                spring(m.move, m.speed, moveGoal);
+            }
+            m.at = now;
+            Fit::Output eased = base;
+            for (std::size_t i = 0; i < count; ++i)
+                eased.joints[i].local = storeQuat(XMQuaternionMultiply(load(base.joints[i].local), turnOfVector(XMLoadFloat3(&m.turn[i]))));
+            eased.rootTurn = storeQuat(XMQuaternionMultiply(load(base.rootTurn), turnOfVector(XMLoadFloat3(&m.rootTurn))));
+            eased.rootPlace = storeVec(load(base.rootPlace) + XMLoadFloat3(&m.move));
+            who->fit->adopt(eased);
+        }
+        // Exact again from the eased poses, by the short ways only - the hand's arm, the held foot's or hand's limb, or
+        // the held body for a head or neck - since what is left is small: what the easing left.
+        // From the eased poses, the held body is carried onto the holder's hand exactly once more: the little the easing
+        // left, so small and smooth. A limb a hand only rests on keeps its eased swing: closed again exactly, a limb
+        // pulled past the end of its range could swing to the far side of it in one frame, where it eases there instead;
+        // the body and the holder's arm take up the difference.
+        carryHeld(false);
+    }
+    // A held neck's contact sits on the top of the chest rather than on the neck bone itself; the little that leaves
+    // between it and the closed hand is closed by the held body.
+    for (const auto& j : joins) {
+        if (j.spot != spNeck) continue;
+        const auto ball = j.follow->fit->spot(j.spot);
+        const auto grip = modelToScene(*j.lead, load(j.lead->fit->gripPoint(j.side, ball.radius + j.gap)));
+        const auto miss = grip - modelToScene(*j.follow, load(ball.centre));
+        if (XMVectorGetX(XMVector3Length(miss)) > 5e-4f) j.follow->fit->move(storeVec(XMVector3InverseRotate(miss, yawTurn(*j.follow))));
+    }
+    trace("eased");
+    restAt("eased");
+    // The fingers close around what the hand holds, resting holds too.
+    for (const auto& r : rests) {
+        const int side = r.leadSpot == spLHand ? 0 : r.leadSpot == spRHand ? 1 : -1;
+        if (side < 0 || !gripsAround(r.followSpot)) continue;
+        const auto ball = r.follow->fit->spot(r.followSpot);
+        r.lead->fit->grip(side, r.lead->fit->palm(side), r.lead->fit->palmAcross(side), ball.radius, 1.f, false);
+    }
+    for (const auto& j : joins)
+        if (gripsAround(j.spot)) {
+            const auto ball = j.follow->fit->spot(j.spot);
+            j.lead->fit->grip(j.side, j.lead->fit->palm(j.side), j.lead->fit->palmAcross(j.side), ball.radius, 1.f, false);
+        }
+
+    // How far the holds have lifted each held body off the floor, for its weight next frame.
+    for (auto& p : s.people) p.lift = 0.f;
+    for (const auto& j : joins) j.follow->lift = (std::max)(0.f, j.follow->fit->lowest() - j.follow->animLowest);
+    for (const auto& r : rests) r.follow->lift = (std::max)(0.f, r.follow->fit->lowest() - r.follow->animLowest);
+    s.holdProbes.clear();
+    for (const auto& x : active) {
+        auto& p = s.people[static_cast<std::size_t>(x.first)];
+        auto& q = s.people[static_cast<std::size_t>(x.second)];
+        const int slotA = jointOfSpot(x.a), slotB = jointOfSpot(x.b);
+        if (!p.binding || !q.binding || p.binding->bone[slotA] < 0 || q.binding->bone[slotB] < 0) continue;
+        const auto worldA = sceneToWorld(s, modelToScene(p, load(p.fit->place(slotA))));
+        const auto worldB = sceneToWorld(s, modelToScene(q, load(q.fit->place(slotB))));
+        Scene::HoldProbe probe{p.cast.actor, q.cast.actor, p.binding->bone[slotA], q.binding->bone[slotB], storeVec(worldA), storeVec(worldB),
+                               XMVectorGetX(XMVector3Length(worldA - worldB))};
+        const bool limbB = (slotB >= sLUpperArm && slotB <= sRHand && slotB != sRClavicle) || (slotB >= sLThigh && slotB <= sRToe);
+        const std::array<int, 3> chainSlots{sPelvis, limbB ? slotB - 2 : sSpine2, limbB ? slotB - 1 : sNeck};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const int slot = chainSlots[k];
+            if (slot < 0 || q.binding->bone[slot] < 0) continue;
+            probe.chain[k] = q.binding->bone[slot];
+            probe.chainMeant[k] = storeVec(sceneToWorld(s, modelToScene(q, load(q.fit->place(slot)))));
+        }
+        s.holdProbes.push_back(probe);
+    }
+    for (const auto& x : active) {
+        {
+            auto& p = s.people[static_cast<std::size_t>(x.first)];
+            auto& q = s.people[static_cast<std::size_t>(x.second)];
+            const auto ballA = p.fit->spot(x.a), ballB = q.fit->spot(x.b);
+            const float between = XMVectorGetX(XMVector3Length(modelToScene(p, load(ballA.centre)) - modelToScene(q, load(ballB.centre))));
+            s.lockGaps[static_cast<std::size_t>(x.lock - s.pack->locks.data())] = between - ballA.radius - ballB.radius;
+        }
+        if (x.first == x.second || x.lock->spacing <= 0.f || x.lock->mover == Lock::Mover::neither) continue;
+        XMVECTOR firstGoal, secondGoal, firstAt, secondAt;
+        goals(x, firstGoal, secondGoal, firstAt, secondAt);
+        const auto missing = XMVectorSetY(firstGoal - firstAt, 0.f);
+        if (XMVectorGetX(XMVector3Length(missing)) < .005f) continue;
+        // Who comes over: the one who reaches, or both half way; the scene's first character stays when it can.
+        const bool both = x.lock->mover == Lock::Mover::both;
+        int mover = x.lock->mover == Lock::Mover::second ? x.second : x.first;
+        if (both && x.first == 0) mover = x.second;
+        const auto step = mover == x.first ? missing : -missing;
+        pull[static_cast<std::size_t>(mover)] += step * x.weight;
+        total[static_cast<std::size_t>(mover)] += x.weight;
+        reach[static_cast<std::size_t>(mover)] = (std::min)(reach[static_cast<std::size_t>(mover)], x.lock->spacing);
+    }
+    for (std::size_t i = 0; i < s.people.size(); ++i) {
+        auto& p = s.people[i];
+        auto offset = XMVectorSet(p.lockX, 0, p.lockZ, 0);
+        if (total[i] > 0.f) {
+            const auto step = pull[i] / total[i] * (1.f - std::exp(-passed / .2f));
+            offset = XMVector3ClampLength(offset + step, 0.f, reach[i]);
+        } else offset *= std::exp(-passed / 1.5f);
+        p.lockX = XMVectorGetX(offset);
+        p.lockZ = XMVectorGetZ(offset);
+    }
+}
+
+// ---- The simulated skeleton ---------------------------------------------------------------------------------------
+// Holds are solved on simulated bodies (core/sim.h, docs/simulated-skeleton.md), each character's own skeleton at their
+// own bone lengths; the game's skeleton then takes their pose exactly. [Debug] SimSkeleton=0 (or FAPS_SIM_SKELETON=0)
+// goes back to solving holds on the fitted pose itself.
+bool simulatedHolds() {
+    static const int forced = [] {
+        if (const char* value = std::getenv("FAPS_SIM_SKELETON")) return std::atoi(value) != 0 ? 1 : 0;
+        return -1;
+    }();
+    return forced >= 0 ? forced == 1 : simSettings().on;
+}
+
+// The simulated bone a spot rides on: where on the body it is held.
+int simSlotOf(int spot) {
+    switch (spot) {
+    case spHead: return sHead;
+    case spNeck: return sNeck;
+    case spChest: case spLBreast: case spRBreast: case spBack: return sSpine2;
+    case spBelly: return sSpine;
+    case spLShoulder: case spLUpperArm: case spLElbow: return sLUpperArm;
+    case spRShoulder: case spRUpperArm: case spRElbow: return sRUpperArm;
+    case spLForearm: case spLWrist: return sLForearm;
+    case spRForearm: case spRWrist: return sRForearm;
+    case spLHand: return sLHand;
+    case spRHand: return sRHand;
+    case spLThigh: case spLKnee: return sLThigh;
+    case spRThigh: case spRKnee: return sRThigh;
+    case spLCalf: case spLAnkle: return sLCalf;
+    case spRCalf: case spRAnkle: return sRCalf;
+    case spLFoot: return sLFoot;
+    case spRFoot: return sRFoot;
+    default: return sPelvis;
+    }
+}
+
+// From the pivot to a held bone: the joints the hold has rather than the animation - the shoulder, elbow and wrist of a
+// held hand, the hip, knee and ankle of a held foot, the neck of a held head.
+std::vector<int> heldChain(int slot) {
+    switch (slot) {
+    case sLHand: return {sLUpperArm, sLForearm, sLHand};
+    case sRHand: return {sRUpperArm, sRForearm, sRHand};
+    case sLForearm: return {sLUpperArm, sLForearm};
+    case sRForearm: return {sRUpperArm, sRForearm};
+    case sLUpperArm: return {sLUpperArm};
+    case sRUpperArm: return {sRUpperArm};
+    case sLFoot: return {sLThigh, sLCalf, sLFoot, sLToe};
+    case sRFoot: return {sRThigh, sRCalf, sRFoot, sRToe};
+    case sLCalf: return {sLThigh, sLCalf};
+    case sRCalf: return {sRThigh, sRCalf};
+    case sLThigh: return {sLThigh};
+    case sRThigh: return {sRThigh};
+    case sHead: return {sNeck, sHead};
+    case sNeck: return {sNeck};
+    default: return {};
+    }
+}
+
+// The simulated skeleton's settings, kept under [Simulation] (config.h: FAPS\Settings.ini over FAPS.ini); numbers as plain decimals, switches 0 or 1. One
+// table for the file, the Settings window's names and the SDK: each with its key, what it is called, where it shows,
+// and the range it takes. TrackPoses and SimSkeleton under [Debug] are read once too, for files written before.
+struct SimField {
+    const char* key;
+    const char* label;
+    const char* group;
+    bool* flag;
+    float* value;
+    float low, high;
+};
+std::vector<SimField> simFields(SimSettings& s) {
+    const char* holds = "Holds and bodies";
+    const char* limits = "Advanced: rotation limits";
+    const char* solve = "Advanced: solver";
+    const char* buffers = "Advanced: buffers and thresholds";
+    const char* easing = "Advanced: easing and blending";
+    const char* fitting = "Advanced: fitting";
+    const char* faces = "Advanced: faces";
+    return {{"On", "Simulated skeletons", holds, &s.on, nullptr, 0, 1},
+            {"Speed", "Response speed", holds, nullptr, &s.speed, .25f, 4.f},
+            {"Gravity", "Gravity", holds, &s.gravity, nullptr, 0, 1},
+            {"GravityStrength", "Gravity strength", holds, nullptr, &s.gravityScale, 0.f, 3.f},
+            {"JointLimits", "Joint limits", holds, &s.limits, nullptr, 0, 1},
+            {"EndStiffness", "Stiff near the end of range", holds, nullptr, &s.endStiffness, 0.f, 4.f},
+            {"Damping", "Damping", holds, &s.damping, nullptr, 0, 1},
+            {"LimbDamping", "Limb damping", holds, nullptr, &s.jointDamping, 0.f, 4.f},
+            {"SwingDamping", "Swing damping", holds, nullptr, &s.swingDamping, 0.f, 4.f},
+            {"ReturnDamping", "Back to the animation", holds, nullptr, &s.returnDamping, 0.f, 4.f},
+            {"FloorCushion", "Floor cushion", holds, &s.cushion, nullptr, 0, 1},
+            {"KeepApart", "Bodies keep apart", holds, &s.apart, nullptr, 0, 1},
+            {"GripTurn", "Grip keeps the part's turn", holds, nullptr, &s.gripTurn, 0.f, 3.f},
+            {"ExactHolds", "Holds close exactly", holds, &s.exact, nullptr, 0, 1},
+            {"HolderWrist", "Holding wrist keeps its animation", holds, nullptr, &s.holderWrist, 0.f, 1.f},
+            {"HeldPlace", "Held body keeps its place", holds, nullptr, &s.heldPlace, 0.f, 1.f},
+            {"HeldLimb", "Held limb keeps its animation", holds, nullptr, &s.heldLimb, 0.f, 1.f},
+            {"LetGoTime", "Let go: simulated for", holds, nullptr, &s.letGoTime, 0.f, 10.f},
+            {"LogFrames", "Log every frame", holds, &s.log, nullptr, 0, 1},
+            {"RangeSpine", "Spine", limits, nullptr, &s.rangeSpine, .1f, 3.f},
+            {"RangeNeck", "Neck and head", limits, nullptr, &s.rangeNeck, .1f, 3.f},
+            {"RangeShoulders", "Shoulders", limits, nullptr, &s.rangeShoulders, .1f, 3.f},
+            {"RangeElbows", "Elbows", limits, nullptr, &s.rangeElbows, .1f, 3.f},
+            {"RangeWrists", "Wrists", limits, nullptr, &s.rangeWrists, .1f, 3.f},
+            {"RangeHips", "Hips", limits, nullptr, &s.rangeHips, .1f, 3.f},
+            {"RangeKnees", "Knees", limits, nullptr, &s.rangeKnees, .1f, 3.f},
+            {"RangeAnkles", "Ankles and toes", limits, nullptr, &s.rangeAnkles, .1f, 3.f},
+            {"RangeTwist", "Twist of every joint", limits, nullptr, &s.rangeTwist, .1f, 3.f},
+            {"SoftFrom", "Ends stiffen from", limits, nullptr, &s.softFrom, .3f, 1.f},
+            {"Rounds", "Rounds a frame", solve, nullptr, &s.rounds, 1.f, 20.f},
+            {"StepLimit", "Largest step a round", solve, nullptr, &s.stepLimit, .02f, .5f},
+            {"HoldFirmness", "Hold firmness", solve, nullptr, &s.holdFirmness, .1f, 5.f},
+            {"KeepSpeed", "Speed kept a frame", solve, nullptr, &s.keepSpeed, .5f, 1.f},
+            {"CutDistance", "A cut: joints jumping", buffers, nullptr, &s.cutDistance, .1f, 2.f},
+            {"LiftStart", "Weight lifts from", buffers, nullptr, &s.liftStart, 0.f, .2f},
+            {"LiftFull", "Weight fully lifted at", buffers, nullptr, &s.liftFull, .02f, .5f},
+            {"StuckGap", "Stuck: held parts apart", buffers, nullptr, &s.stuckGap, .005f, .2f},
+            {"StuckTurn", "Stuck: grip turned", buffers, nullptr, &s.stuckTurn, 5.f, 90.f},
+            {"StuckFrames", "Stuck: for frames", buffers, nullptr, &s.stuckFrames, 1.f, 30.f},
+            {"SettleDrift", "Let go: back within", buffers, nullptr, &s.settleDrift, .002f, .1f},
+            {"CushionZone", "Floor cushion depth", buffers, nullptr, &s.cushionZone, .02f, .5f},
+            {"TrunkSpacing", "Trunk spacing", buffers, nullptr, &s.trunkSpacing, 0.f, 2.f},
+            {"HoldEase", "Holds come and go", easing, nullptr, &s.holdEase, 0.f, 4.f},
+            {"JumpBlend", "After a jump, blend over", easing, nullptr, &s.jumpBlend, 0.f, 2.f},
+            {"JumpEase", "After a jump, blend along", easing, nullptr, &s.jumpEase, 0.f, 4.f},
+            {"LetGoBlend", "Let go far off, blend over", easing, nullptr, &s.letGoBlend, 0.f, 2.f},
+            {"FitFloor", "Feet meet the floor", fitting, &s.fitFloor, nullptr, 0, 1},
+            {"FitContacts", "Hands keep their contacts", fitting, &s.fitContacts, nullptr, 0, 1},
+            {"FitClearance", "Arms and thighs stay out of the body", fitting, &s.fitClearance, nullptr, 0, 1},
+            {"SharedScale", "Characters share one scale", fitting, &s.sharedScale, nullptr, 0, 1},
+            {"MeasureGirth", "Body shape from shaping mods", fitting, &s.measureGirth, nullptr, 0, 1},
+            {"Faces", "Expressions", faces, &s.faces, nullptr, 0, 1},
+            {"FaceStrength", "Expression strength", faces, nullptr, &s.faceStrength, 0.f, 2.f}};
+}
+
+std::wstring wide(const char* text) { return std::wstring(text, text + std::strlen(text)); }
+
+bool simLoaded = false;
+void loadSimSettings() {
+    if (simLoaded) return;
+    simLoaded = true;
+    auto& s = simSettings();
+    s.on = config::number(L"Debug", L"SimSkeleton", 1) != 0;
+    s.log = config::number(L"Debug", L"TrackPoses", 0) != 0;
+    for (const auto& f : simFields(s)) {
+        const auto text = config::text(L"Simulation", wide(f.key).c_str());
+        if (text.empty()) continue;
+        if (f.flag) *f.flag = _wtoi(text.c_str()) != 0;
+        if (f.value) *f.value = std::clamp(static_cast<float>(_wtof(text.c_str())), f.low, f.high);
+    }
+}
+
+// Saved to FAPS\Settings.ini, only what differs from the shipped FAPS.ini (config.h).
+void saveSimSettings() {
+    auto& s = simSettings();
+    SimSettings made{};  // FAPS's own values, for a key FAPS.ini does not have
+    const auto fields = simFields(s), defaults = simFields(made);
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+        const auto key = wide(fields[i].key);
+        if (fields[i].flag) config::save(L"Simulation", key.c_str(), *fields[i].flag ? 1 : 0, *defaults[i].flag ? 1 : 0);
+        else config::save(L"Simulation", key.c_str(), *fields[i].value, *defaults[i].value);
+    }
+    // The older names under [Debug] give way to On and LogFrames once saved.
+    config::remove(L"Debug", L"SimSkeleton");
+    config::remove(L"Debug", L"TrackPoses");
+}
+
+// Every hold of the scene: its pack's, then those added while it plays.
+std::vector<Lock> allLocks(const Scene& s) {
+    auto all = s.pack->locks;
+    all.insert(all.end(), s.liveLocks.begin(), s.liveLocks.end());
+    return all;
+}
+// A hold's number for others: the pack's from 1, those added by their ids.
+std::uint32_t holdNumber(const Scene& s, std::size_t index) {
+    return index < s.pack->locks.size() ? static_cast<std::uint32_t>(index + 1) : s.liveLockIds[index - s.pack->locks.size()];
+}
+
+void simulateLocks(Scene& s, float passed) {
+    const auto locks = allLocks(s);
+    const int count = static_cast<int>(s.people.size());
+    for (auto& p : s.people) {
+        p.lockedArm = {};
+        p.lockShare = 0.f;
+        p.wasSimulated = p.simulated;
+        p.simulated = false;
+    }
+    s.lockGaps.assign(locks.size(), std::numeric_limits<float>::quiet_NaN());
+    if (s.simGrips.size() != locks.size()) s.simGrips.assign(locks.size(), {});
+    s.simLine.clear();
+    s.holdProbes.clear();
+    const double now = s.timeline.time();
+    // A jump in the timeline starts every body again from its animation.
+    const bool jumped = s.simAt < 0. || now < s.simAt - 1e-6 || now > s.simAt + .5;
+    s.simAt = now;
+
+    // This moment's holds: who leads (whose part the other's follows) and who follows.
+    struct Active {
+        std::size_t index;
+        const Lock* lock;
+        int lead, follow, leadSpot, followSpot;
+        float weight;      // how far it is on, coming in and letting go
+        float in, grip;    // coming in, and letting go
+        bool leads;  // the leader's animation is not bent for it (all but holds that meet half way)
+    };
+    std::vector<Active> active;
+    {
+        std::vector<bool> on(locks.size(), false);
+        const auto usable = [](const Performer& p) { return p.cast.actor && p.sampled && p.fit && p.fit->measured() && p.binding; };
+        for (std::size_t i = 0; i < locks.size(); ++i) {
+            const auto& lock = locks[i];
+            if (lock.mover == Lock::Mover::neither) continue;
+            const float w = lockWeight(lock, now);
+            const int a = spotIndex(lock.part), b = spotIndex(lock.otherPart);
+            if (w <= 1e-3f || a < 0 || b < 0 || lock.role < 0 || lock.other < 0 || lock.role >= count || lock.other >= count) continue;
+            if (lock.role == lock.other && a == b) continue;
+            if (!usable(s.people[static_cast<std::size_t>(lock.role)]) || !usable(s.people[static_cast<std::size_t>(lock.other)])) continue;
+            const bool firstLeads = lock.mover != Lock::Mover::first;
+            float in = 1.f, grip = 1.f;
+            lockPhases(lock, now, in, grip);
+            active.push_back({i, &lock, firstLeads ? lock.role : lock.other, firstLeads ? lock.other : lock.role, firstLeads ? a : b,
+                              firstLeads ? b : a, w, in, grip, lock.mover != Lock::Mover::both});
+            on[i] = true;
+        }
+        for (std::size_t i = 0; i < on.size(); ++i)
+            if (!on[i] && s.simGrips[i].have) {
+                s.simGrips[i].have = false;
+                s.events.push_back({FAPS_EVENT_HOLD_ENDED, holdNumber(s, i)});
+            }
+    }
+
+    // Characters joined by holds, directly or through others, are solved together.
+    std::vector<int> root(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) root[static_cast<std::size_t>(i)] = i;
+    const auto find = [&](int i) {
+        while (root[static_cast<std::size_t>(i)] != i) i = root[static_cast<std::size_t>(i)] = root[static_cast<std::size_t>(root[static_cast<std::size_t>(i)])];
+        return i;
+    };
+    std::vector<bool> involved(static_cast<std::size_t>(count), false);
+    for (const auto& x : active) {
+        root[static_cast<std::size_t>(find(x.lead))] = find(x.follow);
+        involved[static_cast<std::size_t>(x.lead)] = involved[static_cast<std::size_t>(x.follow)] = true;
+    }
+    // A body let go goes on being simulated on its own - falling, if it is off the floor, till the floor has it, then
+    // coming back to its animation over a moment - till it is within a centimetre of its animation (three seconds at
+    // most); then its animation has it again.
+    for (int i = 0; i < count; ++i) {
+        auto& p = s.people[static_cast<std::size_t>(i)];
+        if (involved[static_cast<std::size_t>(i)]) {
+            p.simLetGo = 0.f;
+            continue;
+        }
+        if (!p.wasSimulated || jumped || !p.fit || !p.fit->measured() || !p.binding || !p.sim.started()) continue;
+        p.simLetGo += (std::max)(passed, 0.f);
+        if ((p.sim.support < .95f || p.simDrift > simSettings().settleDrift) && p.simLetGo < simSettings().letGoTime) involved[static_cast<std::size_t>(i)] = true;
+    }
+    const auto sceneFrame = [&](const Performer& p, int slot, XMVECTOR& place, XMVECTOR& turn) {
+        place = modelToScene(p, load(p.fit->place(slot)));
+        turn = XMQuaternionNormalize(XMQuaternionMultiply(load(p.fit->referenceTurn(slot)), yawTurn(p)));
+    };
+    const auto handSide = [](int spot) { return spot == spLHand ? 0 : spot == spRHand ? 1 : -1; };
+
+    // The holding hand takes hold as a hand would of that part - palm onto it, fingers round it, the thumb whichever
+    // way the animation's hand was nearer - when the hold begins, and keeps that turn at its wrist for the whole hold,
+    // on top of the animation's own turn of the hand each frame.
+    std::map<std::pair<int, int>, Quat> handBefore;
+    for (const auto& x : active) {
+        const int side = handSide(x.leadSpot);
+        if (side < 0 || x.lead == x.follow || !gripsAround(x.followSpot)) continue;
+        const int hand = side ? sRHand : sLHand;
+        auto& lead = s.people[static_cast<std::size_t>(x.lead)];
+        if (lead.binding->bone[hand] >= 0) handBefore.try_emplace({x.lead, hand}, lead.fit->localTurn(hand));
+    }
+    for (const auto& x : active) {
+        auto& grip = s.simGrips[x.index];
+        if (grip.have) continue;
+        auto& lead = s.people[static_cast<std::size_t>(x.lead)];
+        auto& follow = s.people[static_cast<std::size_t>(x.follow)];
+        grip.slotA = simSlotOf(x.followSpot);
+        grip.slotB = simSlotOf(x.leadSpot);
+        if (follow.binding->at[grip.slotA] < 0) grip.slotA = sPelvis;
+        if (lead.binding->at[grip.slotB] < 0) grip.slotB = sPelvis;
+        const auto ballF = follow.fit->spot(x.followSpot), ballL = lead.fit->spot(x.leadSpot);
+        const int side = handSide(x.leadSpot);
+        const bool closes = side >= 0 && x.lead != x.follow && gripsAround(x.followSpot) && lead.binding->bone[side ? sRHand : sLHand] >= 0;
+        grip.side = closes ? side : -1;
+        grip.radius = ballF.radius;
+        // The held spot exactly as it sits on its joints, and on the leading body: the closed hand's grip, or the
+        // leading part's surface on the held part's side.
+        grip.pointA = follow.fit->spotFrame(x.followSpot);
+        if (closes) {
+            const int hand = side ? sRHand : sLHand;
+            const auto before = lead.fit->localTurn(hand);
+            const auto axis = XMVector3Rotate(load(follow.fit->spotAxis(x.followSpot)), yawTurn(follow));
+            const auto centre = sceneToModel(lead, modelToScene(follow, load(ballF.centre)));
+            lead.fit->grip(side, storeVec(centre), storeVec(XMVector3InverseRotate(axis, yawTurn(lead))), ballF.radius, 1.f, true);
+            grip.wrist = storeQuat(XMQuaternionNormalize(XMQuaternionMultiply(load(lead.fit->localTurn(hand)), XMQuaternionInverse(load(before)))));
+            XMVECTOR handPlace, handTurn;
+            sceneFrame(lead, hand, handPlace, handTurn);
+            const auto held = modelToScene(lead, load(lead.fit->gripPoint(side, ballF.radius + x.lock->gap)));
+            grip.pointB = pointOnJoint(hand, storeVec(XMVector3InverseRotate(held - handPlace, handTurn)));
+            grip.turns = true;
+        } else {
+            // Surfaces meet: the held part's middle is kept one part's and one hand's (or other part's) size from the
+            // leading part's middle, on the side it lay as the hold began - fixed to the leading part, so it follows it
+            // and never flips from one side to the other - nudged as the hold asks. The held part may turn about its
+            // own middle; the two never sink into each other.
+            const auto leadCentre = modelToScene(lead, load(ballL.centre)), followCentre = modelToScene(follow, load(ballF.centre));
+            auto apart = followCentre - leadCentre;
+            const auto facing = yawTurn(s.people[static_cast<std::size_t>(x.lock->other)]);
+            if (XMVectorGetX(XMVector3Length(apart)) < 1e-4f) apart = XMVector3Rotate(XMVectorSet(0, 0, 1, 0), facing);
+            const auto way = XMVector3Normalize(apart);
+            const auto nudge = XMVector3Rotate(XMVectorSet(x.lock->x, x.lock->y, -x.lock->z, 0), facing);
+            // (The nudge is the first character's part's, from the second's.)
+            const auto from = way * (ballL.radius + ballF.radius + x.lock->gap) + nudge * (x.follow == x.lock->role ? 1.f : -1.f);
+            grip.pointB = lead.fit->spotFrame(x.leadSpot);
+            XMVECTOR partPlace, partTurn;
+            sceneFrame(lead, grip.pointB.turn, partPlace, partTurn);
+            grip.pointB.offset = storeVec(load(grip.pointB.offset) + XMVector3InverseRotate(from, partTurn));
+            // A hand on a head or a foot holds it as it holds a hand: it turns with the hand. Elsewhere a hand, or any
+            // other part, only rests on what it holds.
+            grip.turns = side >= 0 && x.lead != x.follow && fusedSlot(x.followSpot) >= 0;
+        }
+        XMVECTOR pa, ta, pb, tb;
+        sceneFrame(follow, grip.slotA, pa, ta);
+        sceneFrame(lead, grip.slotB, pb, tb);
+        grip.turnB = storeQuat(XMQuaternionNormalize(XMQuaternionMultiply(ta, XMQuaternionInverse(tb))));
+        grip.have = true;
+        s.events.push_back({FAPS_EVENT_HOLD_BEGAN, holdNumber(s, x.index)});
+        LOG("[sim] hold %zu begins: role %d's %s in role %d's %s, %s", x.index + 1, x.follow + 1, x.lock->mover == Lock::Mover::first ? x.lock->part.c_str() : x.lock->otherPart.c_str(),
+            x.lead + 1, x.lock->mover == Lock::Mover::first ? x.lock->otherPart.c_str() : x.lock->part.c_str(), closes ? "the hand closing round it" : "resting");
+    }
+    for (const auto& x : active) {
+        const auto& grip = s.simGrips[x.index];
+        if (!grip.have || grip.side < 0) continue;
+        const int hand = grip.side ? sRHand : sLHand;
+        const auto found = handBefore.find({x.lead, hand});
+        if (found == handBefore.end()) continue;
+        // As the hold comes in, so does the grip.
+        const auto wrist = XMQuaternionSlerp(XMQuaternionIdentity(), load(grip.wrist), x.weight);
+        s.people[static_cast<std::size_t>(x.lead)].fit->setLocalTurn(hand, storeQuat(XMQuaternionMultiply(wrist, load(found->second))));
+    }
+
+    // Each simulated body takes its animation this frame.
+    for (int i = 0; i < count; ++i) {
+        if (!involved[static_cast<std::size_t>(i)]) continue;
+        auto& p = s.people[static_cast<std::size_t>(i)];
+        if (!p.sim.built() || p.simFit != p.fit.get()) {
+            p.sim.build(*p.fit);
+            p.simFit = p.fit.get();
+        }
+        if (!p.wasSimulated || jumped) {
+            p.sim.reset();
+            p.sim.support = 1.f;
+        }
+        SimPose anim;
+        anim.hips = storeVec(modelToScene(p, load(p.fit->place(sPelvis))));
+        for (int slot = 0; slot < sFingers; ++slot)
+            anim.turn[static_cast<std::size_t>(slot)] = storeQuat(XMQuaternionNormalize(XMQuaternionMultiply(load(p.fit->referenceTurn(slot)), yawTurn(p))));
+        const int cutsBefore = p.sim.cuts();
+        p.sim.animate(anim, (std::max)(passed, 1.f / 240.f));
+        if (p.sim.cuts() != cutsBefore) {
+            // Started again from its animation, it stands (sits, lies) as its animation does: its weight on the floor.
+            p.sim.support = 1.f;
+            p.simStuck = 0;
+            s.events.push_back({FAPS_EVENT_CUT, static_cast<std::uint32_t>(i + 1)});
+            LOG("[sim] role %d's animation cut away: the body starts again from it", i + 1);
+        }
+    }
+
+    // Who leads, how strongly each joint keeps to its animation, and how much of each body the floor holds up.
+    const float dt = (std::max)(passed, 0.f);
+    for (int i = 0; i < count; ++i) {
+        if (!involved[static_cast<std::size_t>(i)]) continue;
+        auto& p = s.people[static_cast<std::size_t>(i)];
+        auto& body = p.sim;
+        float heldShare = 0.f;
+        bool holds = false;
+        for (const auto& x : active) {
+            if (x.lead == x.follow) continue;
+            if (x.follow == i || (!x.leads && x.lead == i)) heldShare = (std::max)(heldShare, x.weight);
+            if (x.lead == i && x.leads) holds = true;
+        }
+        body.leads = holds && heldShare <= 0.f;
+        // Off the floor by as much as the holds lift its lowest part over where its animation has it.
+        const float lift = (std::max)(0.f, body.lowest(false) - body.lowest(true));
+        const float liftStart = simSettings().liftStart, liftSpan = (std::max)(simSettings().liftFull - liftStart, .005f);
+        float floorHolds = std::clamp(1.f - (lift - liftStart) / liftSpan, 0.f, 1.f);
+        floorHolds = floorHolds * floorHolds * (3.f - 2.f * floorHolds);
+        // (no faster than over two thirds of a second, at the speed as first made)
+        const float handOver = 1.5f * std::clamp(simSettings().speed, .05f, 20.f) * dt;
+        body.support = body.leads ? 1.f : std::clamp(floorHolds, body.support - handOver, body.support + handOver);
+        body.floor = body.lowest(true) - .01f;
+        if (body.leads) {
+            body.authority.fill(1.f);
+            // The holding wrists give a little first, when what they hold cannot turn as far as the hand does; the arms,
+            // when they must, hold to their animation more firmly.
+            for (const auto& x : active) {
+                const int side = handSide(x.leadSpot);
+                if (x.lead != i || side < 0) continue;
+                body.authority[static_cast<std::size_t>(side ? sRUpperArm : sLUpperArm)] = 2.f;
+                for (const int slot : {side ? sRHand : sLHand, side ? sRForearm : sLForearm})
+                    body.authority[static_cast<std::size_t>(slot)] =
+                        (std::min)(body.authority[static_cast<std::size_t>(slot)], 1.f - (1.f - simSettings().holderWrist) * x.weight);
+            }
+            continue;
+        }
+        const float own = .3f + .7f * body.support;
+        body.authority.fill(own);
+        // Its place is the holds' as much as its animation's, as far as it is held.
+        body.authority[sPelvis] = 1.f - (1.f - simSettings().heldPlace) * heldShare;
+        // From the pivot to the held part the hold has the limb.
+        for (const auto& x : active) {
+            for (const auto& [who, spot] : {std::pair{x.follow, x.followSpot}, std::pair{x.leads ? -1 : x.lead, x.leadSpot}}) {
+                if (who != i) continue;
+                for (const int slot : heldChain(simSlotOf(spot))) {
+                    auto& a = body.authority[static_cast<std::size_t>(slot)];
+                    a = (std::min)(a, own + (simSettings().heldLimb - own) * x.weight);
+                }
+            }
+        }
+    }
+
+    // Each group solved together, and every body in it posed so.
+    std::map<int, std::vector<int>> groups;
+    for (int i = 0; i < count; ++i)
+        if (involved[static_cast<std::size_t>(i)]) groups[find(i)].push_back(i);
+    char part[200];
+    for (auto& [top, members] : groups) {
+        std::vector<SimBody*> bodies;
+        std::map<int, int> at;
+        for (const int i : members) {
+            at[i] = static_cast<int>(bodies.size());
+            bodies.push_back(&s.people[static_cast<std::size_t>(i)].sim);
+        }
+        std::vector<SimHold> holds;
+        std::vector<std::size_t> holdNumbers;
+        for (const auto& x : active) {
+            const auto& grip = s.simGrips[x.index];
+            if (!grip.have || find(x.lead) != top) continue;
+            holdNumbers.push_back(x.index);
+            SimHold h;
+            h.a = at[x.follow];
+            h.slotA = grip.slotA;
+            h.pointA = grip.pointA;
+            h.b = at[x.lead];
+            h.slotB = grip.slotB;
+            h.pointB = grip.pointB;
+            h.turnB = grip.turnB;
+            h.turns = grip.turns;
+            h.weight = x.in;
+            h.grip = x.grip;
+            holds.push_back(h);
+        }
+        const auto began = std::chrono::steady_clock::now();
+        const auto report = solveGroup(bodies, holds, dt > 0.f ? dt : 1.f / 60.f);
+        const double spent = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() * 1000.;
+        std::snprintf(part, sizeof part, " | group of %zu: %zu holds, %.1f mm apart before the last step, turned %.1f deg, clamped %.2f, %d rounds, %.2f ms",
+                      bodies.size(), holds.size(), report.worstMiss * 1000.f, XMConvertToDegrees(report.worstTurn), report.clamped, report.iterations, spent);
+        s.simLine += part;
+        // A solve that cannot bring fully held parts together - left from a pose far off, every joint against the wrong
+        // side of its range - is not left to go on so: after three such frames, its held bodies start again from their
+        // animation and come to the holds from there.
+        bool allOn = !holds.empty();
+        std::vector<std::size_t> fullyOn;
+        for (std::size_t k = 0; k < holds.size(); ++k) {
+            const bool on = holds[k].weight >= .999f && holds[k].grip >= .999f;
+            allOn = allOn && on;
+            if (on) fullyOn.push_back(holdNumbers[k]);
+        }
+        std::sort(fullyOn.begin(), fullyOn.end());
+        const bool stuck = allOn && (report.worstMiss > simSettings().stuckGap || report.worstTurn > XMConvertToRadians(simSettings().stuckTurn));
+        for (const int i : members) {
+            auto& who = s.people[static_cast<std::size_t>(i)];
+            // Other holds than those it was last started again under: it may be started again for these.
+            if (!who.simRestartedFor.empty() && who.simRestartedFor != fullyOn) {
+                who.simRestartedFor.clear();
+                who.simToldUnreachable = false;
+            }
+            if (who.sim.leads || !stuck) {
+                who.simStuck = 0;
+                continue;
+            }
+            if (++who.simStuck < (std::max)(1, static_cast<int>(std::lround(simSettings().stuckFrames)))) continue;
+            who.simStuck = 0;
+            // Started again once under these very holds and still they do not close: its joints cannot bring them
+            // together. The solve's closest is kept; starting again would only snap it back and forth.
+            if (who.simRestartedFor == fullyOn) {
+                if (!who.simToldUnreachable)
+                    LOG("[sim] role %d: holds %.0f mm apart, turned %.0f deg, as close as its joints let them come - kept so, not started again",
+                        i + 1, report.worstMiss * 1000.f, XMConvertToDegrees(report.worstTurn));
+                who.simToldUnreachable = true;
+                continue;
+            }
+            who.simRestartedFor = fullyOn;
+            who.sim.reset();
+            who.sim.support = 1.f;
+            s.events.push_back({FAPS_EVENT_STUCK, static_cast<std::uint32_t>(i + 1)});
+            LOG("[sim] role %d stuck (holds %.0f mm apart, turned %.0f deg): its body starts again from its animation", i + 1, report.worstMiss * 1000.f,
+                XMConvertToDegrees(report.worstTurn));
+        }
+        for (const int i : members) {
+            auto& who = s.people[static_cast<std::size_t>(i)];
+            const auto& body = who.sim;
+            who.simDrift = 0.f;
+            for (int slot = 0; slot < sFingers; ++slot)
+                who.simDrift = (std::max)(who.simDrift, XMVectorGetX(XMVector3Length(load(body.place(slot)) - load(body.animPlace(slot)))));
+            std::snprintf(part, sizeof part, " | role %d %s support %.2f hips %.2f m from its animation", i + 1, body.leads ? "leads," : "held,", body.support,
+                          XMVectorGetX(XMVector3Length(load(body.place(sPelvis)) - load(body.animPlace(sPelvis)))));
+            s.simLine += part;
+        }
+    }
+
+    // A held body dragged from where its animation stands it has its animation brought over, slowly and no further than
+    // the hold allows, so its own feet come to stand under it; let go, it goes back. Done before the bodies are put on
+    // the game's skeletons, so they are put where the scene now places them.
+    std::vector<XMVECTOR> pull(static_cast<std::size_t>(count), XMVectorZero());
+    std::vector<float> total(static_cast<std::size_t>(count), 0.f), reach(static_cast<std::size_t>(count), 3.f);
+    for (const auto& x : active) {
+        if (!x.leads || x.lead == x.follow || x.lock->spacing <= 0.f) continue;
+        const auto& body = s.people[static_cast<std::size_t>(x.follow)].sim;
+        const auto missing = XMVectorSetY(load(body.place(sPelvis)) - load(body.animPlace(sPelvis)), 0.f);
+        if (XMVectorGetX(XMVector3Length(missing)) < .005f) continue;
+        pull[static_cast<std::size_t>(x.follow)] += missing * x.weight;
+        total[static_cast<std::size_t>(x.follow)] += x.weight;
+        reach[static_cast<std::size_t>(x.follow)] = (std::min)(reach[static_cast<std::size_t>(x.follow)], x.lock->spacing);
+    }
+    for (std::size_t i = 0; i < s.people.size(); ++i) {
+        auto& p = s.people[i];
+        const auto was = XMVectorSet(p.lockX, 0, p.lockZ, 0);
+        auto offset = was;
+        if (total[i] > 0.f) {
+            const auto step = pull[i] / total[i] * (1.f - std::exp(-dt / .2f));
+            offset = XMVector3ClampLength(offset + step, 0.f, reach[i]);
+        } else offset *= std::exp(-dt / 1.5f);
+        p.lockX = XMVectorGetX(offset);
+        p.lockZ = XMVectorGetZ(offset);
+        // The animation brought over is not the animation moving: the simulated body is not carried along with it (it
+        // would be carried as far as the hold allows, its animation after it, and on past where it was held).
+        if (involved[i]) p.sim.animWas_.hips = storeVec(load(p.sim.animWas_.hips) + (offset - was));
+    }
+
+    // The game's skeleton takes each simulated body's pose: every standard joint turned and placed as the body has it.
+    for (int i = 0; i < count; ++i) {
+        if (!involved[static_cast<std::size_t>(i)]) continue;
+        auto& p = s.people[static_cast<std::size_t>(i)];
+        std::array<Quat, sCount> turns{};
+        std::array<bool, sCount> set{};
+        const auto back = XMQuaternionInverse(yawTurn(p));
+        for (int slot = 0; slot < sFingers; ++slot) {
+            if (!p.binding->has[static_cast<std::size_t>(slot)] || p.binding->at[static_cast<std::size_t>(slot)] < 0) continue;
+            set[static_cast<std::size_t>(slot)] = true;
+            turns[static_cast<std::size_t>(slot)] = storeQuat(XMQuaternionNormalize(XMQuaternionMultiply(load(p.sim.turn(slot)), back)));
+        }
+        p.fit->setReferenceTurns(turns, set, storeVec(sceneToModel(p, load(p.sim.place(sPelvis)))));
+        p.simulated = true;
+    }
+    // The fingers close around what the hand holds.
+    for (const auto& x : active) {
+        const auto& grip = s.simGrips[x.index];
+        if (!grip.have || grip.side < 0) continue;
+        auto& lead = s.people[static_cast<std::size_t>(x.lead)];
+        lead.fit->grip(grip.side, lead.fit->palm(grip.side), lead.fit->palmAcross(grip.side), grip.radius, x.weight, false);
+    }
+    // Diagnostics: how far each turning hold's parts have turned against each other since it began, on the bodies and
+    // on the skeletons that will be drawn.
+    for (const auto& x : active) {
+        const auto& grip = s.simGrips[x.index];
+        if (!grip.have || !grip.turns) continue;
+        auto& lead = s.people[static_cast<std::size_t>(x.lead)];
+        auto& follow = s.people[static_cast<std::size_t>(x.follow)];
+        const auto apart = [&](FXMVECTOR ta, FXMVECTOR tb) {
+            const auto fb = XMQuaternionMultiply(load(grip.turnB), tb);
+            const float dot = std::abs(XMVectorGetX(XMQuaternionDot(XMQuaternionNormalize(ta), XMQuaternionNormalize(fb))));
+            return XMConvertToDegrees(2.f * std::acos(std::clamp(dot, 0.f, 1.f)));
+        };
+        XMVECTOR pa, ta, pb, tb;
+        sceneFrame(follow, grip.slotA, pa, ta);
+        sceneFrame(lead, grip.slotB, pb, tb);
+        std::snprintf(part, sizeof part, " | hold %zu turned %.1f deg on the bodies, %.1f on the skeletons", x.index + 1,
+                      apart(load(follow.sim.turn(grip.slotA)), load(lead.sim.turn(grip.slotB))), apart(ta, tb));
+        s.simLine += part;
+    }
+    for (const auto& x : active) {
+        auto& lead = s.people[static_cast<std::size_t>(x.lead)];
+        auto& follow = s.people[static_cast<std::size_t>(x.follow)];
+        lead.lockShare = (std::max)(lead.lockShare, x.weight);
+        follow.lockShare = (std::max)(follow.lockShare, x.weight);
+        if (Fit::armOf(x.leadSpot) >= 0) lead.lockedArm[static_cast<std::size_t>(Fit::armOf(x.leadSpot))] = true;
+        if (Fit::armOf(x.followSpot) >= 0) follow.lockedArm[static_cast<std::size_t>(Fit::armOf(x.followSpot))] = true;
+    }
+
+    // Diagnostics: how far apart each hold's surfaces are, and each held pair's joints where meant, to find where drawn.
+    for (const auto& x : active) {
+        const auto& lock = *x.lock;
+        auto& p = s.people[static_cast<std::size_t>(lock.role)];
+        auto& q = s.people[static_cast<std::size_t>(lock.other)];
+        const int a = spotIndex(lock.part), b = spotIndex(lock.otherPart);
+        const auto ballA = p.fit->spot(a), ballB = q.fit->spot(b);
+        const float between = XMVectorGetX(XMVector3Length(modelToScene(p, load(ballA.centre)) - modelToScene(q, load(ballB.centre))));
+        s.lockGaps[x.index] = between - ballA.radius - ballB.radius;
+        const int slotA = jointOfSpot(a), slotB = jointOfSpot(b);
+        if (p.binding->bone[slotA] < 0 || q.binding->bone[slotB] < 0) continue;
+        const auto worldA = sceneToWorld(s, modelToScene(p, load(p.fit->place(slotA))));
+        const auto worldB = sceneToWorld(s, modelToScene(q, load(q.fit->place(slotB))));
+        Scene::HoldProbe probe{p.cast.actor, q.cast.actor, p.binding->bone[slotA], q.binding->bone[slotB], storeVec(worldA), storeVec(worldB),
+                               XMVectorGetX(XMVector3Length(worldA - worldB))};
+        const bool limbB = (slotB >= sLUpperArm && slotB <= sRHand && slotB != sRClavicle) || (slotB >= sLThigh && slotB <= sRToe);
+        const std::array<int, 3> chainSlots{sPelvis, limbB ? slotB - 2 : sSpine2, limbB ? slotB - 1 : sNeck};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const int slot = chainSlots[k];
+            if (slot < 0 || q.binding->bone[slot] < 0) continue;
+            probe.chain[k] = q.binding->bone[slot];
+            probe.chainMeant[k] = storeVec(sceneToWorld(s, modelToScene(q, load(q.fit->place(slot)))));
+        }
+        s.holdProbes.push_back(probe);
+    }
+
+}
+
+void meetPartners(Scene& s, float passed) {
+    struct Reach { std::size_t who, whom; int side; Vec3 goal; float weight; };
+    if (!partnerContacts.load()) {
+        for (auto& p : s.people) p.nearX = p.nearZ = 0.f;
+        return;
+    }
+    std::vector<Reach> reaches;
+    for (std::size_t i = 0; i < s.people.size(); ++i) {
+        auto& p = s.people[i];
+        if (!p.sampled || !p.fit || !p.fit->measured() || !p.sample.contacts) continue;
+        for (int side = 0; side < 2; ++side) {
+            const int hand = side ? sRHand : sLHand;
+            if (!p.sample.sample.has[hand] || p.lockedArm[static_cast<std::size_t>(side)]) continue;
+            for (std::size_t j = 0; j < s.people.size(); ++j) {
+                auto& other = s.people[j];
+                if (j == i || !other.sampled || !other.fit || !other.fit->measured()) continue;
+                // Where the source's palm is against the other's source body. Characters animated together are
+                // compared in their file's own space; others at the size they have here.
+                const bool together = p.sample.shared && other.sample.shared;
+                const float theirs = other.fit->scale(), apart = together ? 1.f / (std::max)(1e-3f, s.sharedScale) : 1.f;
+                const auto up = XMVectorSet(0, 1, 0, 0);
+                const auto mine = authoredSpot(p), yours = authoredSpot(other);
+                const auto palm = load(Fit::sourcePalm(p.sample.sample, 1.f, side)) * (together ? p.sample.leg : p.fit->scale());
+                const auto inSource = XMVector3Rotate(palm, XMQuaternionRotationAxis(up, mine.yaw)) +
+                    XMVectorSet((mine.x - yours.x) * apart, 0, (mine.z - yours.z) * apart, 0);
+                const auto point = XMVector3Rotate(inSource, XMQuaternionRotationAxis(up, -yours.yaw)) / (together ? other.sample.leg : theirs);
+                const auto touch = other.fit->sourceTouch(other.sample.sample, 1.f, storeVec(point));
+                if (!touch) continue;
+                const float closeness = std::clamp(1.f - (touch->gap - .02f) / .12f, 0.f, 1.f);
+                if (closeness <= 0.f) continue;
+                float weight = closeness * closeness * (3.f - 2.f * closeness);
+                if (touch->part >= 11) weight *= .5f;  // Two hands meeting each go half way.
+                const auto spot = other.fit->touchPoint(*touch, (std::max)(touch->gap, -.01f) * theirs);
+                reaches.push_back({i, j, side, storeVec(sceneToModel(p, modelToScene(other, load(spot)))), weight * p.sample.weight});
+            }
+        }
+    }
+    for (const auto& reach : reaches) s.people[reach.who].fit->reach(reach.side, reach.goal, reach.weight);
+    // Arms that end short bring the other character a little closer, slowly, as partners adjust to each other.
+    std::vector<XMVECTOR> pull(s.people.size(), XMVectorZero());
+    std::vector<float> total(s.people.size(), 0.f);
+    for (const auto& reach : reaches) {
+        if (reach.weight < .3f) continue;
+        auto& p = s.people[reach.who];
+        const auto short_ = XMVectorSetY(modelToScene(p, load(reach.goal)) - modelToScene(p, load(p.fit->palm(reach.side))), 0.f);
+        // The first character anchors the scene; the other one moves.
+        const bool mover = reach.who != 0;
+        const auto who = mover ? reach.who : reach.whom;
+        pull[who] += (mover ? short_ : -short_) * reach.weight;
+        total[who] += reach.weight;
+    }
+    for (std::size_t i = 0; i < s.people.size(); ++i) {
+        auto& p = s.people[i];
+        if (total[i] > 0.f) {
+            const auto step = pull[i] / total[i] * (1.f - std::exp(-passed / .25f));
+            auto offset = XMVector3ClampLength(XMVectorSet(p.nearX, 0, p.nearZ, 0) + step, 0.f, .4f);
+            p.nearX = XMVectorGetX(offset);
+            p.nearZ = XMVectorGetZ(offset);
+        } else {
+            const float keep = std::exp(-passed / 2.f);
+            p.nearX *= keep;
+            p.nearZ *= keep;
+        }
+    }
+}
+
+// Turns a pose in the scene into the character's own model space, wherever the game has them.
+bool place(const Scene& s, const Performer& p, Fit::Output& out, Vec3* worldPlace = nullptr, Quat* worldTurn = nullptr) {
+    Placement here;
+    if (!readPlacement(p.cast.actor, here)) return false;
+    const auto up = XMVectorSet(0, 1, 0, 0);
+    const auto spot = spotOf(p);
+    const auto toWorld = XMQuaternionRotationAxis(up, spot.yaw + s.anchorYaw);
+    const auto back = XMQuaternionInverse(XMQuaternionNormalize(load(here.rotation)));
+    const auto turn = XMQuaternionMultiply(toWorld, back);
+    const auto world = sceneToWorld(s, XMVectorSet(spot.x, 0, spot.z, 0));
+    const auto offset = XMVector3Rotate(world - load(here.position), back) / load(Vec3{here.scale[0], here.scale[1], here.scale[2]});
+    if (XMVectorGetX(XMVector3Length(offset)) > 60.f) return false;
+    const auto sceneTurn = load(out.rootTurn), scenePlace = load(out.rootPlace);
+    out.rootTurn = storeQuat(XMQuaternionMultiply(sceneTurn, turn));
+    out.rootPlace = storeVec(XMVector3Rotate(scenePlace, turn) + XMVectorSetW(offset, 0.f));
+    // The same root in the world, so the body is drawn there even if the game moves the character before it draws it.
+    if (worldPlace) *worldPlace = storeVec(world + XMVector3Rotate(scenePlace, toWorld));
+    if (worldTurn) *worldTurn = storeQuat(XMQuaternionMultiply(sceneTurn, toWorld));
+    return true;
+}
+
+// Turns as rotation vectors: the axis, as long as the angle, the short way round.
+XMVECTOR turnVector(FXMVECTOR q) {
+    auto r = XMQuaternionNormalize(q);
+    if (XMVectorGetW(r) < 0.f) r = XMVectorNegate(r);
+    const float w = std::clamp(XMVectorGetW(r), -1.f, 1.f), s = std::sqrt((std::max)(0.f, 1.f - w * w));
+    if (s < 1e-6f) return XMVectorZero();
+    return XMVectorScale(XMVectorSetW(r, 0.f), 2.f * std::acos(w) / s);
+}
+XMVECTOR turnOfVector(FXMVECTOR v) {
+    const float angle = XMVectorGetX(XMVector3Length(v));
+    return angle < 1e-7f ? XMQuaternionIdentity() : XMQuaternionRotationAxis(XMVectorScale(v, 1.f / angle), angle);
+}
+
+// A hold coming in or going out takes that much of what it does to each joint.
+void takeHolds(const Performer& p, Fit::Output& out) {
+    if (p.lockShare >= 1.f || out.joints.size() != p.unlocked.joints.size()) return;
+    const float share = (std::max)(0.f, p.lockShare);
+    for (std::size_t i = 0; i < out.joints.size(); ++i) {
+        const auto from = load(p.unlocked.joints[i].local);
+        const auto change = XMQuaternionMultiply(XMQuaternionInverse(from), load(out.joints[i].local));
+        out.joints[i].local = storeQuat(XMQuaternionMultiply(from, turnOfVector(XMVectorScale(turnVector(change), share))));
+    }
+    const auto from = load(p.unlocked.rootTurn);
+    out.rootTurn = storeQuat(XMQuaternionMultiply(from, turnOfVector(XMVectorScale(turnVector(XMQuaternionMultiply(XMQuaternionInverse(from), load(out.rootTurn))), share))));
+    out.rootPlace = storeVec(XMVectorLerp(load(p.unlocked.rootPlace), load(out.rootPlace), share));
+}
+
+// Where this frame's holds start from: last frame's held pose, eased a little back toward the animation so that what is
+// no longer needed lets go, on this frame's animated pose.
+void startFromBefore(Performer& p) {
+    const auto& was = p.heldBefore;
+    const auto& under = p.unlockedBefore;
+    if (was.joints.size() != p.unlocked.joints.size() || under.joints.size() != was.joints.size()) return;
+    constexpr float keep = .9f;
+    // What the holds did on the last two frames, evened: a solve that overshoots one frame and comes back the next would
+    // otherwise feed on itself and set the held body rocking between two poses, frame after frame.
+    const bool earlier = p.heldEarlier.joints.size() == was.joints.size() && p.unlockedEarlier.joints.size() == was.joints.size();
+    Fit::Output start = p.unlocked;
+    for (std::size_t i = 0; i < start.joints.size(); ++i) {
+        auto change = turnVector(XMQuaternionMultiply(XMQuaternionInverse(load(under.joints[i].local)), load(was.joints[i].local)));
+        if (earlier) {
+            const auto before = turnVector(XMQuaternionMultiply(XMQuaternionInverse(load(p.unlockedEarlier.joints[i].local)), load(p.heldEarlier.joints[i].local)));
+            change = (change + before) * .5f;
+        }
+        start.joints[i].local = storeQuat(XMQuaternionMultiply(load(p.unlocked.joints[i].local), turnOfVector(XMVectorScale(change, keep))));
+    }
+    // The body itself starts where its animation has it: where the holds move it is found afresh each frame, never
+    // added onto the last frame's, so it cannot build up and swing.
+    p.fit->adopt(start);
+}
+
+void blend(Fit::Output& out, const Fit::Output& from, float share) {
+    if (from.joints.size() != out.joints.size() || share >= 1.f) return;
+    for (std::size_t i = 0; i < out.joints.size(); ++i)
+        out.joints[i].local = storeQuat(XMQuaternionSlerp(load(from.joints[i].local), load(out.joints[i].local), share));
+    out.rootTurn = storeQuat(XMQuaternionSlerp(load(from.rootTurn), load(out.rootTurn), share));
+    out.rootPlace = storeVec(XMVectorLerp(load(from.rootPlace), load(out.rootPlace), share));
+}
+
+// The face expressions put on a performer at a moment: every active expression's face changes, scaled by its strength
+// through its fades, added together. Empty when none shows.
+std::vector<BodyPose::FaceMove> faceOf(const Scene& s, const Performer& p, int role, double time);
+
+void pose(Scene& s, float passed) {
+    for (auto& p : s.people) ready(p);
+    sampleEveryone(s);
+    anchor(s);
+    if (!s.anchored) {
+        s.message = "Waiting for a character to come into view.";
+        return;
+    }
+    for (auto& p : s.people) {
+        if (!p.sampled || !p.fit || !p.fit->measured()) continue;
+        FitOptions options;
+        options.floor = p.sample.floor && simSettings().fitFloor;
+        options.contacts = p.sample.contacts && simSettings().fitContacts;
+        options.clearance = p.sample.clearance && simSettings().fitClearance;
+        options.lift = p.sample.lift;
+        // Samples are in legs, so the source's leg is one.
+        p.fit->solve(p.sample.sample, 1.f, p.sample.rest, options);
+        for (int limb = 0; limb < 4; ++limb) p.animLimbs[static_cast<std::size_t>(limb)] = p.fit->limbState(limb);
+        p.animLowest = p.fit->lowest();
+    }
+    meetPartners(s, passed);
+    loadSimSettings();
+    if (simulatedHolds()) simulateLocks(s, passed);
+    else holdLocks(s, passed);
+    const double now = clockSeconds();
+    s.message.clear();
+    for (auto& p : s.people) {
+        if (!p.cast.actor) continue;
+        if (!actorAlive(p.cast.actor)) {
+            // Streaming can lose someone for a moment; only a lasting loss lets them go.
+            if (!p.lostAt) p.lostAt = GetTickCount64();
+            if (GetTickCount64() - p.lostAt > 3000) {
+                watchActor(p.cast.actor, false);
+                p.cast.actor = 0;
+                s.message = "A character left. Choose another to take their place.";
+            }
+            continue;
+        }
+        p.lostAt = 0;
+        if (!p.sampled || !p.fit || !p.fit->measured()) {
+            setPose(p.cast.actor, nullptr);
+            if (!p.fit) s.message = "Waiting for a character to come into view.";
+            p.hasShown = false;
+            continue;
+        }
+        Fit::Output out;
+        p.fit->finish(out);
+        // Let go by the simulated skeleton still far from its animation (it ran out of time), a body eases back to it.
+        if (p.wasSimulated && !p.simulated && p.hasShown && p.simDrift > 2.f * simSettings().settleDrift) {
+            p.from = p.shown;
+            p.blendFrom = now;
+            p.blendSeconds = simSettings().letGoBlend;
+            p.blendEase = 1.f;
+        }
+        if (p.lockShare > 0.f && !p.simulated) {
+            p.heldEarlier = std::move(p.heldBefore);
+            p.unlockedEarlier = std::move(p.unlockedBefore);
+            p.heldBefore = out;
+            p.unlockedBefore = p.unlocked;
+            takeHolds(p, out);
+        } else {
+            p.heldBefore = {};
+            p.unlockedBefore = {};
+            p.heldEarlier = {};
+            p.unlockedEarlier = {};
+        }
+        if (p.blendFrom >= 0. && p.from.joints.size() == out.joints.size()) {
+            const float t = p.blendSeconds > 1e-3f ? static_cast<float>((now - p.blendFrom) / p.blendSeconds) : 1.f;
+            if (t < 1.f) blend(out, p.from, faps::ease(static_cast<Expression::Ease>(std::clamp(static_cast<int>(std::lround(p.blendEase)), 0, 4)), t));
+            else p.blendFrom = -1.;
+        }
+        p.shown = out;
+        p.hasShown = true;
+        Vec3 worldPlace{};
+        Quat worldTurn{};
+        if (!place(s, p, out, &worldPlace, &worldTurn)) continue;
+        auto body = std::make_shared<BodyPose>();
+        // Pinned in the world while it holds or is held, so a nudge between being posed and being drawn cannot part them.
+        if (p.lockShare > 0.f) {
+            body->inWorld = true;
+            body->worldPlace = worldPlace;
+            body->worldTurn = worldTurn;
+        }
+        body->binding = p.binding;
+        body->fit = std::move(out);
+        body->weight = p.sample.weight;
+        body->face = faceOf(s, p, static_cast<int>(&p - s.people.data()), s.timeline.time());
+        if (s.pack->ending == Pack::Ending::stay && p.cast.actor != playerActor()) body->placeWeight = 1.f;
+        setPose(p.cast.actor, std::move(body));
+    }
+    // Diagnostics: each held pair, where the scene means the two joints to be and where they were last drawn.
+    const bool tracking = simSettings().log;
+    // Only frames that moved on count, so a paused scene does not use the log up.
+    static double loggedAt = -1.;
+    const bool movedOn = s.timeline.time() != loggedAt;
+    loggedAt = s.timeline.time();
+    // Every frame of the scene, holding or not: each hold's share and how far apart its parts are, and how every
+    // performer's limbs sit, against how the animation alone has them.
+    constexpr int logLines = 400000;
+    if (tracking && movedOn && s.holdLogged < logLines) {
+        std::string locks;
+        char part[160];
+        for (std::size_t i = 0; i < s.pack->locks.size() && i < s.lockGaps.size(); ++i) {
+            if (std::isnan(s.lockGaps[i])) continue;
+            std::snprintf(part, sizeof part, " | hold %zu share %.2f surfaces %.0f mm", i + 1, lockWeight(s.pack->locks[i], s.timeline.time()),
+                          s.lockGaps[i] * 1000.f);
+            locks += part;
+        }
+        LOG("[seq] t %.3f f%u%s", s.timeline.time(), drawnFrame(), locks.empty() ? " | no hold" : locks.c_str());
+        ++s.holdLogged;
+        if (!s.simLine.empty()) {
+            LOG("[sim] t %.3f%s", s.timeline.time(), s.simLine.c_str());
+            ++s.holdLogged;
+        }
+        static const char* const limbNames[4] = {"left arm", "right arm", "left leg", "right leg"};
+        for (std::size_t r = 0; r < s.people.size(); ++r) {
+            const auto& p = s.people[r];
+            if (!p.fit || !p.fit->measured() || !p.cast.actor) continue;
+            std::string limbs;
+            for (int limb = 0; limb < 4; ++limb) {
+                const auto now = p.fit->limbState(limb), was = p.animLimbs[static_cast<std::size_t>(limb)];
+                if (!now.have) continue;
+                std::snprintf(part, sizeof part, " | %s range %.2f (%.2f) bend %.0f (%.0f) sideways %.0f (%.0f) over %.0f (%.0f) twisted %.0f",
+                              limbNames[limb], now.range, was.range, now.bend, was.bend, now.sideways, was.sideways, now.over, was.over,
+                              Fit::twistFrom(now, was));
+                limbs += part;
+            }
+            LOG("[limbs] t %.3f role %zu held %.2f%s", s.timeline.time(), r + 1, p.lockShare, limbs.c_str());
+            ++s.holdLogged;
+        }
+    }
+    if (tracking && movedOn && !s.holdProbes.empty() && s.holdLogged < logLines) {
+        for (const auto& h : s.holdProbes) {
+            probeJoint(h.actorA, h.boneA);
+            probeJoint(h.actorB, h.boneB);
+            Vec3 a{}, b{};
+            unsigned fa = 0, fb = 0;
+            const bool drawn = drawnJoint(h.actorA, h.boneA, a, fa) && drawnJoint(h.actorB, h.boneB, b, fb);
+            const auto d = [](const Vec3& x, const Vec3& y) {
+                return std::sqrt((x[0] - y[0]) * (x[0] - y[0]) + (x[1] - y[1]) * (x[1] - y[1]) + (x[2] - y[2]) * (x[2] - y[2]));
+            };
+            ++s.holdLogged;
+            if (!drawn) {
+                LOG("[hold] t %.3f f%u meant gap %.3f, not drawn yet", s.timeline.time(), drawnFrame(), h.meantGap);
+                continue;
+            }
+            // The held body, joint by joint up to the held one, and where the game has it.
+            {
+                float off[3]{-1.f, -1.f, -1.f};
+                Vec3 chainAt[3]{};
+                bool chainDrawn[3]{};
+                for (std::size_t k = 0; k < 3; ++k) {
+                    if (h.chain[k] < 0) continue;
+                    probeJoint(h.actorB, h.chain[k]);
+                    unsigned f = 0;
+                    chainDrawn[k] = drawnJoint(h.actorB, h.chain[k], chainAt[k], f);
+                    if (chainDrawn[k]) off[k] = d(chainAt[k], h.chainMeant[k]);
+                }
+                // The last bone up to the held joint, drawn and meant: its length, and its bend from the bone above.
+                float lengthDrawn = -1.f, lengthMeant = -1.f, bendDrawn = -1.f, bendMeant = -1.f;
+                const auto bend = [](const Vec3& a, const Vec3& m, const Vec3& z) {
+                    const auto u = XMVector3Normalize(XMVectorSet(m[0] - a[0], m[1] - a[1], m[2] - a[2], 0));
+                    const auto v = XMVector3Normalize(XMVectorSet(z[0] - m[0], z[1] - m[1], z[2] - m[2], 0));
+                    return XMConvertToDegrees(std::acos(std::clamp(XMVectorGetX(XMVector3Dot(u, v)), -1.f, 1.f)));
+                };
+                if (chainDrawn[1] && chainDrawn[2]) {
+                    lengthDrawn = d(b, chainAt[2]);
+                    lengthMeant = d(h.meantB, h.chainMeant[2]);
+                    bendDrawn = bend(chainAt[1], chainAt[2], b);
+                    bendMeant = bend(h.chainMeant[1], h.chainMeant[2], h.meantB);
+                }
+                Placement here;
+                const bool placed = readPlacement(h.actorB, here);
+                LOG("[holdchain] t %.3f f%u hips %.3f upper %.3f lower %.3f held %.3f | last bone %.3f meant %.3f, bend %.1f meant %.1f | placed (%.3f %.3f %.3f)",
+                    s.timeline.time(), drawnFrame(), off[0], off[1], off[2], d(b, h.meantB), lengthDrawn, lengthMeant, bendDrawn, bendMeant,
+                    placed ? here.position[0] : 0.f, placed ? here.position[1] : 0.f, placed ? here.position[2] : 0.f);
+            }
+            LOG("[hold] t %.3f f%u meant gap %.3f drawn gap %.3f (f%u f%u); leader drawn %.3f from meant, follower %.3f; "
+                "meant A (%.2f %.2f %.2f) B (%.2f %.2f %.2f) drawn A (%.2f %.2f %.2f) B (%.2f %.2f %.2f)",
+                s.timeline.time(), drawnFrame(), h.meantGap, d(a, b), fa, fb, d(a, h.meantA), d(b, h.meantB),
+                h.meantA[0], h.meantA[1], h.meantA[2], h.meantB[0], h.meantB[1], h.meantB[2], a[0], a[1], a[2], b[0], b[1], b[2]);
+        }
+    }
+}
+
+// ---- Endings --------------------------------------------------------------------------------------
+
+// Each character the scene can move is stood where the animation left them, facing the way they ended, and stays there.
+void stayWhereEnded(Scene& s) {
+    if (!s.anchored) return;
+    const auto up = XMVectorSet(0, 1, 0, 0);
+    for (auto& p : s.people) {
+        if (!p.cast.actor || p.shown.joints.empty() || p.cast.actor == playerActor() || !actorAlive(p.cast.actor)) continue;
+        Placement here;
+        if (!readPlacement(p.cast.actor, here)) continue;
+        const auto& end = p.shown;
+        // The hips' forward in the fit's space: +X is left, -Z forward.
+        const auto left = load(end.place[sLThigh]) - load(end.place[sRThigh]);
+        auto forward = XMVector3Cross(up, XMVectorSetY(left, 0.f));
+        if (XMVectorGetX(XMVector3LengthSq(forward)) < 1e-6f) forward = XMVectorSet(0, 0, -1, 0);
+        const float turned = std::atan2(-XMVectorGetX(forward), -XMVectorGetZ(forward));
+        const auto world = sceneToWorld(s, modelToScene(p, XMVectorSetY(load(end.rootPlace), 0.f)));
+        const Vec3 spot{XMVectorGetX(world), here.position[1], XMVectorGetZ(world)};
+        if (moveCharacter(p.cast.actor, spot, s.anchorYaw + spotOf(p).yaw + turned)) {
+            p.walked = true;
+            LOG("A character stays where the animation ended.");
+        }
+    }
+}
+
+// ---- Marks and holds -----------------------------------------------------------------------
+
+void takeMarks(Scene& s) {
+    if (!s.anchored) return;
+    for (std::size_t i = 0; i < s.people.size(); ++i) {
+        auto& p = s.people[i];
+        if (!p.cast.actor || p.cast.actor == playerActor()) continue;
+        if (!p.held) {
+            p.held = true;
+            holdCharacter(p.cast.actor, true);
+        }
+        if (p.moved) continue;
+        p.moved = true;
+        // The game lights, shadows and culls a character where it has them, so it gets them there too.
+        const auto& role = s.pack->roles[i];
+        const auto at = p.sampled ? authoredSpot(p) : Spot{role.x, role.z, XMConvertToRadians(role.yaw)};
+        const auto mark = sceneToWorld(s, XMVectorSet(at.x, 0, at.z, 0));
+        const Vec3 spot = storeVec(mark);
+        const float yaw = s.anchorYaw + at.yaw;
+        if (XMVectorGetX(XMVector3Length(mark - load(p.home.position))) > .05f || std::abs(std::remainder(yaw - facingOf(p.home.rotation), XM_2PI)) > .03f)
+            moveCharacter(p.cast.actor, spot, yaw);
+    }
+}
+
+void leave(Scene& s) {
+    for (auto& p : s.people) {
+        if (!p.cast.actor) continue;
+        setPose(p.cast.actor, nullptr);
+        if (p.moved && !p.walked && actorAlive(p.cast.actor)) moveCharacter(p.cast.actor, p.home.position, facingOf(p.home.rotation));
+        if (p.held) holdCharacter(p.cast.actor, false);
+        watchActor(p.cast.actor, false);
+    }
+}
+
+// ---- Sound -----------------------------------------------------------------------------------
+
+void updateSounds(Scene& s, const Timeline::Step& step) {
+    const auto& sounds = s.pack->sounds;
+    const double now = s.timeline.time();
+    const bool running = s.timeline.playing();
+    const double offset = audioOffset.load() / 1000.;
+    for (std::size_t i = 0; i < sounds.size(); ++i) {
+        const auto& item = sounds[i];
+        const auto file = *s.folder / L"sounds" / std::filesystem::u8path(item.file);
+        sound::prepare(file);
+        const auto id = voiceId(i);
+        const double into = now - item.start;
+        const bool inside = into >= 0. && into < item.length;
+        auto& on = s.sounding[i];
+        if (!running) {
+            if (on && !(item.through && s.timeline.finished())) sound::stop(id, .05f);
+            on = false;
+            continue;
+        }
+        if (item.through && on) {
+            // Plays on over loops until its own end or the scene's.
+            if (!sound::active(id)) on = false;
+            else {
+                sound::setRate(id, s.timeline.rate());
+                continue;
+            }
+            if (!inside) continue;
+        }
+        if (!inside) {
+            if (on) sound::stop(id, .03f);
+            on = false;
+            continue;
+        }
+        const double length = sound::length(file);
+        double want = item.in + into + offset;
+        if (item.loop && length > 0.) want = std::fmod((std::max)(0., want), length);
+        if (want < 0.) continue;
+        bool restart = !on;
+        if (on && (step.wrapped || step.jumped) && !item.through) {
+            const auto heard = sound::position(id);
+            restart = !heard || std::abs(*heard - want) > .03;
+        }
+        if (restart) on = length > 0. && sound::play(id, file, want, item.volume, item.loop);
+        // At the stage's speed, keeping its pitch.
+        if (on) sound::setRate(id, s.timeline.rate());
+    }
+}
+
+// The leading sound, while one plays, keeps the time.
+void followSound(Scene& s) {
+    for (std::size_t i = 0; i < s.pack->sounds.size(); ++i) {
+        const auto& item = s.pack->sounds[i];
+        if (!item.clock || item.loop || !s.sounding[i]) continue;
+        const auto heard = sound::position(voiceId(i));
+        if (!heard) continue;
+        s.timeline.follow(item.start + (*heard - item.in) - audioOffset.load() / 1000.);
+        return;
+    }
+}
+
+void fire(Scene& s, const std::vector<const Event*>& events) {
+    for (const auto* event : events) {
+        const auto actor = event->role < static_cast<int>(s.people.size()) ? s.people[event->role].cast.actor : 0;
+        due.push_back({event->action, event->value, event->extra, actor, event->restore});
+    }
+}
+
+// ---- The game's skeletons and clips ------------------------------------------------------------
+
+std::mutex rigLock;
+std::string rigStatus = "Reading the game's skeletons...";
+bool rigsDone = false;
+std::vector<std::shared_ptr<const Rig>> rigs;
+archive::Index gameClips;
+archive::Index faceClips;  // the faces' expressions and actions
+
+// ---- Faces ------------------------------------------------------------------------------------------------------
+// An expression as a skeleton's face has it: its clip, the moment it holds when it is not played, and which face bones
+// it moves (the mouth alone, for the mouth open).
+struct FaceSource {
+    std::shared_ptr<const FaceClip> clip;
+    unsigned hold = 0;
+    std::vector<bool> use;
+};
+std::mutex faceLock;
+std::map<std::string, std::shared_ptr<const FaceSource>> faceCache;  // by skeleton and expression; null when there is none
+
+std::shared_ptr<const FaceSource> faceSource(const Rig& rig, const std::string& face) {
+    const auto key = rig.path + "|" + face;
+    {
+        std::lock_guard guard(faceLock);
+        if (const auto found = faceCache.find(key); found != faceCache.end()) return found->second;
+    }
+    // character/model/1_pc/2_phw/phw_01.pab: its faces are under character/motion/1_pc/2_phw/99_facial, named f_cd_phw_.
+    std::shared_ptr<FaceSource> made;
+    const auto slash = rig.path.rfind('/');
+    const std::string model = "character/model/";
+    if (slash != std::string::npos && rig.path.compare(0, model.size(), model) == 0) {
+        const auto folder = "character/motion/" + rig.path.substr(model.size(), slash - model.size()) + "/99_facial/";
+        const auto file = rig.path.substr(slash + 1);
+        const auto kind = file.substr(0, file.find('_'));
+        const auto emotion = [&](const std::string& id) { return folder + "99_emotion/f_cd_" + kind + "_emo_" + id + "_00_0001.paa"; };
+        const auto action = [&](const std::string& id, int take) { return folder + "00_action/f_cd_" + kind + "_act_" + id + "_00_000" + std::to_string(take) + ".paa"; };
+        const bool mouth = face == "mouth open";
+        const auto path = mouth ? action("attack", 2) : face == "pain" ? action("dam", 3) : face == "shout" ? action("attack", 3)
+                        : face == "eyes closed" ? emotion("closeeye") : face == "get hit" ? emotion("get_hit") : emotion(face);
+        Bytes bytes;
+        {
+            std::lock_guard guard(rigLock);
+            if (const auto found = faceClips.find(path); found != faceClips.end()) {
+                try { bytes = archive::read(found->second); } catch (...) { }
+            }
+        }
+        std::string error;
+        if (auto clip = bytes.empty() ? nullptr : importFaceClip(face, bytes, rig, error)) {
+            made = std::make_shared<FaceSource>();
+            made->clip = clip;
+            made->use.assign(clip->bones.size(), true);
+            if (mouth) {
+                // The mouth alone: jaw, lips, chin, teeth and tongue; and its widest moment, by the lower teeth.
+                int teeth = -1;
+                for (std::size_t b = 0; b < clip->bones.size(); ++b) {
+                    const auto& name = rig.bones[static_cast<std::size_t>(clip->bones[b])].name;
+                    made->use[b] = name.rfind("B_Chin", 0) == 0 || name.rfind("B_Lip", 0) == 0 || name.rfind("B_Tooth", 0) == 0 ||
+                                   name.rfind("B_Tongue", 0) == 0;
+                    if (name == "B_Toothdown_C") teeth = static_cast<int>(b);
+                }
+                float widest = -1.f;
+                for (unsigned frame = 0; teeth >= 0 && frame < clip->frames; ++frame) {
+                    const float w = std::abs(clip->turns[frame * clip->bones.size() + static_cast<std::size_t>(teeth)][3]);
+                    const float open = 1.f - w;
+                    if (open > widest) {
+                        widest = open;
+                        made->hold = frame;
+                    }
+                }
+            } else {
+                float strongest = -1.f;
+                for (unsigned frame = 0; frame < clip->frames; ++frame)
+                    if (const float s = clip->strengthAt(frame); s > strongest) {
+                        strongest = s;
+                        made->hold = frame;
+                    }
+            }
+        } else LOG("No face \"%s\" for %s: %s", face.c_str(), rig.path.c_str(), bytes.empty() ? "the game has no such clip" : error.c_str());
+        if (made) LOG("[face] \"%s\" for %s: %s, %zu face bones, %u frames, held at frame %u", face.c_str(), rig.path.c_str(), path.c_str(),
+                      made->clip->bones.size(), made->clip->frames, made->hold);
+    }
+    std::lock_guard guard(faceLock);
+    faceCache[key] = made;
+    return made;
+}
+
+std::vector<BodyPose::FaceMove> faceOf(const Scene& s, const Performer& p, int role, double time) {
+    std::vector<BodyPose::FaceMove> moves;
+    if (!s.pack || (s.pack->expressions.empty() && s.liveFaces.empty()) || !p.binding || !p.binding->rig) return moves;
+    std::map<int, std::size_t> at;  // rig bone -> its place in `moves`
+    auto faces = s.pack->expressions;
+    faces.insert(faces.end(), s.liveFaces.begin(), s.liveFaces.end());
+    for (const auto& e : faces) {
+        if (e.role != role) continue;
+        if (!simSettings().faces) break;
+        const float weight = e.weightAt(static_cast<float>(time)) * (std::max)(0.f, simSettings().faceStrength);
+        if (weight <= 1e-3f) continue;
+        const auto source = faceSource(*p.binding->rig, e.face);
+        if (!source || !source->clip || source->clip->frames == 0) continue;
+        const auto& clip = *source->clip;
+        // Played, it runs through its own motion over and over from where it starts; otherwise its strongest moment.
+        float frame = static_cast<float>(source->hold);
+        if (e.play && clip.frames > 1) frame = std::fmod(static_cast<float>(time - e.start) * 30.f, static_cast<float>(clip.frames - 1));
+        const auto first = static_cast<unsigned>(std::clamp(frame, 0.f, static_cast<float>(clip.frames - 1)));
+        const auto second = (std::min)(first + 1, clip.frames - 1);
+        const float between = frame - static_cast<float>(first);
+        const auto count = clip.bones.size();
+        for (std::size_t b = 0; b < count; ++b) {
+            if (!source->use[b]) continue;
+            const auto turn = XMQuaternionSlerp(load(clip.turns[first * count + b]), load(clip.turns[second * count + b]), between);
+            const auto shift = XMVectorLerp(load(clip.shifts[first * count + b]), load(clip.shifts[second * count + b]), between);
+            auto [slot, fresh] = at.try_emplace(clip.bones[b], moves.size());
+            if (fresh) moves.push_back({clip.bones[b], {0, 0, 0, 1}, {}});
+            auto& move = moves[slot->second];
+            move.turn = storeQuat(XMQuaternionMultiply(XMQuaternionSlerp(XMQuaternionIdentity(), turn, weight), load(move.turn)));
+            move.shift = storeVec(load(move.shift) + shift * weight);
+        }
+    }
+    return moves;
+}
+
+void readRigs(std::filesystem::path root) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    try {
+        unsigned unreadable = 0;
+        constexpr std::string_view models = "character/model/1_pc/", motions = "character/motion/1_pc/";
+        auto index = archive::scan(root, {".pab", ".paa"}, [&](std::string_view path) {
+            const auto type = path.size() > 4 ? path.substr(path.size() - 4) : std::string_view();
+            // Body clips, and of the faces' clips only their expressions and actions (not every line of speech).
+            const bool face = path.find("/99_facial/99_emotion/") != path.npos || path.find("/99_facial/00_action/") != path.npos;
+            return (type == ".pab" && path.substr(0, models.size()) == models) ||
+                   (type == ".paa" && path.substr(0, motions.size()) == motions && (path.find("/99_") == path.npos || face));
+        }, &unreadable);
+        archive::Index faces;
+        for (auto it = index.begin(); it != index.end();) {
+            if (it->first.find("/99_facial/") == it->first.npos) {
+                ++it;
+                continue;
+            }
+            faces.emplace(it->first, it->second);
+            it = index.erase(it);
+        }
+        std::vector<std::shared_ptr<const Binding>> found;
+        std::vector<std::shared_ptr<const Rig>> read;
+        for (auto it = index.begin(); it != index.end();) {
+            if (it->first.compare(it->first.size() - 4, 4, ".pab") != 0) {
+                ++it;
+                continue;
+            }
+            try {
+                auto rig = std::make_shared<const Rig>(readRig(it->first, archive::read(it->second)));
+                std::string error;
+                if (auto binding = bindRig(rig, error)) {
+                    found.push_back(binding);
+                    read.push_back(rig);
+                }
+            } catch (const std::exception&) {
+                // Another skeleton may still do.
+            }
+            it = index.erase(it);
+        }
+        LOG("Read %zu character skeletons and listed %zu of the game's clips and %zu of its face clips.", found.size(), index.size(), faces.size());
+        setBindings(found);
+        std::lock_guard guard(rigLock);
+        rigs = std::move(read);
+        gameClips = std::move(index);
+        faceClips = std::move(faces);
+        rigsDone = !found.empty();
+        rigStatus = rigsDone ? "" : "The game's character skeletons could not be read.";
+    } catch (const std::exception& error) {
+        LOG_ERR("The game's skeletons could not be read: %s", error.what());
+        std::lock_guard guard(rigLock);
+        rigStatus = "The game's character skeletons could not be read.";
+    }
+}
+
+}
+
+void Motions::folder(const std::filesystem::path& value) {
+    if (value == folder_) return;
+    folder_ = value;
+    loaded_.clear();
+}
+
+const Motion* Motions::get(const std::string& name) {
+    for (const auto& [known, motion] : loaded_) if (known == name) return motion.get();
+    if (!safeFile(name)) return nullptr;
+    // A missing file is remembered as missing, so it is not looked for every frame.
+    loaded_.emplace_back(name, readMotion(folder_ / L"motions" / std::filesystem::u8path(name)));
+    return loaded_.back().second.get();
+}
+
+void Motions::lookAgain() {
+    loaded_.erase(std::remove_if(loaded_.begin(), loaded_.end(), [](const auto& entry) { return !entry.second; }), loaded_.end());
+}
+
+void open(std::shared_ptr<const Pack> pack, std::shared_ptr<const std::filesystem::path> folder, std::vector<Cast> cast) {
+    clearProbes();
+    auto made = std::make_unique<Scene>();
+    made->pack = pack;
+    made->folder = folder;
+    made->motions.folder(*folder);
+    // Read every motion before the scene starts, here rather than on the game's thread.
+    for (const auto& clip : pack->clips) made->motions.get(clip.motion);
+    for (const auto& item : pack->sounds) sound::prepare(*folder / L"sounds" / std::filesystem::u8path(item.file));
+    made->timeline.load(pack);
+    made->people.resize(pack->roles.size());
+    made->last = clockSeconds();
+    for (std::size_t i = 0; i < made->people.size() && i < cast.size(); ++i) {
+        made->people[i].cast = cast[i];
+        watchActor(cast[i].actor, true);
+    }
+    std::lock_guard guard(lock);
+    retire(scene);
+    made->serial = ++serials;
+    scene = std::move(made);
+}
+
+void edit(std::shared_ptr<const Pack> pack) {
+    Motions motions;
+    {
+        std::lock_guard guard(lock);
+        if (!scene) return;
+        motions = scene->motions;  // What is read already stays read.
+    }
+    motions.lookAgain();
+    for (const auto& clip : pack->clips) motions.get(clip.motion);
+    std::lock_guard guard(lock);
+    if (!scene) return;
+    const auto time = scene->timeline.time();
+    const bool playing = scene->timeline.playing();
+    if (pack->sounds.size() != scene->pack->sounds.size() ||
+        !std::equal(pack->sounds.begin(), pack->sounds.end(), scene->pack->sounds.begin(),
+                    [](const Sound& a, const Sound& b) { return a.file == b.file && a.start == b.start && a.in == b.in && a.volume == b.volume; })) {
+        sound::stopAll();
+        scene->sounding.clear();
+    }
+    scene->pack = pack;
+    scene->motions = std::move(motions);
+    scene->timeline.load(pack);
+    scene->timeline.seek(time);
+    if (playing) scene->timeline.play();
+    const auto before = scene->people.size();
+    for (std::size_t i = pack->roles.size(); i < before; ++i) {
+        auto& p = scene->people[i];
+        if (p.held) holdCharacter(p.cast.actor, false);
+        setPose(p.cast.actor, nullptr);
+        watchActor(p.cast.actor, false);
+    }
+    scene->people.resize(pack->roles.size());
+    for (auto& p : scene->people) p.moved = false;  // Marks may have changed.
+}
+
+void setCast(std::size_t role, const Cast& cast) {
+    std::lock_guard guard(lock);
+    if (!scene || role >= scene->people.size()) return;
+    auto& p = scene->people[role];
+    if (p.cast.actor == cast.actor) {
+        p.cast = cast;
+        p.measureIn = 0;
+        return;
+    }
+    if (p.cast.actor) {
+        if (p.held) holdCharacter(p.cast.actor, false);
+        setPose(p.cast.actor, nullptr);
+        watchActor(p.cast.actor, false);
+    }
+    p = Performer{};
+    p.cast = cast;
+    watchActor(cast.actor, true);
+    if (cast.actor) readPlacement(cast.actor, p.home);
+    if (role == 0) {
+        scene->anchored = false;
+        for (auto& other : scene->people) other.moved = false;
+    }
+}
+
+void play() {
+    std::lock_guard guard(lock);
+    if (!scene) return;
+    if (scene->timeline.finished() || scene->timeline.time() >= scene->timeline.duration() - 1e-3) scene->timeline.seek(0.);
+    // Starting midway, the outfit and whatever else the scene changed by then are changed first.
+    fire(*scene, scene->scrubbed ? scene->timeline.stateAt(scene->timeline.time()) : std::vector<const Event*>{});
+    scene->scrubbed = false;
+    scene->timeline.play();
+    scene->last = clockSeconds();
+}
+
+void pause() {
+    std::lock_guard guard(lock);
+    if (scene) scene->timeline.pause();
+}
+
+void seek(double seconds) {
+    std::lock_guard guard(lock);
+    if (!scene) return;
+    const bool playing = scene->timeline.playing();
+    scene->timeline.seek(seconds);
+    if (playing) scene->timeline.play();
+    scene->scrubbed = true;
+    sound::stopAll();
+    scene->sounding.clear();
+}
+
+void runNow(const std::string& action, std::uintptr_t actor, const std::string& value, const std::string& extra) {
+    std::lock_guard guard(lock);
+    if (soon.size() < 256) soon.push_back({action, value, extra, actor, false});
+}
+
+bool trigger(const std::string& named) {
+    std::lock_guard guard(lock);
+    if (!scene || !scene->timeline.waiting()) return false;
+    const auto* section = scene->timeline.waitingFor();
+    const auto same = [&](const std::string& text) { return _stricmp(text.c_str(), named.c_str()) == 0; };
+    if (!named.empty() && !same(section->name) && !same(scene->pack->buttonOf(*section)) &&
+        !same(scene->pack->buttonFor(static_cast<std::size_t>(section - scene->pack->sections.data())))) return false;
+    scene->timeline.trigger();
+    ++scene->triggers;
+    // Told as it is pressed, so a scene stopped in the same frame is still heard to have had it.
+    scene->events.push_back({FAPS_EVENT_TRIGGERED, 0});
+    return true;
+}
+
+void close() {
+    std::lock_guard guard(lock);
+    retire(scene);
+}
+
+Status status() {
+    Status result;
+    std::lock_guard guard(lock);
+    if (!scene) return result;
+    const auto& t = scene->timeline;
+    result.open = true;
+    result.playing = t.playing();
+    result.finished = t.finished();
+    result.time = t.time();
+    result.duration = t.duration();
+    result.section = t.section();
+    result.waiting = t.playing() && t.waiting();
+    result.pending = t.pending();
+    if (t.waitingFor() && t.section() >= 0) result.button = scene->pack->buttonFor(static_cast<std::size_t>(t.section()));
+    result.packId = scene->pack->id;
+    result.packName = scene->pack->name;
+    if (result.section >= 0 && result.section < static_cast<int>(scene->pack->sections.size()))
+        result.sectionName = scene->pack->sections[static_cast<std::size_t>(result.section)].name;
+    if (result.section >= 0 && result.section + 1 < static_cast<int>(scene->pack->sections.size()))
+        result.nextSectionName = scene->pack->sections[static_cast<std::size_t>(result.section + 1)].name;
+    result.serial = scene->serial;
+    result.lockGaps = scene->lockGaps;
+    result.triggers = scene->triggers;
+    result.message = scene->message;
+    for (const auto& p : scene->people) result.shown.push_back(p.cast.actor && poseShown(p.cast.actor));
+    return result;
+}
+
+SimSettings simulation() {
+    std::lock_guard guard(lock);
+    loadSimSettings();
+    return simSettings();
+}
+
+void setSimulation(const SimSettings& settings, bool save) {
+    std::lock_guard guard(lock);
+    loadSimSettings();
+    simSettings() = settings;
+    if (save) saveSimSettings();
+}
+
+std::vector<SettingInfo> simulationSettings() {
+    std::lock_guard guard(lock);
+    loadSimSettings();
+    SimSettings defaults;
+    const auto now = simFields(simSettings());
+    const auto made = simFields(defaults);
+    std::vector<SettingInfo> out;
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        SettingInfo info;
+        info.key = now[i].key;
+        info.label = now[i].label;
+        info.group = now[i].group;
+        info.flag = now[i].flag != nullptr;
+        info.low = now[i].low;
+        info.high = now[i].high;
+        info.fallback = made[i].flag ? (*made[i].flag ? 1.f : 0.f) : *made[i].value;
+        info.value = now[i].flag ? (*now[i].flag ? 1.f : 0.f) : *now[i].value;
+        out.push_back(info);
+    }
+    return out;
+}
+
+bool setSimulationSetting(const std::string& key, float value, bool save) {
+    if (!std::isfinite(value)) return false;
+    std::lock_guard guard(lock);
+    loadSimSettings();
+    for (const auto& f : simFields(simSettings())) {
+        if (_stricmp(f.key, key.c_str()) != 0) continue;
+        if (f.flag) *f.flag = value >= .5f;
+        else *f.value = std::clamp(value, f.low, f.high);
+        if (save) saveSimSettings();
+        return true;
+    }
+    return false;
+}
+
+void resetSimulation(const std::string& group, bool save) {
+    std::lock_guard guard(lock);
+    loadSimSettings();
+    SimSettings defaults;
+    auto now = simFields(simSettings());
+    const auto made = simFields(defaults);
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        if (!group.empty() && _stricmp(now[i].group, group.c_str()) != 0) continue;
+        if (now[i].flag) *now[i].flag = *made[i].flag;
+        else *now[i].value = *made[i].value;
+    }
+    if (save) saveSimSettings();
+}
+
+std::uint32_t addHold(int holderRole, const std::string& holderSpot, int heldRole, const std::string& heldSpot, float blendIn, float seconds,
+                      float strength) {
+    std::lock_guard guard(lock);
+    if (!scene) return 0;
+    const int count = static_cast<int>(scene->people.size());
+    if (holderRole < 0 || heldRole < 0 || holderRole >= count || heldRole >= count || spotIndex(holderSpot) < 0 || spotIndex(heldSpot) < 0) return 0;
+    if (holderRole == heldRole && holderSpot == heldSpot) return 0;
+    Lock hold;
+    hold.role = holderRole;
+    hold.part = holderSpot;
+    hold.other = heldRole;
+    hold.otherPart = heldSpot;
+    hold.mover = Lock::Mover::second;
+    hold.start = static_cast<float>(scene->timeline.time());
+    hold.length = seconds > 0.f ? seconds : 1e6f;
+    hold.blendIn = std::clamp(blendIn, 0.f, 10.f);
+    hold.blendOut = .3f;
+    hold.strength = std::clamp(strength, 0.f, 1.f);
+    hold.label = "added";
+    const auto id = 0x10000u + scene->nextLive++;
+    scene->liveLocks.push_back(hold);
+    scene->liveLockIds.push_back(id);
+    LOG("[sim] hold %u added: role %d's %s holds role %d's %s", id, holderRole + 1, holderSpot.c_str(), heldRole + 1, heldSpot.c_str());
+    return id;
+}
+
+bool releaseHold(std::uint32_t id, float blendOut) {
+    std::lock_guard guard(lock);
+    if (!scene) return false;
+    const float now = static_cast<float>(scene->timeline.time());
+    for (std::size_t i = 0; i < scene->liveLockIds.size(); ++i) {
+        if (scene->liveLockIds[i] != id) continue;
+        auto& hold = scene->liveLocks[i];
+        if (hold.start + hold.length <= now) return false;  // let go already
+        hold.blendOut = (std::max)(0.f, blendOut);
+        hold.length = (std::max)(0.f, now - hold.start) + hold.blendOut;
+        return true;
+    }
+    return false;
+}
+
+int releaseAddedHolds(float blendOut) {
+    std::vector<std::uint32_t> ids;
+    {
+        std::lock_guard guard(lock);
+        if (!scene) return 0;
+        ids = scene->liveLockIds;
+    }
+    int released = 0;
+    for (const auto id : ids) released += releaseHold(id, blendOut);
+    return released;
+}
+
+std::uint32_t addExpression(int role, const std::string& face, float strength, float fadeIn, float seconds, float fadeOut, bool play) {
+    std::lock_guard guard(lock);
+    if (!scene || role < 0 || role >= static_cast<int>(scene->people.size())) return 0;
+    const auto& names = faceNames();
+    if (std::find(names.begin(), names.end(), face) == names.end()) return 0;
+    Expression e;
+    e.role = role;
+    e.face = face;
+    e.start = static_cast<float>(scene->timeline.time());
+    e.length = seconds > 0.f ? seconds : 1e6f;
+    e.strength = std::clamp(strength, 0.f, 1.f);
+    e.fadeIn = (std::max)(0.f, fadeIn);
+    e.fadeOut = (std::max)(0.f, fadeOut);
+    e.play = play;
+    e.label = "added";
+    const auto id = 0x20000u + scene->nextLive++;
+    scene->liveFaces.push_back(e);
+    scene->liveFaceIds.push_back(id);
+    return id;
+}
+
+bool removeExpression(std::uint32_t id, float fadeOut) {
+    std::lock_guard guard(lock);
+    if (!scene) return false;
+    const float now = static_cast<float>(scene->timeline.time());
+    for (std::size_t i = 0; i < scene->liveFaceIds.size(); ++i) {
+        if (scene->liveFaceIds[i] != id) continue;
+        auto& e = scene->liveFaces[i];
+        if (e.start + e.length <= now) return false;
+        e.fadeOut = (std::max)(0.f, fadeOut);
+        e.length = (std::max)(0.f, now - e.start) + e.fadeOut;
+        return true;
+    }
+    return false;
+}
+
+int clearExpressions(int role, float fadeOut) {
+    std::vector<std::uint32_t> ids;
+    {
+        std::lock_guard guard(lock);
+        if (!scene) return 0;
+        for (std::size_t i = 0; i < scene->liveFaces.size(); ++i)
+            if (role < 0 || scene->liveFaces[i].role == role) ids.push_back(scene->liveFaceIds[i]);
+    }
+    int removed = 0;
+    for (const auto id : ids) removed += removeExpression(id, fadeOut);
+    return removed;
+}
+
+std::vector<HoldInfo> holds() {
+    std::lock_guard guard(lock);
+    std::vector<HoldInfo> out;
+    if (!scene) return out;
+    const auto all = allLocks(*scene);
+    const double now = scene->timeline.time();
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const auto& l = all[i];
+        HoldInfo info;
+        info.id = holdNumber(*scene, i);
+        info.live = i >= scene->pack->locks.size();
+        info.holderRole = l.role;
+        info.heldRole = l.other;
+        info.holderSpot = l.part;
+        info.heldSpot = l.otherPart;
+        info.label = l.label;
+        info.share = lockWeight(l, now);
+        info.gap = i < scene->lockGaps.size() ? scene->lockGaps[i] : std::numeric_limits<float>::quiet_NaN();
+        out.push_back(info);
+    }
+    return out;
+}
+
+std::vector<std::string> sections() {
+    std::lock_guard guard(lock);
+    std::vector<std::string> out;
+    if (scene)
+        for (const auto& section : scene->pack->sections) out.push_back(section.name);
+    return out;
+}
+
+bool goToSection(const std::string& name) {
+    float start = -1.f;
+    {
+        std::lock_guard guard(lock);
+        if (!scene || name.empty()) return false;
+        for (std::size_t i = 0; i < scene->pack->sections.size(); ++i) {
+            const auto& section = scene->pack->sections[i];
+            if (_stricmp(section.name.c_str(), name.c_str()) == 0 || _stricmp(scene->pack->buttonFor(i).c_str(), name.c_str()) == 0) {
+                start = section.start;
+                break;
+            }
+        }
+    }
+    if (start < 0.f) return false;
+    seek(start);
+    return true;
+}
+
+bool body(int role, BodyInfo& out) {
+    std::lock_guard guard(lock);
+    if (!scene || role < 0 || role >= static_cast<int>(scene->people.size())) return false;
+    const auto& p = scene->people[static_cast<std::size_t>(role)];
+    out = {};
+    out.simulated = p.simulated;
+    out.leads = p.sim.leads;
+    out.held = p.lockShare > 0.f && !p.sim.leads;
+    out.support = p.sim.support;
+    out.drift = p.simDrift;
+    if (p.sim.started()) out.hipsOff = XMVectorGetX(XMVector3Length(load(p.sim.place(sPelvis)) - load(p.sim.animPlace(sPelvis))));
+    return true;
+}
+
+std::vector<std::pair<std::uint32_t, std::uint32_t>> takeEvents() {
+    std::lock_guard guard(lock);
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> out;
+    if (scene) out.swap(scene->events);
+    return out;
+}
+
+std::vector<std::pair<std::uint32_t, std::uint32_t>> takeEndedEvents() {
+    std::lock_guard guard(lock);
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> out;
+    out.swap(endedEvents);
+    return out;
+}
+
+void setPartnerContacts(bool on) { partnerContacts.store(on); }
+
+void setClockForTests(double (*clock)()) { testClock = clock; }
+void setAudioOffset(float milliseconds) { audioOffset.store(std::clamp(milliseconds, -500.f, 500.f)); }
+
+void tick() {
+    tickHolds();
+    actions::tick();
+    std::vector<Due> run, immediate;
+    bool undo = false;
+    {
+        std::lock_guard guard(lock);
+        if (!leaving.empty()) {
+            sound::stopAll();
+            for (auto& old : leaving) leave(*old);
+            leaving.clear();
+            due.clear();
+            undo = true;
+            // Whoever is in the next scene too is followed again.
+            if (scene) {
+                scene->sounding.clear();
+                for (auto& p : scene->people) {
+                    watchActor(p.cast.actor, true);
+                    p.measureIn = 0;
+                }
+            }
+        }
+        // A world that went away takes the scene with it.
+        if (scene && !playerActor()) {
+            sound::stopAll();
+            releaseHolds();
+            forgetActors();
+            scene.reset();
+            due.clear();
+            undo = true;
+        }
+        if (scene) {
+            auto& s = *scene;
+            const double now = clockSeconds();
+            const double passed = (std::min)(now - s.last, .25);
+            // Both of the game's frame calls can come in one frame: everyone must read the same moment in it.
+            if (passed >= .0005) {
+                s.last = now;
+                const bool was = s.timeline.playing();
+                const auto step = s.timeline.advance(passed);
+                followSound(s);
+                if (step.jumped)
+                    for (auto& p : s.people)
+                        if (p.hasShown) {
+                            p.from = p.shown;
+                            p.blendFrom = now;
+                            p.blendSeconds = simSettings().jumpBlend;
+                            p.blendEase = simSettings().jumpEase;
+                        }
+                fire(s, step.fired);
+                updateSounds(s, step);
+                pose(s, static_cast<float>(passed));
+                takeMarks(s);
+                if (was && s.timeline.finished()) {
+                    LOG("The scene \"%s\" finished.", s.pack->name.c_str());
+                    if (s.pack->ending == Pack::Ending::stay) stayWhereEnded(s);
+                }
+            }
+        }
+        run.swap(due);
+        immediate.swap(soon);
+    }
+    if (undo) actions::undoAll();
+    for (const auto& action : run) actions::run(action.action, action.actor, action.value, action.extra, action.restore);
+    for (const auto& action : immediate) actions::runNow(action.action, action.actor, action.value, action.extra);
+    const auto ended = takeEndedEvents();
+    const auto happened = takeEvents();
+    triggers::update(status(), happened, ended);
+}
+
+void prepareRigs(const std::filesystem::path& gameFolder) {
+    static std::once_flag once;
+    std::call_once(once, [&] {
+        try { std::thread(readRigs, gameFolder).detach(); } catch (...) { }
+    });
+}
+
+bool rigsReady(std::string& text) {
+    std::lock_guard guard(rigLock);
+    text = rigStatus;
+    return rigsDone;
+}
+
+std::vector<std::string> findGameClips(const std::string& text, std::size_t limit) {
+    std::vector<std::string> words;
+    for (std::size_t at = 0; at < text.size();) {
+        const auto end = (std::min)(text.find(' ', at), text.size());
+        if (end > at) words.push_back(text.substr(at, end - at));
+        at = end + 1;
+    }
+    for (auto& word : words) for (auto& c : word) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    std::vector<std::string> result;
+    std::lock_guard guard(rigLock);
+    for (const auto& [path, entry] : gameClips) {
+        const auto name = path.substr(path.rfind('/') + 1);
+        if (std::all_of(words.begin(), words.end(), [&](const std::string& word) { return name.find(word) != name.npos || path.find(word) != path.npos; })) {
+            result.push_back(path);
+            if (result.size() >= limit) break;
+        }
+    }
+    std::sort(result.begin(), result.end());
+    return result;
+}
+
+std::shared_ptr<const Motion> loadGameClip(const std::string& path, std::string& error) {
+    archive::Entry entry;
+    std::vector<std::shared_ptr<const Rig>> known;
+    {
+        std::lock_guard guard(rigLock);
+        const auto found = gameClips.find(path);
+        if (found == gameClips.end()) {
+            error = "The clip is no longer in the game.";
+            return {};
+        }
+        entry = found->second;
+        known = rigs;
+    }
+    try {
+        const auto bytes = archive::read(entry);
+        const auto rigPath = gameClipRig(bytes);
+        for (const auto& rig : known)
+            if (rig->path == rigPath) {
+                auto name = path.substr(path.rfind('/') + 1);
+                return importGameClip(name.substr(0, name.size() - 4), bytes, *rig, error);
+            }
+        error = "The clip is for a skeleton that is not a character's.";
+    } catch (const std::exception& problem) {
+        error = problem.what();
+    }
+    return {};
+}
+
+}

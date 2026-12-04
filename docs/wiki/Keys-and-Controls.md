@@ -1,0 +1,63 @@
+# Keys and controls
+
+*Simple guide*
+
+## FAPS's keys
+
+All on the numpad, so they stay out of the game's way. They work with the windows closed, and wait while you are typing
+in a text box.
+
+| Key | What it does |
+| --- | --- |
+| **Numpad Enter** | Opens the F.A.P.S window. Pressed again, puts every FAPS window away |
+| **Numpad \*** | Opens or closes **Play** |
+| **Numpad -** | Opens or closes the **Studio** |
+| **Numpad +** | **Next**: presses the scene's on-screen button (the trigger of a section that loops or holds) |
+| **Numpad /** | Plays or pauses the scene. **Hold it** to stop the scene |
+
+They can be changed; see [Changing the keys](Settings-Files#changing-the-keys). The Settings window lists the keys
+in use at the bottom.
+
+## While a scene plays
+
+By default the player is held still and the camera is free. Both can be turned off in [Settings](Settings).
+
+![The free camera](images/08-free-camera.jpg)
+
+| Input | Camera |
+| --- | --- |
+| **Mouse** | Look around (with a FAPS window open, hold the **right mouse button** to look) |
+| **W A S D** | Move forward, left, back, right |
+| **Space** / **Ctrl** | Rise / sink |
+| **Shift** | Faster |
+| **Alt** | Slower |
+
+The game gets no keys or mouse from you while the player is held, so pressing W moves the camera, not your character.
+Stopping the scene gives the game its camera and your character back.
+
+## In the windows
+
+- Drag a window by its title area. The Studio can also be sized from any edge or its bottom-right corner.
+- The **x** in a window's corner closes it.
+- While a scene plays, every window but its **Play/Pause** button fades (see [Settings](Settings#windows-fade-while-a-scene-plays)).
+  Move the mouse over a window to bring it back.
+- Hover over most controls for a moment to see what they do.
+- In Advanced settings, **right-click** a slider to put it back to its default.
+
+## In the Studio
+
+| Input | What it does |
+| --- | --- |
+| **Wheel** | Zoom the timeline in and out |
+| **Shift + wheel** | Move along the timeline |
+| **Ctrl + wheel**, or the wheel over the names column | Scroll up and down through the lanes |
+| **Middle button drag** | Drag the timeline |
+| **Click or drag the ruler** | Scrub: the characters show that moment at once |
+| **Drag a block** | Move it. Drag its ends to trim it |
+| **Alt** while dragging | No snapping |
+| **Space** | Play or pause |
+| **Delete** | Remove the selection |
+| **Ctrl + Z** / **Ctrl + Y** | Undo / redo |
+| **Drag the bar under the lanes** | Share the room between the lanes and the controls. Double-click it: as much as the lanes need |
+
+The **?** button in the Studio's toolbar lists these too.

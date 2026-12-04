@@ -1,0 +1,94 @@
+[center][img]https://raw.githubusercontent.com/TAS-69/FAPS/main/docs/assets/banner.jpg[/img]
+[size=3][color=#FFCD5C]POSE. ANIMATE. STAGE SCENES. Holds that actually hold.[/color][/size][/center]
+
+[size=4][color=#F75C7C][b]Please read first[/b][/color][/size]
+
+[b]FAPS does NOT add any animations to the game by itself.[/b] It is a framework and a tool for creators and mod authors. It plays animations that you import (FBX, GLB or glTF), or packs that other creators have made and shared, and it gives other mods an SDK to build on. Installed on its own, with nothing imported, there is nothing for it to play yet.
+
+[size=4][color=#F75C7C][b]Description[/b][/color][/size]
+
+I made FAPS (Framework for Animation and Posing Systems) so that any animation you can find or make can be played on the characters of CD. Import a file, pick who plays each part, press Play. On top of that there is a full Studio for putting several characters, sounds, outfit changes, facial expressions and holds on one timeline, and sharing the result as a single pack file that anyone with FAPS can install.
+
+Holds are the part I am proudest of. A hand on a wrist, palms together, a hand on a hip: FAPS solves them on its own simulated skeletons, with real joint limits and gravity, and then puts the game's characters in that pose exactly. So the hand stays on the wrist, whatever the two bodies' sizes are.
+
+The full guide, with simple and advanced pages for every feature and the SDK, is on the [url=https://github.com/TAS-69/FAPS/wiki][b]GitHub wiki[/b][/url].
+
+[size=4][color=#F75C7C][b]Main features[/b][/color][/size]
+
+[list]
+[*][b]Import and play[/b] - FBX, GLB and glTF, from Mixamo, Blender/Rigify, Unreal, Unity, VRM, 3ds Max and more. A T-pose file lands on the game's skeletons without anyone ending up in a T-pose.[/*]
+[*][b]Cast anyone nearby[/b] - the player or anyone within 25 m, several characters at once, with sound kept in sync.[/*]
+[*][b]Fits every body[/b] - bone lengths and scale come from each character as drawn. Feet stay planted, a lying pose lies on the floor and hands keep touching what they touched in the file.[/*]
+[*][b]Outfit[/b] - hide or show any part someone wears or carries, or the whole outfit, underwear or weapons at once. Scenes put it all back when they end.[/*]
+[*][b]Body[/b] - chest to calves, for replacement bodies that are fuller without changing the skeleton, remembered per character. Bodies reshaped by Instant Surgery are measured for you.[/*]
+[*][b]Studio[/b] - a timeline with a lane for every character: animations, the game's own clips, sounds, actions, expressions, sections and holds. Drag, trim and scrub, with undo and autosave. Resizable, and it scales to any display.[/*]
+[*][b]Sections and triggers[/b] - stages that play once, loop until a button is pressed, or hold until it is, with speed curves and your own button wording.[/*]
+[*][b]Holds[/b] - 32 spots on every body, joint limits, gravity and the holder leading. In testing, held parts stayed within a millimetre or two. [b]Find holds[/b] finds the ones your animations already have.[/*]
+[*][b]Expressions[/b] - 18 of the game's own faces, with strength, fades and easing.[/*]
+[*][b]Free camera[/b] - fly around the scene while it plays, and the player is held still so nobody wanders off mid-dance.[/*]
+[*][b]Out of the way[/b] - while a scene plays, every window but Play and Pause fades, and comes back when the mouse moves over it.[/*]
+[*][b]Every setting in game[/b] - a switch or slider for everything, each group with a Defaults button. Your settings survive updates.[/*]
+[*][b]Share packs[/b] - export one .fapspack file with everything inside; install other people's in one click.[/*]
+[*][b]SDK for mod authors[/b] - plain C, nothing to link: play packs, press triggers, add holds and expressions live, change any setting, add your own timeline actions, listen for events.[/*]
+[/list]
+
+[size=4][color=#F75C7C][b]What it does NOT include[/b][/color][/size]
+
+FAPS does NOT include any animations, outfits, bodies or game files. It does not change any game files on disk either; everything happens in memory while the game runs. It also does not play MMD (.vmd) motions.
+
+[size=4][color=#F75C7C][b]Requirements[/b][/color][/size]
+
+[b]Mandatory:[/b]
+[list]
+[*][url=https://www.nexusmods.com/crimsondesert/mods/633][b]Definitive Mod Manager (DMM)[/b][/url] by [url=https://www.nexusmods.com/profile/AerowynX]AerowynX[/url] - for its ASI loader.[/*]
+[/list]
+
+[b]Optional[/b] (none are needed, FAPS just works nicely with them):
+[list]
+[*][url=https://www.nexusmods.com/crimsondesert/mods/3636][b]Two Reasons Body Physics[/b][/url] by [url=https://www.nexusmods.com/profile/AlexeySova]AlexeySova[/url] - it springs from the pose FAPS gives each character, holds and all.[/*]
+[*][url=https://www.nexusmods.com/crimsondesert/mods/3660][b]Instant Surgery[/b][/url] by [url=https://www.nexusmods.com/profile/AlexeySova]AlexeySova[/url] - reshaped bodies are measured as they are drawn.[/*]
+[*][b]Hex Appeal[/b] (mine) - its witches' outfit actions show up in the Studio.[/*]
+[*][b]Witching Hour[/b] - its summoned witches can be cast in any role.[/*]
+[/list]
+
+Nothing from these mods is included in FAPS or copied into it. Please install them from their own pages.
+
+[size=4][color=#F75C7C][b]Installation[/b][/color][/size]
+
+[list=1]
+[*]Close Crimson Desert.[/*]
+[*]In DMM, go to [b]Mods[/b] and [b]Import[/b] the FAPS ZIP.[/*]
+[*]Under [b]ASI Mods[/b], make sure [b]FAPS[/b] is switched on.[/*]
+[*]Start the game and press [b]numpad Enter[/b].[/*]
+[/list]
+
+To update, import the new ZIP the same way. Your library, bodies and settings live in [b]bin64\FAPS\[/b] and are kept.
+
+[size=4][color=#F75C7C][b]Keys[/b][/color][/size]
+
+[list]
+[*][b]Numpad Enter[/b] - open F.A.P.S, or put every window away[/*]
+[*][b]Numpad *[/b] - Play[/*]
+[*][b]Numpad -[/b] - Studio[/*]
+[*][b]Numpad +[/b] - press the scene's on-screen button[/*]
+[*][b]Numpad /[/b] - play or pause; hold it to stop[/*]
+[/list]
+
+While a scene plays: the mouse looks, [b]WASD[/b] moves the camera, [b]Space[/b] and [b]Ctrl[/b] go up and down, [b]Shift[/b] is faster and [b]Alt[/b] slower. The keys can be changed (see the wiki).
+
+[size=4][color=#F75C7C][b]Compatibility[/b][/color][/size]
+
+FAPS finds every game address it uses by signature when the game starts, and checks them before touching anything. It was built and tested on [b]Crimson Desert 2.06.01 (Steam)[/b]. On another build, if anything is missing, FAPS changes nothing in the game and tells you; bin64\FAPS.log has the details.
+
+Although not every animation, rig and mod combination has been tested, the [url=https://github.com/TAS-69/FAPS/blob/main/docs/stress-test-0.6.0/NOTES.md]stress test notes[/url] list what has been, with screenshots. Known limits: the floor is taken as flat ground under the first character (slopes and stairs are not followed yet), and please stop a scene before dismissing a summoned character who is in it.
+
+[size=4][color=#F75C7C][b]For mod authors[/b][/color][/size]
+
+Almost everything the windows do, another mod can do through the SDK in the package's SDK folder: faps.h and three examples. It is plain C with nothing to link, and mods built against an older SDK keep working. See the [url=https://github.com/TAS-69/FAPS/wiki/SDK-Quick-Start]SDK quick start[/url] and the [url=https://github.com/TAS-69/FAPS/wiki/SDK-Reference]full reference[/url].
+
+[size=4][color=#F75C7C][b]Source, licence and credits[/b][/color][/size]
+
+The source is on [url=https://github.com/TAS-69/FAPS]GitHub[/url]. My own FAPS code is released under the Zero-Clause BSD licence: use it, change it, ship it, no need to ask. Credit is welcome but not required. The third-party code built into FAPS keeps its own licence and every notice is in the package: MinHook (BSD 2-Clause), ufbx and cgltf (MIT), Dear ImGui (MIT), the camera and scene layout from World Builder by Moon-yungg (MIT), the overlay adapted from Trinity by XeTrinityz and Master Looter (MIT), and ModActivator's input layer (MIT-0).
+
+Thank you for trying it, and have a great day
+-TASx69

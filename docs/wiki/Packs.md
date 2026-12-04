@@ -1,0 +1,127 @@
+# Packs and the library
+
+*Simple at the top, the file format below.*
+
+## What a pack is
+
+Everything in FAPS's library is a **pack**: one or more characters' animations, plus whatever the Studio added - sounds,
+actions, sections, holds and expressions. A single imported animation is a pack too, just a small one.
+
+## Sharing packs
+
+- **Export** (in the Studio's toolbar) writes one `.fapspack` file, with every animation and sound inside, to
+  `bin64\FAPS\Exports`.
+- **Install pack** (in the Play window) adds a `.fapspack` to the library.
+
+A `.fapspack` only holds FAPS's own converted motions and the pack's sounds, never game files. When you share one,
+please make sure you are allowed to share the animations and sounds inside it.
+
+Installing checks the file thoroughly first: damaged or hostile files (paths that try to leave the pack's folder,
+oversized entries and so on) are refused, and nothing is written.
+
+## Removing packs
+
+**Remove** in the Play window asks first, then moves the pack's folder to `bin64\FAPS\Removed`. To bring one back,
+move its folder back into `bin64\FAPS\Packs` with the game closed.
+
+## The library on disk
+
+```
+bin64\FAPS\Packs\
+    Studio test duet\
+        pack.json          the pack: roles, clips, sounds, actions, sections, holds, expressions
+        motions\           converted animations (.motion)
+        sounds\            the pack's sound files
+```
+
+## The pack.json format
+
+*Advanced: for tools and mods that write packs. Other mods can also read and write it at runtime with `get_pack_json`
+and `set_pack_json` (see the [SDK](SDK-Reference#library-and-packs)).*
+
+All times are seconds from the start of the timeline, places are metres, turns degrees. Roles are numbered from 0.
+
+```json
+{
+  "format": 1,
+  "id": "5f0c1d2e3a4b49c8a7b6d5e4f3a29101",
+  "name": "Studio test duet",
+  "author": "",
+  "about": "",
+  "version": "1.0",
+  "ending": "start",
+  "button": "Next stage",
+  "roles": [
+    { "name": "Lead", "x": 0, "z": 0, "yaw": 0 },
+    { "name": "Partner", "x": 1.3, "z": 0, "yaw": 0 }
+  ],
+  "clips": [
+    { "role": 0, "motion": "Gangnam_Groove.motion", "name": "Groove", "start": 0, "length": 10.13, "in": 0,
+      "speed": 1, "blendIn": 0.25, "blendOut": 0.25, "loop": false, "inPlace": false, "shared": false,
+      "x": 0, "z": 0, "yaw": 0, "lift": 0, "floor": true, "contacts": true, "clearance": true }
+  ],
+  "sounds": [
+    { "file": "clicks.wav", "name": "Clicks", "start": 0, "length": 10, "in": 0, "volume": 0.6,
+      "loop": false, "through": false, "clock": true }
+  ],
+  "events": [
+    { "role": 0, "time": 1, "section": -1, "action": "part.hide", "value": "Cloak", "extra": "",
+      "label": "Cloak off", "restore": true }
+  ],
+  "sections": [
+    { "name": "Intro", "start": 0, "end": 3, "mode": "once", "button": "Continue", "finish": true },
+    { "name": "Loop", "start": 3, "end": 5, "mode": "loop", "button": "Go on", "finish": true }
+  ],
+  "locks": [
+    { "role": 0, "part": "r_hand", "other": 1, "otherPart": "l_wrist", "start": 0.3, "length": 3.7,
+      "blendIn": 0.5, "blendOut": 0.25, "mover": "second", "gap": 0, "spacing": 0.5, "strength": 1, "give": 1,
+      "x": 0, "y": 0, "z": 0, "label": "" }
+  ],
+  "expressions": [
+    { "role": 0, "face": "happy", "start": 0.2, "length": 3.6, "strength": 1, "fadeIn": 0.6, "fadeOut": 0.5,
+      "easeIn": "smooth", "easeOut": "smooth", "play": false, "label": "" }
+  ]
+}
+```
+
+### Fields
+
+**Pack**
+
+| Field | Meaning |
+| --- | --- |
+| `format` | 1 |
+| `id` | The pack's permanent id (32 hex characters). Other mods name packs by it |
+| `name`, `author`, `about`, `version` | Shown in Play |
+| `ending` | `start` (go back to the start), `stay` (stay where it ends) or `loop` |
+| `button` | What every section's button says unless it has its own |
+
+**roles**: `name`; `x` (left), `z` (back) and `yaw` (turn): where they stand, from the first character.
+
+**clips**: `role`; `motion` (a file in `motions`); `name`; `start`, `length`, `in` (where in the motion it starts);
+`speed`; `blendIn`, `blendOut`; `loop`; `inPlace` (stay in place); `shared` (stands where the file puts them); `x`, `z`,
+`yaw`, `lift` (moves this clip); `floor`, `contacts`, `clearance` (fitting).
+
+**sounds**: `file` (in `sounds`); `name`; `start`, `length`, `in`; `volume` (0 to 2); `loop`; `through` (plays through
+loops); `clock` (keeps the time).
+
+**events** (actions): `role`; `time`, or `section` (the index of the section whose button fires it; -1 for a time);
+`action` (its id, such as `part.hide`, `outfit.hide`, `hexappeal.outfit`, or another mod's); `value`, `extra`; `label`;
+`restore` (put back after).
+
+**sections**: `name`; `start`, `end`; `mode` (`once`, `loop` or `hold`); `speed` (0.1 to 4); `curve`, a list of
+`[along, speed]` points, `along` from 0 (the stage's start) to 1 (its end), for example `[[0, 0.7], [0.6, 1], [1, 1.35]]`
+for Build up, or `[]` for even; `button`; `finish` (finish the loop first).
+
+**locks** (holds): `role` and `part` (who holds, with which [spot](Holds#the-32-spots)); `other` and `otherPart` (whom,
+by which spot); `start`, `length`; `blendIn`, `blendOut`; `mover`: who **moves** - `second` (the first leads, the default),
+`first` (the second leads), `both` (they meet half way) or `neither` (only spacing); `gap` (metres beyond touching);
+`spacing` (how far the scene may move a character, metres); `strength` (0 to 1); `give` (body gives, 0 to 1); `x`, `y`,
+`z` (nudge left, up, forward, metres); `label`.
+
+**expressions**: `role`; `face` (one of the [18 faces](Expressions#the-faces)); `start`, `length`; `strength` (0 to 1);
+`fadeIn`, `fadeOut`; `easeIn`, `easeOut` (`linear`, `smooth`, `easeIn`, `easeOut` or `sharp`); `play` (play its
+motion); `label`.
+
+Fields left out take their defaults, so a hand-written pack can be short. FAPS tidies a pack when it loads it (sorting,
+clamping values to their ranges) and refuses one it cannot read, with the reason in the log.

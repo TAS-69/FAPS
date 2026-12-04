@@ -1,0 +1,14 @@
+# Build output
+build/
+*.obj
+*.exe
+*.pdb
+*.ilk
+*.res
+__pycache__/
+
+# Full-size screenshots stay local; the repository keeps half-size JPG copies beside them
+docs/stress-test-0.6.0/*.png
+
+# Not part of this project
+original-FAPS-0.0.55-settings.ini

@@ -1,0 +1,3 @@
+// The logo, as tools\make_logo.py writes it: width, height and size, then zlib-compressed RGBA.
+101 RCDATA "logo.bin"
+102 RCDATA "lettering.bin"

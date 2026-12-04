@@ -1,1 +1,117 @@
-# FAPS
+<p align="center"><img src="docs/assets/banner.jpg" alt="F.A.P.S - Framework for Animation and Posing Systems"></p>
+
+# F.A.P.S
+
+**Framework for Animation and Posing Systems** for Crimson Desert.
+
+> [!IMPORTANT]
+> **FAPS does NOT add any animations to the game by itself.** It is a framework and a tool for creators and mod
+> authors: it plays animations that you import, or packs that someone else has made, and it gives other mods an SDK to
+> build on. Installed on its own, with nothing imported, it has nothing to play.
+
+I made FAPS so that any animation you can find or make can be played on the characters of CD: import an FBX, GLB or
+glTF file, pick who plays each part, and press Play. On top of that there is a full Studio for putting several
+characters, sounds, outfit changes, facial expressions and holds on one timeline, and sharing the result as a single
+pack file that other players can install.
+
+Holds are the part I am proudest of. A hand on a wrist, palms together, a hand on a hip: FAPS solves them on its own
+simulated skeletons, with real joint limits and gravity, and then puts the game's characters in that pose exactly. So
+the hand stays on the wrist, whatever the two bodies' sizes are. Holds that actually hold, basically.
+
+The full guide, with simple and advanced pages for every feature and the SDK, is in the
+**[wiki](https://github.com/TAS-69/FAPS/wiki)**.
+
+## What it does
+
+| | |
+| --- | --- |
+| ![Pose, animate, stage scenes](docs/showcase/01-pose-animate-stage.jpg) | ![Cast anyone nearby](docs/showcase/02-cast-anyone.jpg) |
+| **Play** - your library of animations and packs, one click to play. | **Cast** - the player or anyone within 25 m, in any role. |
+| ![Outfits part by part](docs/showcase/03-outfits.jpg) | ![Every body fits](docs/showcase/04-body-fitting.jpg) |
+| **Outfit** - hide or show any part, or everything at once. It all comes back when the scene ends. | **Body** - fuller replacement bodies, set once per character. Shaping mods are measured for you. |
+| ![The Studio](docs/showcase/05-studio.jpg) | ![Holds that actually hold](docs/showcase/06-holds.jpg) |
+| **Studio** - a timeline with a lane for every character, undo, autosave and export. | **Holds** - 32 spots on every body, joint limits and gravity, within a millimetre or two. |
+| ![Out of the way](docs/showcase/07-fade-while-playing.jpg) | ![Free camera](docs/showcase/08-free-camera.jpg) |
+| **Fade** - while a scene plays, everything but Play and Pause gets out of the way. | **Free camera** - fly around the scene while it plays. |
+| ![Every setting in game](docs/showcase/09-every-setting.jpg) | ![Plays nicely with others](docs/showcase/10-other-mods.jpg) |
+| **Settings** - every switch and slider in game, and they survive updates. | **Other mods** - Two Reasons body physics, Hex Appeal, Instant Surgery, Witching Hour. |
+
+![For mod authors](docs/showcase/11-sdk.jpg)
+
+## What it does NOT include
+
+FAPS does not include any animations, outfits, bodies or game files. It plays the animations you import or the packs you
+install, on the characters already in your game. It does not change any game files on disk either; everything happens
+in memory while the game runs and stops when you close it.
+
+It also does not play MMD motions (`.vmd`); FBX, GLB and glTF only.
+
+## Requirements
+
+**Mandatory**
+- [Definitive Mod Manager (DMM)](https://www.nexusmods.com/crimsondesert/mods/633) by AerowynX, for its ASI loader.
+
+**Optional** (none of these are needed, FAPS just works nicely with them)
+- [Two Reasons Body Physics](https://www.nexusmods.com/crimsondesert/mods/3636) by AlexeySova: it springs from the pose
+  FAPS gives each character, holds and all.
+- [Instant Surgery](https://www.nexusmods.com/crimsondesert/mods/3660) by AlexeySova, or my own Hex Appeal: reshaped
+  bodies are measured as drawn, and Hex Appeal's outfit actions show up in the Studio.
+- Witching Hour: its summoned witches can be cast in any role.
+
+Nothing from these mods is included in FAPS or copied into it. Install them from their own pages.
+
+## Install
+
+1. Close Crimson Desert.
+2. In DMM, **Mods > Import** the `FAPS-1.0.0.zip` file.
+3. Under **ASI Mods**, make sure **FAPS** is switched on.
+4. Start the game and press **numpad Enter**.
+
+To update, import the new ZIP the same way. Your library, bodies and settings live in `bin64\FAPS\` and are kept.
+
+## Keys
+
+| Numpad | |
+| --- | --- |
+| **Enter** | Open F.A.P.S, or put every window away |
+| **\*** | Play |
+| **-** | Studio |
+| **+** | Next: presses the scene's on-screen button |
+| **/** | Play or pause; hold it to stop |
+
+While a scene plays: the mouse looks around, **WASD** moves the camera, **Space** and **Ctrl** go up and down,
+**Shift** is faster and **Alt** slower. With a window open, hold the right mouse button to look. The keys can be
+changed, see [Settings files](https://github.com/TAS-69/FAPS/wiki/Settings-Files).
+
+## Is it safe for my game?
+
+FAPS finds every game address it uses by signature when the game starts, and checks them before touching anything. It
+was built and tested on **Crimson Desert 2.06.01 (Steam)**. On another build, if anything is missing, FAPS changes
+nothing in the game and the panel tells you; `bin64\FAPS.log` has the details. Although not every animation, rig and
+mod combination has been tested, the
+[stress test notes](docs/stress-test-0.6.0/NOTES.md) list what has been, with screenshots.
+
+## For mod authors
+
+Almost everything the windows do, another mod can do through the SDK in `SDK\faps.h`: play packs, press triggers,
+cast characters, add holds and facial expressions while a scene plays, read and change every setting by name, register
+your own timeline actions and listen for events. It is plain C with nothing to link. See the
+[SDK quick start](https://github.com/TAS-69/FAPS/wiki/SDK-Quick-Start) and the
+[full reference](https://github.com/TAS-69/FAPS/wiki/SDK-Reference).
+
+## Building from source
+
+Run `build.cmd` with Visual Studio 2022's x64 C++ tools and Python 3 installed. It builds `FAPS.asi`, runs the offline
+tests and writes a dev package; `build.cmd release` builds the release package. Details are in
+[Building from source](https://github.com/TAS-69/FAPS/wiki/Building-From-Source).
+
+## Licence and credits
+
+My own FAPS code is released under the [Zero-Clause BSD licence](LICENSE): use it, change it, ship it, no need to ask.
+Credit is welcome but not required. The third-party code built into `FAPS.asi` keeps its own licence, and every notice
+is included in the package: MinHook (BSD 2-Clause), ufbx and cgltf (MIT), Dear ImGui (MIT), the camera and scene
+layout from [World Builder](https://github.com/Moon-yungg/crimson-desert-world-builder) by Moon-yungg (MIT), the
+overlay adapted from Trinity by XeTrinityz and Master Looter (MIT), and ModActivator's input layer (MIT-0).
+
+Thank you for trying it, and have a great day
+-TASx69
