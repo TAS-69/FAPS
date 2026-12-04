@@ -14,7 +14,7 @@ Hover over any control for a moment to see what it does. The keys in use are lis
 
 | Setting | Range (default) | What it does | INI key under `[Settings]` |
 | --- | --- | --- | --- |
-| **Interface size** | 75% to 200% (100%) | Size of every FAPS window, on top of your display's own scaling | `InterfaceSize` |
+| **Interface size** | 75% to 200% (100%) | Size of every F.A.P.S window, on top of your display's own scaling | `InterfaceSize` |
 | **Volume** | 0% to 100% (100%) | Volume of every pack's sounds | `Volume` |
 | **Audio offset** | -250 to 250 ms (0) | Raise it if sound comes late through your speakers or headset | `AudioOffset` (1000 is no offset) |
 | **Hands reach partners** | on/off (on) | Hands that touch another character in the animation touch them here, whatever their size | `Partners` |
@@ -29,7 +29,7 @@ Under the camera switch, **Camera:** says whether the free camera is ready on th
 
 ![Faded windows while a scene plays](images/07-fade-while-playing.jpg)
 
-While a scene plays, every FAPS window fades to **Faded windows show**, except its **Play** / **Pause** button, which stays
+While a scene plays, every F.A.P.S window fades to **Faded windows show**, except its **Play** / **Pause** button, which stays
 solid so you can always pause. A window comes back:
 
 - while the mouse moves over it;
@@ -43,7 +43,7 @@ the INI.
 
 | Setting | Range (default) | What it does | INI key |
 | --- | --- | --- | --- |
-| **Simulated skeletons** | on/off (on) | Holds are solved on FAPS's own skeletons (joints within their ranges, weight, the holder leading) and the characters are put in their pose exactly. Off: holds are solved on the animated pose, as in early versions | `On` |
+| **Simulated skeletons** | on/off (on) | Holds are solved on F.A.P.S's own skeletons (joints within their ranges, weight, the holder leading) and the characters are put in their pose exactly. Off: holds are solved on the animated pose, as in early versions | `On` |
 | **Response speed** | 0.25x to 4x (2x) | How fast a body moves under its holds and its weight: swinging, falling, following the hand, going back to its animation. 1 is as first made; 2 twice as fast | `Speed` |
 | **Gravity** | on/off (on) | What a hold lifts off the floor is pulled down, and hangs from the hold | `Gravity` |
 | **Gravity strength** | 0x to 3x (1x) | How strongly what is off the floor is pulled down | `GravityStrength` |
@@ -77,7 +77,7 @@ The three "follows" and "gives" settings are stored the other way round in the I
 ## Advanced
 
 Rotation limits, the solver, buffers and thresholds, easing and blending, fitting, faces, and the list of other mods
-FAPS has seen. Each has its own page: [Advanced settings](Advanced-Settings).
+F.A.P.S has seen. Each has its own page: [Advanced settings](Advanced-Settings).
 
 ## For other mods
 

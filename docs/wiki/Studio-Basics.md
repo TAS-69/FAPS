@@ -61,7 +61,7 @@ Click empty space on the timeline to see the pack's own controls: **Pack name**,
 
 ## 7. Share it
 
-**Export** writes one `.fapspack` file with every animation and sound inside, to `bin64\FAPS\Exports`. Anyone with FAPS
+**Export** writes one `.fapspack` file with every animation and sound inside, to `bin64\FAPS\Exports`. Anyone with F.A.P.S
 can **Install pack** it from the Play window.
 
 ## Where next

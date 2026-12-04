@@ -1,6 +1,6 @@
-**[FAPS wiki](Home)**
+**[F.A.P.S wiki](Home)**
 
-> FAPS adds no animations by itself: it is a framework and tool for creators and mod authors.
+> F.A.P.S adds no animations by itself: it is a framework and tool for creators and mod authors.
 
 **Simple guides**
 - [Installation](Installation)

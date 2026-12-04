@@ -37,7 +37,7 @@ than a "what changed".
 ### Holds and the simulated skeleton
 - Holds between 32 spots on each body: a hand on a wrist, palms together, a hand on a hip, a head on a shoulder and so
   on. They fit any pair of bodies, whatever their sizes.
-- Holds are solved on FAPS's own simulated skeletons, with joint limits, gravity and the holder leading, and the game's
+- Holds are solved on F.A.P.S's own simulated skeletons, with joint limits, gravity and the holder leading, and the game's
   skeletons are put in that pose exactly. In testing, held parts stayed within a millimetre or two of each other.
 - **Find holds** looks through a pack's animations for hands and feet resting on a partner and locks each one.
 - A hold that cannot close within someone's joints keeps the closest pose instead of jittering.
@@ -55,7 +55,7 @@ than a "what changed".
 - Mods built against SDK 1 keep working without a rebuild.
 
 ### Known limits
-- Checked on Crimson Desert 2.06.01 (Steam). On another game build, FAPS checks its addresses first and changes nothing
+- Checked on Crimson Desert 2.06.01 (Steam). On another game build, F.A.P.S checks its addresses first and changes nothing
   if any are missing; the panel and `bin64\FAPS.log` say so.
 - The floor is taken as flat ground under the first character; slopes and stairs are not followed yet.
 - With **At the end: Go back to the start**, the cast stays held where the scene is until Stop. That is on purpose, but

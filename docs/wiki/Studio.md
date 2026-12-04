@@ -109,7 +109,7 @@ character; clicking empty space shows the pack's own controls.
 
 ### Action
 
-See [Actions](Actions). In short: **Action** (from every action FAPS and other mods offer), **Character**,
+See [Actions](Actions). In short: **Action** (from every action F.A.P.S and other mods offer), **Character**,
 **Put back after**, the action's value (a part can be picked from **Their parts**), **Label**, and **When**: **At a
 time**, or **When the button of** a section is pressed.
 

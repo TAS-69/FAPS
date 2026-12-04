@@ -4,7 +4,7 @@
 
 ## In short
 
-FAPS poses characters on a skeleton of its own, simulated apart from the game. Animations, holds, gravity and joint
+F.A.P.S poses characters on a skeleton of its own, simulated apart from the game. Animations, holds, gravity and joint
 limits all act on that skeleton, and the game's skeleton only copies it, exactly, just before the character is drawn.
 That is why a hand stays on a wrist: the hold is solved once, on one skeleton per character, and nothing the game does
 afterwards can pull them apart.

@@ -2,7 +2,7 @@
 
 ## Licence
 
-My own FAPS code, the SDK and its examples are released under the **Zero-Clause BSD licence** (0BSD). You may use, copy,
+My own F.A.P.S code, the SDK and its examples are released under the **Zero-Clause BSD licence** (0BSD). You may use, copy,
 modify and redistribute it, including commercially, without asking me. Credit is welcome but is not a condition.
 
 The full text is in [LICENSE](https://github.com/TAS-69/FAPS/blob/main/LICENSE), and in the package as `LICENSE.txt`.
@@ -24,14 +24,14 @@ The third-party code built into `FAPS.asi` keeps its own licence. Every notice i
 
 ## Thanks
 
-- AerowynX for DMM, which FAPS is installed and loaded through.
-- AlexeySova for Two Reasons Body Physics and Instant Surgery, which FAPS works alongside (nothing of either is included
+- AerowynX for DMM, which F.A.P.S is installed and loaded through.
+- AlexeySova for Two Reasons Body Physics and Instant Surgery, which F.A.P.S works alongside (nothing of either is included
   or copied).
 - Everyone who makes animations and shares them.
 
 ## What the licence does not cover
 
-The game, its characters and its files belong to Pearl Abyss; FAPS includes none of them. Animations, sounds and packs
+The game, its characters and its files belong to Pearl Abyss; F.A.P.S includes none of them. Animations, sounds and packs
 you import or install keep their own rights, so please check before sharing packs made from someone else's work.
 
 -TASx69

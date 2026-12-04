@@ -6,10 +6,10 @@
 
 | File | What it is |
 | --- | --- |
-| `bin64\FAPS.ini` | The defaults FAPS ships with. DMM puts it back as shipped on every install and update, so **do not edit it**: your changes would be lost |
+| `bin64\FAPS.ini` | The defaults F.A.P.S ships with. DMM puts it back as shipped on every install and update, so **do not edit it**: your changes would be lost |
 | `bin64\FAPS\Settings.ini` | Everything you change, in game or by hand. Updates leave it alone |
 
-FAPS reads a setting from `Settings.ini` first, then `FAPS.ini`, then its own built-in default. When you change something
+F.A.P.S reads a setting from `Settings.ini` first, then `FAPS.ini`, then its own built-in default. When you change something
 in game it is written to `Settings.ini`; if you set it back to the shipped value, it is taken out of `Settings.ini` again,
 so a future FAPS.ini can still improve a default you never changed.
 
@@ -29,7 +29,7 @@ FadeWhilePlaying=0
 Speed=3
 ```
 
-Edit with the game closed: FAPS reads most settings when it starts, and rewrites what you change in game.
+Edit with the game closed: F.A.P.S reads most settings when it starts, and rewrites what you change in game.
 
 ## Changing the keys
 
@@ -38,7 +38,7 @@ numbers.
 
 | Key | Default | Code |
 | --- | --- | --- |
-| `Menu` | numpad Enter | 269 (FAPS's own code for numpad Enter) |
+| `Menu` | numpad Enter | 269 (F.A.P.S's own code for numpad Enter) |
 | `Play` | numpad \* | 106 |
 | `Studio` | numpad - | 109 |
 | `Next` | numpad + | 107 |
@@ -49,7 +49,7 @@ Page Up 33, Page Down 34, End 35, Pause 19, Scroll Lock 145. Any code from 1 to 
 default. The Settings window lists the keys in use.
 
 A word of warning: some mods use the numpad digits too (Witching Hour uses numpad 0 to 9 for summoning and
-dismissing), so check before moving FAPS onto them.
+dismissing), so check before moving F.A.P.S onto them.
 
 ## Every key
 

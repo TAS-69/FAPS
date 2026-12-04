@@ -20,7 +20,7 @@ pack, whatever their heights and builds, because where the parts meet comes from
 While the scene is open, the controls say **Holding: 2 mm apart** (green when the hold is closed, red when it is not)
 or **Not holding at this moment**.
 
-### Or let FAPS find them
+### Or let F.A.P.S find them
 
 Got a duet where hands already rest on the partner? **Find holds** looks through the pack's animations for hands and
 feet resting on a partner and adds a lock for each one, so they keep resting there whatever the bodies.
@@ -96,7 +96,7 @@ These are what [the simulated skeleton](Simulated-Skeleton) does with every hold
 - **Letting go.** A hold lets go by holding less and less firmly over **Blend out**. A lifted body falls; a standing one
   goes back to its animation. It stays simulated for up to three seconds (**Let go: simulated for** in
   [Settings](Settings)) until it is back on its animation.
-- **Unreachable holds.** If a hold cannot close within someone's joints at all, FAPS starts that body again from its
+- **Unreachable holds.** If a hold cannot close within someone's joints at all, F.A.P.S starts that body again from its
   animation once, then keeps the closest pose it can reach and says so in `FAPS.log`, rather than jittering.
 
 ### How close is close?

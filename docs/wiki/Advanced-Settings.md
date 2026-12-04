@@ -2,11 +2,11 @@
 
 *Advanced guide*
 
-Settings > **Advanced** holds everything FAPS does beyond playing an animation as it is. Each group opens on its own and
+Settings > **Advanced** holds everything F.A.P.S does beyond playing an animation as it is. Each group opens on its own and
 has a **Defaults** button. Hover a slider to see its default; **right-click** it to put it back.
 
 All of these are under `[Simulation]` in the INI files, and reachable from other mods as `Simulation.<key>`. Numbers
-marked **x** are multiples of FAPS's own value: 1 is as made.
+marked **x** are multiples of F.A.P.S's own value: 1 is as made.
 
 Changing these is safe: nothing here can break a pack or your game, and **Defaults** always brings you back.
 
@@ -65,7 +65,7 @@ When a pose counts as a cut, when a body leaves the floor, when a hold is stuck,
 
 ## Easing and blending
 
-The curves and times FAPS blends along. Curves: **Linear**, **Smooth**, **Ease in**, **Ease out**, **Sharp** (0 to 4 in
+The curves and times F.A.P.S blends along. Curves: **Linear**, **Smooth**, **Ease in**, **Ease out**, **Sharp** (0 to 4 in
 the INI).
 
 | Setting | Range (default) | What it does | INI key |
@@ -99,4 +99,4 @@ Face expressions from packs and other mods.
 
 ## Other mods
 
-Not a setting: the list of optional mods FAPS has seen and how it goes with each. See [Other mods](Other-Mods).
+Not a setting: the list of optional mods F.A.P.S has seen and how it goes with each. See [Other mods](Other-Mods).

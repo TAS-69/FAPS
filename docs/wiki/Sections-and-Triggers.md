@@ -78,7 +78,7 @@ it carries on, which is what you want for music under a loop.
 | `trigger_named(name)` | The same, but only when the waiting section has this name or button wording (any case) |
 | `go_to_section(name)` | Jumps to a section by its name or its button's wording |
 | `section_count()`, `section_name(i)` | The scene's sections |
-| `show_prompt(owner, shown)` | Hides FAPS's own on-screen button while your mod shows one. The key and windows keep working |
+| `show_prompt(owner, shown)` | Hides F.A.P.S's own on-screen button while your mod shows one. The key and windows keep working |
 | `Faps_IsWaiting()` | Plain export: 1 while a section waits |
 
 The scene tells listeners **WAITING** when a section starts waiting (show your own button) and **TRIGGERED** when

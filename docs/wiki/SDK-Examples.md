@@ -24,7 +24,7 @@ players without your mod; the action is simply not done.
 
 ## own_trigger_button.c: your own Next button
 
-For a mod with its own interface: FAPS's on-screen button is hidden, and your button appears when a section waits.
+For a mod with its own interface: F.A.P.S's on-screen button is hidden, and your button appears when a section waits.
 
 ```c
 static void FAPS_CALL heard(void* user, uint32_t event, const FapsState* state) {
@@ -39,7 +39,7 @@ faps->add_listener(heard, 0);
 faps->trigger();
 ```
 
-FAPS's key (numpad +) and its windows keep working alongside yours. Call `show_prompt("example", 1)` when your mod no
+F.A.P.S's key (numpad +) and its windows keep working alongside yours. Call `show_prompt("example", 1)` when your mod no
 longer shows its button.
 
 ## live_hold.c: holds and faces while a scene plays (SDK 2)
@@ -77,7 +77,7 @@ if (count >= 2) {
 }
 ```
 
-### Do FAPS's outfit actions with your own transmog
+### Do F.A.P.S's outfit actions with your own transmog
 
 ```c
 static int FAPS_CALL my_hide(void* user, void* actor, const char* action, const char* value,

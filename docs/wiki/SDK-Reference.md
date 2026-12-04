@@ -1,9 +1,9 @@
 # SDK reference
 
-*Every call, structure and constant in `faps.h` (SDK 2, FAPS 1.0). Start with the [quick start](SDK-Quick-Start) if you
+*Every call, structure and constant in `faps.h` (SDK 2, F.A.P.S 1.0). Start with the [quick start](SDK-Quick-Start) if you
 have not yet.*
 
-Calls marked **SDK 2** need FAPS 1.0: check `api->size > offsetof(FapsApi, the_call)` first. All calls use `__cdecl`
+Calls marked **SDK 2** need F.A.P.S 1.0: check `api->size > offsetof(FapsApi, the_call)` first. All calls use `__cdecl`
 (`FAPS_CALL`).
 
 Contents: [Getting the table](#getting-the-table) · [Structures](#structures) · [Callbacks](#callbacks) ·
@@ -20,8 +20,8 @@ Contents: [Getting the table](#getting-the-table) · [Structures](#structures) �
 typedef const FapsApi* (FAPS_CALL *Faps_GetApi_t)(uint32_t version);
 ```
 
-`Faps_GetApi(version)`, exported by `FAPS.asi`, returns the table for any `version` from 1 to FAPS's own, or null.
-`api->size` is the size of the table FAPS has; `api->version` its SDK version.
+`Faps_GetApi(version)`, exported by `FAPS.asi`, returns the table for any `version` from 1 to F.A.P.S's own, or null.
+`api->size` is the size of the table F.A.P.S has; `api->version` its SDK version.
 
 ## Structures
 
@@ -111,7 +111,7 @@ written.
 
 ## Callbacks
 
-All callbacks are called on the game's thread, with nothing of FAPS held.
+All callbacks are called on the game's thread, with nothing of F.A.P.S held.
 
 ```c
 typedef void (FAPS_CALL *FapsAction)(void* user, void* actor, const char* value, const char* extra, int undo);
@@ -123,7 +123,7 @@ typedef int  (FAPS_CALL *FapsHandler)(void* user, void* actor, const char* actio
 
 - **FapsAction**: `actor` is the character (null if they have left); `undo` is 0 to do it and 1 to put it back when the
   scene ends.
-- **FapsHandler**: return nonzero when you took the action; zero lets FAPS ask the next one.
+- **FapsHandler**: return nonzero when you took the action; zero lets F.A.P.S ask the next one.
 
 ## Actions
 
@@ -142,7 +142,7 @@ typedef int  (FAPS_CALL *FapsHandler)(void* user, void* actor, const char* actio
 | `void stop(void)` | Stops the scene |
 | `int get_state(FapsState*)` | The scene now. Set `size` first |
 | `void* player(void)` | The player character |
-| `int show_prompt(owner, shown)` | `shown` 0 hides FAPS's own on-screen trigger button while your mod shows one; `owner` is any name of yours. The key and windows keep working. Show it again (1) when you no longer offer yours |
+| `int show_prompt(owner, shown)` | `shown` 0 hides F.A.P.S's own on-screen trigger button while your mod shows one; `owner` is any name of yours. The key and windows keep working. Show it again (1) when you no longer offer yours |
 
 ## Listeners
 
@@ -206,7 +206,7 @@ Up to 64 listeners of each kind. See [SDK events](SDK-Events).
 | `uint32_t actions(FapsActionInfo* out, capacity)` | Every action timelines offer: `outfit.hide`, `outfit.underwear`, `outfit.gear`, `outfit.wear`, `part.hide`, `part.show`, Hex Appeal's and other mods' |
 | `int run_action(action, actor, value, extra)` | Does one at once, outside any scene, on the game's next frame |
 | `uint32_t parts(actor, FapsPart* out, capacity)` | What a character wears and carries, by the game's part names |
-| `int register_handler(action, handler, user)` | Your mod's own way of doing an outfit action (your transmog, your item hider). FAPS asks handlers first, then Hex Appeal for its witches, then does it itself |
+| `int register_handler(action, handler, user)` | Your mod's own way of doing an outfit action (your transmog, your item hider). F.A.P.S asks handlers first, then Hex Appeal for its witches, then does it itself |
 | `int unregister_handler(action, handler, user)` | |
 
 See [Actions](Actions) for each action's value.
@@ -277,7 +277,7 @@ and leave the window's own settings to the player, so their choices are kept.
 
 ## Compatibility
 
-**SDK 2.** `uint32_t compatibility(out, capacity)`: the optional mods FAPS works with, as text, one per line ("Two Reasons
+**SDK 2.** `uint32_t compatibility(out, capacity)`: the optional mods F.A.P.S works with, as text, one per line ("Two Reasons
 body physics: loaded - it springs from the pose FAPS gives each character, holds and all."). Returns the length it needs
 with its ending zero, and copies it when `capacity` is enough.
 

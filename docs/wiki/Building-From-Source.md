@@ -53,7 +53,7 @@ Tools that are not part of the build:
 | Tool | What it does |
 | --- | --- |
 | `tests\run_ui_preview.cmd <folder>` | Draws the interface into pictures. `FAPS_PREVIEW_SIZE=w,h` for another display, `FAPS_PREVIEW_FADE=1` for faded windows |
-| `tests\ingame_sdk\build_sdk_check.cmd` | A test ASI that drives SDK 2 inside the game: install it through DMM beside FAPS, press **numpad .** with the windows closed, read `FAPS-SDK-Check.log` in bin64. (Not numpad 0: Witching Hour uses it to dismiss every witch) |
+| `tests\ingame_sdk\build_sdk_check.cmd` | A test ASI that drives SDK 2 inside the game: install it through DMM beside F.A.P.S, press **numpad .** with the windows closed, read `FAPS-SDK-Check.log` in bin64. (Not numpad 0: Witching Hour uses it to dismiss every witch) |
 | `tools\version.py` | The dev and release numbers (see [Versioning](Versioning)), and `FAPS.asi`'s version resource |
 | `tools\showcase\make_cards.py` | The showcase cards in `docs\showcase`, from in-game screenshots |
 | `tools\wiki_sync.py <clone>` | Copies this wiki's source (`docs\wiki`) and its pictures into a clone of the GitHub wiki |

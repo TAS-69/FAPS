@@ -10,8 +10,8 @@
 | **GLB** (`.glb`) | Binary glTF 2.0 |
 | **glTF** (`.gltf`) | glTF 2.0 with its `.bin` beside it |
 
-The file needs a humanoid skeleton and at least one animation. A mesh is not needed; FAPS only reads the skeleton and
-its motion. FAPS does not play MMD (`.vmd`) motions.
+The file needs a humanoid skeleton and at least one animation. A mesh is not needed; F.A.P.S only reads the skeleton and
+its motion. F.A.P.S does not play MMD (`.vmd`) motions.
 
 ## Where animations come from
 
@@ -30,7 +30,7 @@ original file afterwards.
 
 ### Several files at once
 
-FAPS asks:
+F.A.P.S asks:
 
 - **Together, in sync**: one pack, each file one character, all starting together. For duets and group scenes exported
   as separate files. Only each file's first take is used.
@@ -46,7 +46,7 @@ pack, standing where the file puts them (**Shared space**). Up to eight.
 From **Import animation**, every take is added, one after another on the timeline. From the Studio's **+ Animation**,
 the first take is added and the window says the file has more.
 
-## What FAPS does with an animation
+## What F.A.P.S does with an animation
 
 **Any common skeleton.** Joints are recognised by name, not by order: Mixamo (`mixamorig:`), Blender and Rigify,
 Unreal, Unity, VRM (`J_Bip_`), 3ds Max Biped (`Bip01`, `Bip001`), Character Creator (`CC_Base_`) and plain names such
@@ -75,14 +75,14 @@ between them. A single animation can be up to 30 minutes long.
 
 ## Tips for clean results
 
-- **Export with the animation baked**, at the frame rate you made it at. FAPS reads keys as they are; no need to
+- **Export with the animation baked**, at the frame rate you made it at. F.A.P.S reads keys as they are; no need to
   resample.
 - **Root motion**: if the hips travel in the file, the character travels in the scene. To walk on the spot, tick
   **Stay in place** on the clip in the Studio.
 - **Mixamo**: "Without Skin" is fine and smaller. "In Place" keeps a walk on the spot.
 - **Blender**: Rigify exports work as they are (the `DEF-` bones are recognised). Apply scale on the armature before
   exporting, and use FBX's "Bake animation" or glTF's default export.
-- **Floors**: FAPS takes the floor as the flat ground under the first character. Slopes and stairs are not followed
+- **Floors**: F.A.P.S takes the floor as the flat ground under the first character. Slopes and stairs are not followed
   yet, so play lying and kneeling scenes on flat ground.
 - **Hands through bodies?** If the character's replacement body is fuller than their skeleton suggests, set
   [Body](Bodies).

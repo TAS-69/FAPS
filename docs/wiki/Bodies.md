@@ -2,11 +2,11 @@
 
 *Simple guide, with the details at the end.*
 
-FAPS reads each character's bone lengths, scale and sliders from the character themselves, so animations fit tall,
+F.A.P.S reads each character's bone lengths, scale and sliders from the character themselves, so animations fit tall,
 short and everything between without you doing anything.
 
 What it cannot see is a **replacement body that is fuller without changing the skeleton**: a mesh with a bigger chest or
-wider hips on the same bones. Hands resting on that body would sink into it. **Body** tells FAPS how full that
+wider hips on the same bones. Hands resting on that body would sink into it. **Body** tells F.A.P.S how full that
 character really is.
 
 ![The Body panel](images/04-body-fitting.jpg)

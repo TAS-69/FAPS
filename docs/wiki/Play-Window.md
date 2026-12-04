@@ -22,7 +22,7 @@ Each row shows the pack's name, its length, and **x2**, **x3**... when it has mo
 | **Search** | Filters the list by name as you type |
 
 - **Click** a pack to choose it. **Double-click** to choose it and play it straight away.
-- **Several files at once**: FAPS asks whether they play **Together, in sync** (one pack, one part per file, all on one
+- **Several files at once**: F.A.P.S asks whether they play **Together, in sync** (one pack, one part per file, all on one
   clock, for duets and group scenes) or **Separately** (one pack per file).
 - **A file with several animated skeletons** (a duet exported as one file) becomes one part per skeleton.
 - **The drop folder**: files put in `bin64\FAPS\Drop animations here` are imported by themselves the next time the
@@ -66,7 +66,7 @@ What happens when the pack reaches its end. Kept with the pack.
 | Choice | What happens |
 | --- | --- |
 | **Go back to the start** | Everyone returns to where they started. The cast stays held at the scene's place until you press Stop, so Play replays it there |
-| **Stay where it ends** | Everyone FAPS can move stands where the animation leaves them. The player goes back to where they stood |
+| **Stay where it ends** | Everyone F.A.P.S can move stands where the animation leaves them. The player goes back to where they stood |
 | **Loop** | It plays again from the start until you stop it |
 
 ## Changing the cast mid-scene

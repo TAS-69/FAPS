@@ -28,20 +28,20 @@ Below the buttons, every part is listed in groups: **Outfit**, **Underwear**, **
 
 ## Who does the work
 
-FAPS asks, in this order, and the first that can do it does:
+F.A.P.S asks, in this order, and the first that can do it does:
 
 1. **Another mod** that has offered to do outfit actions through the SDK (`register_handler`).
 2. **Hex Appeal**, for the witches it looks after (hide outfit, hide underwear).
-3. **FAPS itself**, from the game's own list of the character's parts.
+3. **F.A.P.S itself**, from the game's own list of the character's parts.
 
-FAPS has no outfits of its own to put on anyone; **Wear an outfit** on the timeline needs a mod that offers it.
+F.A.P.S has no outfits of its own to put on anyone; **Wear an outfit** on the timeline needs a mod that offers it.
 
 ## If the list is empty
 
 "Their parts cannot be read on this game version" means the part list's address was not found on your game build. The
-rest of FAPS still works.
+rest of F.A.P.S still works.
 
 ## A note on other outfit mods
 
-Live Transmog and Pywel Wardrobe offer no way for another mod to call them, so FAPS cannot hand them work. A mod that
-adds one can take FAPS's outfit actions with `register_handler` (see the [SDK reference](SDK-Reference#outfits)).
+Live Transmog and Pywel Wardrobe offer no way for another mod to call them, so F.A.P.S cannot hand them work. A mod that
+adds one can take F.A.P.S's outfit actions with `register_handler` (see the [SDK reference](SDK-Reference#outfits)).

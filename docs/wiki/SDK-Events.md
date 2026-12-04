@@ -10,7 +10,7 @@
 | Callback | `(user, event, state)` | `(user, event, detail, state)` |
 | Detail | - | Which hold or role, for the SDK 2 events |
 
-Both are called on the game's thread, once per event, with nothing of FAPS held, so any FAPS call may be made from
+Both are called on the game's thread, once per event, with nothing of F.A.P.S held, so any F.A.P.S call may be made from
 them. Up to 64 of each. The same callback and `user` together are one listener; adding them again with
 `add_event_listener` changes the mask.
 
@@ -65,7 +65,7 @@ stage.
 
 ## Patterns
 
-**Your own trigger button**: hide FAPS's with `show_prompt("yourmod", 0)`; show yours on **WAITING** (with
+**Your own trigger button**: hide F.A.P.S's with `show_prompt("yourmod", 0)`; show yours on **WAITING** (with
 `state->button` as its text); hide it on **TRIGGERED**, **FINISHED** and **CLOSED**; call `trigger()` when it is
 pressed. See `own_trigger_button.c` in [SDK examples](SDK-Examples).
 

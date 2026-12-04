@@ -4,7 +4,7 @@
 
 ## What a pack is
 
-Everything in FAPS's library is a **pack**: one or more characters' animations, plus whatever the Studio added - sounds,
+Everything in F.A.P.S's library is a **pack**: one or more characters' animations, plus whatever the Studio added - sounds,
 actions, sections, holds and expressions. A single imported animation is a pack too, just a small one.
 
 ## Sharing packs
@@ -13,7 +13,7 @@ actions, sections, holds and expressions. A single imported animation is a pack 
   `bin64\FAPS\Exports`.
 - **Install pack** (in the Play window) adds a `.fapspack` to the library.
 
-A `.fapspack` only holds FAPS's own converted motions and the pack's sounds, never game files. When you share one,
+A `.fapspack` only holds F.A.P.S's own converted motions and the pack's sounds, never game files. When you share one,
 please make sure you are allowed to share the animations and sounds inside it.
 
 Installing checks the file thoroughly first: damaged or hostile files (paths that try to leave the pack's folder,
@@ -123,5 +123,5 @@ by which spot); `start`, `length`; `blendIn`, `blendOut`; `mover`: who **moves**
 `fadeIn`, `fadeOut`; `easeIn`, `easeOut` (`linear`, `smooth`, `easeIn`, `easeOut` or `sharp`); `play` (play its
 motion); `label`.
 
-Fields left out take their defaults, so a hand-written pack can be short. FAPS tidies a pack when it loads it (sorting,
+Fields left out take their defaults, so a hand-written pack can be short. F.A.P.S tidies a pack when it loads it (sorting,
 clamping values to their ranges) and refuses one it cannot read, with the reason in the log.

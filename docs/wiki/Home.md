@@ -1,13 +1,13 @@
 ![F.A.P.S - Framework for Animation and Posing Systems](images/banner.jpg)
 
-# Welcome to the FAPS wiki
+# Welcome to the F.A.P.S wiki
 
-> **FAPS does NOT add any animations to the game by itself.** It is a framework and a tool for creators and mod
+> **F.A.P.S does NOT add any animations to the game by itself.** It is a framework and a tool for creators and mod
 > authors. It plays animations you import, or packs other creators have made, and it gives other mods an SDK to build
 > on. Installed on its own, with nothing imported, there is nothing for it to play.
 
-FAPS (Framework for Animation and Posing Systems) lets you play animations on the characters of Crimson Desert, build
-multi-character scenes on a timeline, and share them as packs. Holds between characters are solved on FAPS's own
+F.A.P.S (Framework for Animation and Posing Systems) lets you play animations on the characters of Crimson Desert, build
+multi-character scenes on a timeline, and share them as packs. Holds between characters are solved on F.A.P.S's own
 simulated skeletons, so a hand on a wrist stays on the wrist, whatever the two bodies look like.
 
 This wiki has two kinds of page:
@@ -16,7 +16,7 @@ This wiki has two kinds of page:
 - **Advanced guides** explain every switch, every number and every call, for when you want to know exactly what is going
   on, tune it, or build something on top of it.
 
-Version covered: **FAPS 1.0.0** on Crimson Desert 2.06.01 (Steam).
+Version covered: **F.A.P.S 1.0.0** on Crimson Desert 2.06.01 (Steam).
 
 ## Simple guides
 
@@ -54,14 +54,14 @@ Version covered: **FAPS 1.0.0** on Crimson Desert 2.06.01 (Steam).
 
 | Page | What it covers |
 | --- | --- |
-| [SDK quick start](SDK-Quick-Start) | Finding FAPS from your mod, the first calls, threads and versions |
+| [SDK quick start](SDK-Quick-Start) | Finding F.A.P.S from your mod, the first calls, threads and versions |
 | [SDK reference](SDK-Reference) | Every call, structure and constant in `faps.h` |
 | [SDK events](SDK-Events) | Listeners, events, their details and their order |
 | [SDK examples](SDK-Examples) | The three examples explained, plus recipes |
 
-## What FAPS does NOT include
+## What F.A.P.S does NOT include
 
-No animations, outfits, bodies or game files are included. FAPS plays what you import or install, on characters already
+No animations, outfits, bodies or game files are included. F.A.P.S plays what you import or install, on characters already
 in your game, and it changes nothing on disk: everything happens in memory while the game runs.
 
 [Credits and licence](Credits-and-Licence)

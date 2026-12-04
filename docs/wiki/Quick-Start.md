@@ -6,7 +6,7 @@ You will need one animation file: **FBX**, **GLB** or **glTF**. Anything rigged 
 Mixamo download ("FBX for Unity" or "FBX Binary", with or without skin), or an export from Blender. See
 [Importing animations](Importing-Animations) if you want the details.
 
-## 1. Open FAPS
+## 1. Open F.A.P.S
 
 In the world, press **numpad Enter**. The **F.A.P.S** window opens with three buttons: **Play**, **Studio** and
 **Settings**.
@@ -18,7 +18,7 @@ In the world, press **numpad Enter**. The **F.A.P.S** window opens with three bu
 Click **Play** (or press **numpad \***), then **Import animation**, and pick your file. It is added to your library and
 stays there from now on, so you only ever import a file once.
 
-Picked several files at once? FAPS asks whether they play **Together, in sync** (one per character, as a duet or group
+Picked several files at once? F.A.P.S asks whether they play **Together, in sync** (one per character, as a duet or group
 scene) or **Separately** (one pack each).
 
 ## 3. Choose who plays it

@@ -2,14 +2,14 @@
 
 *Simple guide*
 
-## FAPS's keys
+## F.A.P.S's keys
 
 All on the numpad, so they stay out of the game's way. They work with the windows closed, and wait while you are typing
 in a text box.
 
 | Key | What it does |
 | --- | --- |
-| **Numpad Enter** | Opens the F.A.P.S window. Pressed again, puts every FAPS window away |
+| **Numpad Enter** | Opens the F.A.P.S window. Pressed again, puts every F.A.P.S window away |
 | **Numpad \*** | Opens or closes **Play** |
 | **Numpad -** | Opens or closes the **Studio** |
 | **Numpad +** | **Next**: presses the scene's on-screen button (the trigger of a section that loops or holds) |
@@ -26,7 +26,7 @@ By default the player is held still and the camera is free. Both can be turned o
 
 | Input | Camera |
 | --- | --- |
-| **Mouse** | Look around (with a FAPS window open, hold the **right mouse button** to look) |
+| **Mouse** | Look around (with a F.A.P.S window open, hold the **right mouse button** to look) |
 | **W A S D** | Move forward, left, back, right |
 | **Space** / **Ctrl** | Rise / sink |
 | **Shift** | Faster |

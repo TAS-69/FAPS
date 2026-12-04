@@ -1,4 +1,4 @@
-# FAPS 1.0.0 - upload notes
+# F.A.P.S 1.0.0 - upload notes
 
 A preparation guide, not part of the mod. Nothing has been uploaded anywhere automatically.
 
@@ -12,7 +12,7 @@ Use **1.0.0** as the file version and the mod version. The dev number (0.6.x) is
 
 Suggested file description:
 
-> The whole mod: import the ZIP in DMM and switch FAPS on under ASI Mods. FAPS adds no animations by itself; it plays
+> The whole mod: import the ZIP in DMM and switch FAPS on under ASI Mods. F.A.P.S adds no animations by itself; it plays
 > what you import or install. The SDK for mod authors is in the SDK folder inside.
 
 The source does not need a separate download: it is on GitHub (https://github.com/TAS-69/FAPS).
@@ -34,7 +34,7 @@ The source does not need a separate download: it is on GitHub (https://github.co
   **AI Media** as well if the banner and logo art were generated. See the current
   [tagging rules](https://help.nexusmods.com/article/28-file-submission-guidelines).
 - **Adult content**: the banner and the in-game logo show a suggestive, partly nude illustration, so mark the page as
-  adult content. FAPS itself ships no adult animations; packs people share might have them.
+  adult content. F.A.P.S itself ships no adult animations; packs people share might have them.
 
 ## Images
 
@@ -64,7 +64,7 @@ and described as such on the page.
 
 ## Permissions
 
-Use custom permissions / Author notes. FAPS ships no game assets and no other creators' files, so the code settings can
+Use custom permissions / Author notes. F.A.P.S ships no game assets and no other creators' files, so the code settings can
 be permissive throughout:
 
 | Field | Setting |
@@ -79,10 +79,10 @@ be permissive throughout:
 
 Author notes:
 
-> My original FAPS code, SDK and examples are released under the Zero-Clause BSD licence (0BSD). You may use, copy,
+> My original F.A.P.S code, SDK and examples are released under the Zero-Clause BSD licence (0BSD). You may use, copy,
 > modify and redistribute them, including commercially, without asking me. Credit is welcome but is not a condition.
 > Please keep the notices of the included third-party libraries (MinHook, ufbx, cgltf, Dear ImGui, World Builder,
-> Trinity / Master Looter, ModActivator). FAPS includes no game files, animations or other mods; packs people share
+> Trinity / Master Looter, ModActivator). F.A.P.S includes no game files, animations or other mods; packs people share
 > keep their own rights.
 
 ## Before publishing
