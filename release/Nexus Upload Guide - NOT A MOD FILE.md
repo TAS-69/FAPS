@@ -30,7 +30,11 @@ The source does not need a separate download: it is on GitHub (https://github.co
   swap in its Nexus image URL.
 - **Category**: Utilities (or Animation, if the game's Nexus has one).
 - **Tags**: animation, framework, tools, modders resource, posing.
-- **Adult content**: decide by the screenshots you upload. FAPS itself contains none; packs people share might.
+- **Disclosure tags** (as for Hex Appeal): **AI-Generated Content**, since much of the implementation was generated;
+  **AI Media** as well if the banner and logo art were generated. See the current
+  [tagging rules](https://help.nexusmods.com/article/28-file-submission-guidelines).
+- **Adult content**: the banner and the in-game logo show a suggestive, partly nude illustration, so mark the page as
+  adult content. FAPS itself ships no adult animations; packs people share might have them.
 
 ## Images
 
@@ -87,6 +91,6 @@ Author notes:
 - [x] FAPS-1.0.0.zip installed through DMM and checked in game (2026-12-04): the log says `FAPS 1.0.0.`, no frame
       logging, a scene plays and fades the windows, settings changed in game land in `bin64\FAPS\Settings.ini` and come
       out again when set back, the game closes cleanly.
-- [ ] DMM shows FAPS 1.0.0 by TASx69 (mod.json), and `FAPS.asi`'s file properties say 1.0.0 and TASx69.
-- [ ] GitHub repository pushed (README, wiki), so the description's links and banner work.
+- [x] DMM shows FAPS 1.0.0 by TASx69 (mod.json), and `FAPS.asi`'s file properties say 1.0.0 and TASx69.
+- [x] GitHub repository and wiki pushed (2026-12-04); the description's links and banner load.
 - [ ] After publishing: `python tools\version.py published` moves the release number on to 1.0.1 for next time.
