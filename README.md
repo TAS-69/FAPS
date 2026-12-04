@@ -35,7 +35,7 @@ The full guide, with simple and advanced pages for every feature and the SDK, is
 | ![Out of the way](docs/showcase/07-fade-while-playing.jpg) | ![Free camera](docs/showcase/08-free-camera.jpg) |
 | **Fade** - while a scene plays, everything but Play and Pause gets out of the way. | **Free camera** - fly around the scene while it plays. |
 | ![Every setting in game](docs/showcase/09-every-setting.jpg) | ![Plays nicely with others](docs/showcase/10-other-mods.jpg) |
-| **Settings** - every switch and slider in game, and they survive updates. | **Other mods** - Two Reasons body physics, Hex Appeal, Instant Surgery, Witching Hour. |
+| **Settings** - every switch and slider in game, and they survive updates. | **Other mods** - Two Reasons, Instant Surgery (and their remakes), Hex Appeal, Witching Hour. |
 
 ![For mod authors](docs/showcase/11-sdk.jpg)
 
@@ -50,16 +50,27 @@ It also does not play MMD motions (`.vmd`); FBX, GLB and glTF only.
 ## Requirements
 
 **Mandatory**
-- [Definitive Mod Manager (DMM)](https://www.nexusmods.com/crimsondesert/mods/633) by AerowynX, for its ASI loader.
+- **[Definitive Mod Manager (DMM)](https://www.nexusmods.com/crimsondesert/mods/633)** by
+  [AerowynX](https://www.nexusmods.com/profile/AerowynX), for its ASI loader.
 
 **Optional** (none of these are needed, F.A.P.S just works nicely with them)
-- [Two Reasons Body Physics](https://www.nexusmods.com/crimsondesert/mods/3636) by AlexeySova: it springs from the pose
-  F.A.P.S gives each character, holds and all.
-- [Instant Surgery](https://www.nexusmods.com/crimsondesert/mods/3660) by AlexeySova, or my own Hex Appeal: reshaped
-  bodies are measured as drawn, and Hex Appeal's outfit actions show up in the Studio.
-- Witching Hour: its summoned witches can be cast in any role.
+- **[Two Reasons - Ultimate Full-body Physics](https://www.nexusmods.com/crimsondesert/mods/3636)** by
+  [AlexeySova](https://www.nexusmods.com/profile/AlexeySova), or its
+  **[Remake](https://www.nexusmods.com/crimsondesert/mods/4679)** by
+  [Kendoins](https://www.nexusmods.com/crimsondesert/users/134425253): it springs from the pose F.A.P.S gives each
+  character, holds and all.
+- **[Instant Surgery - Ultimate Body Editor](https://www.nexusmods.com/crimsondesert/mods/3660)** by
+  [AlexeySova](https://www.nexusmods.com/profile/AlexeySova), or its
+  **[Remake](https://www.nexusmods.com/crimsondesert/mods/4678)** by
+  [Kendoins](https://www.nexusmods.com/crimsondesert/users/134425253): bodies it reshapes are measured as drawn.
+- **[Hex Appeal](https://www.nexusmods.com/crimsondesert/mods/4279)** by [TASx69](https://www.nexusmods.com/profile/TASx69)
+  (mine): its witches' outfit actions show up in the Studio, and its shaped bodies are measured too.
+- **[Dusk and Dawn - Witching Hour](https://www.nexusmods.com/crimsondesert/mods/4348)** by
+  [Restius](https://www.nexusmods.com/profile/Restiuscaesar): its summoned witches can be cast in any role.
 
-Nothing from these mods is included in F.A.P.S or copied into it. Install them from their own pages.
+Nothing from these mods is included in F.A.P.S or copied into it. Install them from their own pages. F.A.P.S was checked in
+game with the originals (Two Reasons 1.0.7, Instant Surgery 0.9.6); the remakes continue the same open-source code and
+should work the same way, although they have not been tested with F.A.P.S yet.
 
 ## Install
 

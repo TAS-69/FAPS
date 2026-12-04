@@ -46,7 +46,7 @@ Version covered: **F.A.P.S 1.0.0** on Crimson Desert 2.06.01 (Steam).
 | [Settings files](Settings-Files) | `FAPS.ini`, `Settings.ini`, changing keys, every INI key |
 | [Importing animations](Importing-Animations) | Formats, rigs, rest poses, retargeting, contacts and tips |
 | [Packs and the library](Packs) | Folders, sharing packs, and the `pack.json` format |
-| [Other mods](Other-Mods) | Two Reasons, Hex Appeal, Instant Surgery, Witching Hour, Kliffhanger |
+| [Other mods](Other-Mods) | Two Reasons and Instant Surgery (and their remakes), Hex Appeal, Dusk and Dawn - Witching Hour, Kliffhanger |
 | [Versioning](Versioning) | Dev and release numbers |
 | [Building from source](Building-From-Source) | Building, tests and the tools in the repository |
 

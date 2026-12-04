@@ -24,9 +24,19 @@ The third-party code built into `FAPS.asi` keeps its own licence. Every notice i
 
 ## Thanks
 
-- AerowynX for DMM, which F.A.P.S is installed and loaded through.
-- AlexeySova for Two Reasons Body Physics and Instant Surgery, which F.A.P.S works alongside (nothing of either is included
-  or copied).
+- [AerowynX](https://www.nexusmods.com/profile/AerowynX) for
+  **[Definitive Mod Manager (DMM)](https://www.nexusmods.com/crimsondesert/mods/633)**, which F.A.P.S is installed and
+  loaded through.
+- [AlexeySova](https://www.nexusmods.com/profile/AlexeySova) for
+  **[Two Reasons - Ultimate Full-body Physics](https://www.nexusmods.com/crimsondesert/mods/3636)** and
+  **[Instant Surgery - Ultimate Body Editor](https://www.nexusmods.com/crimsondesert/mods/3660)**, and
+  [Kendoins](https://www.nexusmods.com/crimsondesert/users/134425253) for their remakes
+  (**[Two Reasons](https://www.nexusmods.com/crimsondesert/mods/4679)**,
+  **[Instant Surgery](https://www.nexusmods.com/crimsondesert/mods/4678)**), which F.A.P.S works alongside. Nothing of
+  any of them is included or copied.
+- [Restius](https://www.nexusmods.com/profile/Restiuscaesar) for
+  **[Dusk and Dawn - Witching Hour](https://www.nexusmods.com/crimsondesert/mods/4348)**, whose witches were cast in
+  most of the testing.
 - Everyone who makes animations and shares them.
 
 ## What the licence does not cover
