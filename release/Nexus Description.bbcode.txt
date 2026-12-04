@@ -97,7 +97,7 @@ The third-party code built into F.A.P.S keeps its own licence, and every notice 
 [*][url=https://github.com/jkuhlmann/cgltf][b][color=#FFCD5C]cgltf[/color][/b][/url] by [url=https://github.com/jkuhlmann][color=#FF9E9A]Johannes Kuhlmann[/color][/url] - MIT[/*]
 [*][url=https://github.com/ocornut/imgui][b][color=#FFCD5C]Dear ImGui[/color][/b][/url] by [url=https://github.com/ocornut][color=#FF9E9A]Omar Cornut[/color][/url] - MIT[/*]
 [*][url=https://github.com/Moon-yungg/crimson-desert-world-builder][b][color=#FFCD5C]World Builder[/color][/b][/url] by [url=https://github.com/Moon-yungg][color=#FF9E9A]Moon-yungg[/color][/url] - the camera, scene node and lens layout, MIT[/*]
-[*][url=https://github.com/XeTrinityz/Trinity][b][color=#FFCD5C]Trinity[/color][/b][/url] by [url=https://github.com/XeTrinityz][color=#FF9E9A]XeTrinityz[/color][/url] - the DX12 overlay and controller hooks, carried through [b][color=#FFCD5C]Master Looter[/color][/b] by [color=#FF9E9A]Seth[/color], MIT[/*]
+[*][url=https://github.com/XeTrinityz/Trinity][b][color=#FFCD5C]Trinity[/color][/b][/url] by [url=https://github.com/XeTrinityz][color=#FF9E9A]XeTrinityz[/color][/url] - the DX12 overlay and controller hooks, carried through [url=https://www.nexusmods.com/crimsondesert/mods/3402][b][color=#FFCD5C]Master Looter[/color][/b][/url] by [url=https://www.nexusmods.com/profile/shin234][color=#FF9E9A]Seth (shin234)[/color][/url], MIT[/*]
 [*][url=https://github.com/Alzucard/ModActivator][b][color=#FFCD5C]ModActivator[/color][/b][/url] by [url=https://github.com/Alzucard][color=#FF9E9A]Alzucard[/color][/url] - the overlay's input layer, MIT-0[/*]
 [/list]
 

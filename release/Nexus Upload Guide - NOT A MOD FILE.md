@@ -59,8 +59,15 @@ The cards are drawn by `tools\showcase\make_cards.py` from in-game screenshots; 
 
 **Required**: [Definitive Mod Manager (DMM)](https://www.nexusmods.com/crimsondesert/mods/633), "for its ASI loader".
 
-Do not mark Two Reasons Body Physics, Instant Surgery, Hex Appeal or Witching Hour as requirements; they are optional
-and described as such on the page.
+Do not mark Two Reasons, Instant Surgery (or their remakes), Hex Appeal or Dusk and Dawn - Witching Hour as
+requirements; they are optional and described as such on the page.
+
+## Licence and credits text
+
+- `Nexus License.bbcode.txt`: the full licence, for the description's licence section or Author notes. It has the 0BSD
+  text in full and every third-party licence in full, in spoilers, read from the package's own NOTICE files.
+- `Nexus Credits.bbcode.txt`: the open-source code F.A.P.S uses or repurposes, for the File credits field. Mods visible
+  in screenshots are not credited: none of their assets are in F.A.P.S.
 
 ## Permissions
 
