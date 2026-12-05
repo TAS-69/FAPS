@@ -133,8 +133,8 @@ Author notes:
 - [x] GitHub repository and wiki pushed (2026-12-04); the description's links and banner load.
 - [x] 1.0.1: `build.cmd release` passed every test (2026-12-05).
 - [x] 1.0.1: FAPS.asi installed through DMM and checked in game (2026-12-05): the log says `FAPS 1.0.1.`; played as
-      Damiane at the camp with Kliff standing elsewhere, the list said Player (Damiane), and Dancing Twerk played on her;
-      switching between Kliff and Damiane followed straight away; the camp's people were all listed; the game closed
-      cleanly.
+      Damiane at the camp with Kliff standing a kilometre away, the list said Player (Damiane) and Dancing Twerk played
+      on her; switching between Kliff and Damiane followed straight away; in Hernand the list reached people 59 m off;
+      with F.A.P.S open, sweeping the pointer over the game left the camera where it was.
 - [x] 1.0.1: GitHub repository and wiki pushed (2026-12-05).
 - [ ] After publishing: `python tools\version.py published` moves the release number on to 1.0.2 for next time.
