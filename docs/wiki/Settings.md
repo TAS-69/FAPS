@@ -18,6 +18,8 @@ Hover over any control for a moment to see what it does. The keys in use are lis
 | **Volume** | 0% to 100% (100%) | Volume of every pack's sounds | `Volume` |
 | **Audio offset** | -250 to 250 ms (0) | Raise it if sound comes late through your speakers or headset | `AudioOffset` (1000 is no offset) |
 | **Hands reach partners** | on/off (on) | Hands that touch another character in the animation touch them here, whatever their size | `Partners` |
+| **List characters within** | 10 to 200 m (60 m) | How far the Play window and the Studio look for characters to cast, in metres from you. A camp or a town square can reach further than you think; very far off, the game may not be drawing someone until they are brought in. | `CastReach` |
+| **Block game input while F.A.P.S is open** | on/off (on) | The game gets no keys, mouse or controller from you while F.A.P.S is open, so reaching for a window never turns the camera. Close F.A.P.S with its key to play. Off, the mouse turns the game's camera away from the windows | `BlockGameInput` |
 | **Hold the player still while a scene plays** | on/off (on) | The game gets no keys or mouse from you until the scene stops, so nobody walks or swings mid-dance | `HoldPlayer` |
 | **Free camera while a scene plays** | on/off (on) | Fly the view anywhere: mouse to look, WASD to move, Space and Ctrl for up and down, Shift faster, Alt slower | `FreeCamera` |
 | **Windows fade while a scene plays** | on/off (on) | Every window but its Play/Pause button turns see-through while a scene plays | `FadeWhilePlaying` |

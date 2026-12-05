@@ -3,6 +3,23 @@
 Release numbers only move when a release is published (1.0.0, 1.0.1 ... 1.0.9, 1.1.0). Local test builds carry their own
 dev number and say "dev" in `FAPS.log`, so the two never get mixed up.
 
+## 1.0.1 - fix
+
+- Playing as Damiane or Oongka, nobody could be cast, or Kliff was taken for the player: the Play window's character
+  list was empty and every scene said "Waiting for a character to come into view". The game keeps naming Kliff as its
+  player after a switch, and Kliff can be in the world as an NPC meanwhile. F.A.P.S now takes whoever the game marks as
+  being played.
+- The player in the Play window's character list says whom you are playing: **Player (Kliff)**, **Player (Damiane)** or
+  **Player (Oongka)**. Kliff, Damiane and Oongka standing nearby as NPCs are listed by those names too.
+- The character lists reached only 25 m, so most of a camp was missing from them. They now reach 60 m, and
+  **List characters within** in Settings sets how far (10 to 200 m).
+- The **Play** button under a scene's name in the main F.A.P.S window did nothing once the scene had played or been
+  paused, and Dear ImGui showed "Programmer error: 2 visible items with conflicting ID": it shared its ID with the
+  window's own **Play** row, which took the click. It now plays. The Play window's own Play button was never affected.
+- **Block game input while F.A.P.S is open** (Settings, on as made): the game gets no keys, mouse or controller from
+  you while F.A.P.S is open, so reaching for a window no longer turns the camera. Close F.A.P.S with its key to play.
+  Off, the mouse turns the game's camera away from the windows, as before.
+
 ## 1.0.0 - first public release
 
 Everything below is new to anyone who has not been following the test builds, so this is more of a "what is in it"

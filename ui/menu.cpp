@@ -35,6 +35,11 @@ int menuKey = numpadEnter, playKey = VK_MULTIPLY, studioKey = VK_SUBTRACT, nextK
 bool hudShown = false;
 bool keptPlay = true, keptStudio = false, keptSettings = false;  // open when everything was last put away
 float displayScale = 1.f, userScale = 1.f, pendingScale = 0.f;
+// While F.A.P.S is open the game gets no keys, mouse or controller (as made); off, the mouse turns its camera away from
+// the windows.
+bool blockInput = true;
+// How far, in metres, the cast lists look for characters.
+float castReach = 60.f;
 bool holdPlayer = true, freeCamera = true;
 // While a scene plays the windows fade to see-through, all but the play and pause buttons, to this share of themselves.
 bool fadeWhilePlaying = true;
@@ -55,7 +60,7 @@ using skin::quiet;
 // [Settings], FAPS's own values: what a setting is when neither settings file has it.
 int settingMade(const wchar_t* key) {
     static const std::pair<const wchar_t*, int> made[] = {{L"InterfaceSize", 100}, {L"Volume", 100}, {L"AudioOffset", 1000},
-                                                         {L"Partners", 1},         {L"HoldPlayer", 1}, {L"FreeCamera", 1},
+                                                         {L"Partners", 1},         {L"BlockGameInput", 1}, {L"CastReach", 60}, {L"HoldPlayer", 1}, {L"FreeCamera", 1},
                                                          {L"FadeWhilePlaying", 1}, {L"FadeOpacity", 20}};
     for (const auto& [name, value] : made)
         if (std::wcscmp(name, key) == 0) return value;
@@ -224,13 +229,19 @@ void outfitPopup(std::uintptr_t actor) {
     ImGui::EndChild();
 }
 
+// The player in the cast list, with whom they are playing as: "Player (Damiane)".
+std::string playerLabel(const Character& c) {
+    const char* who = playableName(c.key);
+    return who ? std::string("Player (") + who + ")" : std::string("Player");
+}
+
 void castRows() {
     auto& s = studio();
     for (std::size_t role = 0; role < s.draft.roles.size(); ++role) {
         ImGui::PushID(static_cast<int>(role));
         const auto actor = role < s.cast.size() ? s.cast[role] : 0;
         const auto found = std::find_if(s.nearby.begin(), s.nearby.end(), [&](const Character& c) { return c.actor == actor && actor; });
-        const auto label = found == s.nearby.end() ? std::string("Choose someone nearby") : found->name;
+        const auto label = found == s.nearby.end() ? std::string("Choose someone nearby") : found->player ? playerLabel(*found) : found->name;
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(s.scene.open && role < s.scene.shown.size() && s.scene.shown[role] ? good : quiet, "%s", s.draft.roles[role].name.c_str());
         ImGui::SameLine(130.f * s.scale);
@@ -247,7 +258,7 @@ void castRows() {
                 if (at == s.nearby.end()) continue;
                 const auto& person = *at;
                 char text[160];
-                if (person.player) std::snprintf(text, sizeof text, "Player");
+                if (person.player) std::snprintf(text, sizeof text, "%s", playerLabel(person).c_str());
                 else std::snprintf(text, sizeof text, "%s  (%.0f m)##%llx", person.name.c_str(), person.distance, static_cast<unsigned long long>(person.actor));
                 if (ImGui::Selectable(text, person.actor == actor)) {
                     for (auto& other : s.cast) if (other == person.actor) other = 0;  // Nobody plays two parts.
@@ -338,6 +349,8 @@ void endingChoice() {
 void transportButtons(bool nextLine) {
     auto& s = studio();
     const auto& scene = s.scene;
+    // Their own IDs: the main window's Play row is called "Play" too, and with the same ID a click on this Play went to it.
+    ImGui::PushID("transport");
     ImGui::BeginDisabled(!scene.open && !canPlay());
     if (scene.playing) {
         if (skin::playButton("Pause", {96.f * s.scale, 0})) stage::pause();
@@ -353,6 +366,7 @@ void transportButtons(bool nextLine) {
         if (skin::button((scene.button + "  (" + keyName(nextKey) + ")###next").c_str(), {nextLine ? -1.f : 0.f, 0}, skin::Candy::gold)) stage::trigger();
         ImGui::EndDisabled();
     }
+    ImGui::PopID();
     // Which stage plays, and which comes when the button is pressed.
     if (scene.open && !scene.sectionName.empty())
         ImGui::TextColored(quiet, "Now: %s%s%s", scene.sectionName.c_str(), scene.nextSectionName.empty() ? "" : "    Next: ", scene.nextSectionName.c_str());
@@ -549,6 +563,13 @@ void drawSettings() {
             saveSetting(L"Partners", partners);
         }
         tip("Hands that touch another character in the animation touch them here, whatever their size.");
+        ImGui::SetNextItemWidth(180.f * s.scale);
+        if (ImGui::SliderFloat("List characters within", &castReach, 10.f, 200.f, "%.0f m", ImGuiSliderFlags_AlwaysClamp)) castReach = std::round(castReach);
+        if (ImGui::IsItemDeactivatedAfterEdit()) saveSetting(L"CastReach", static_cast<int>(castReach));
+        tip("How far the Play window and the Studio look for characters to cast, in metres from you. A camp or a town square can reach further than you think; very far off, the game may not be drawing someone until they are brought in.");
+        if (ImGui::Checkbox("Block game input while F.A.P.S is open", &blockInput)) saveSetting(L"BlockGameInput", blockInput);
+        tip("The game gets no keys, mouse or controller from you while F.A.P.S is open, so reaching for a window never turns "
+            "the camera. Close F.A.P.S with its key to play. Off, the mouse turns the game's camera away from the windows.");
         if (ImGui::Checkbox("Hold the player still while a scene plays", &holdPlayer)) saveSetting(L"HoldPlayer", holdPlayer);
         tip("The game gets no keys or mouse from you until the scene stops, so nobody walks or swings mid-dance.");
         if (ImGui::Checkbox("Free camera while a scene plays", &freeCamera)) saveSetting(L"FreeCamera", freeCamera);
@@ -897,6 +918,8 @@ void configure(const std::filesystem::path& bin) {
     volume = std::clamp(setting(L"Volume"), 0, 100) / 100.f;
     audioOffset = static_cast<float>(std::clamp(setting(L"AudioOffset") - 1000, -250, 250));
     partners = setting(L"Partners") != 0;
+    blockInput = setting(L"BlockGameInput") != 0;
+    castReach = static_cast<float>(std::clamp(setting(L"CastReach"), 10, 200));
     holdPlayer = setting(L"HoldPlayer") != 0;
     freeCamera = setting(L"FreeCamera") != 0;
     fadeWhilePlaying = setting(L"FadeWhilePlaying") != 0;
@@ -991,7 +1014,7 @@ void PollToggle() {
     if (now >= nextLook) {
         nextLook = now + (s.anyOpen() ? 1000 : 3000);
         if (s.anyOpen() && addresses()) {
-            s.nearby = nearbyCharacters(25.f);
+            s.nearby = nearbyCharacters(castReach);
             s.fillCast();
         }
         if (!playerActor() && s.anyOpen() && s.nearby.size()) s.nearby.clear();
@@ -1024,7 +1047,7 @@ void PollToggle() {
             if (s.scene.playing) stage::pause();
             else {
                 if (!s.scene.open && addresses()) {
-                    s.nearby = nearbyCharacters(25.f);
+                    s.nearby = nearbyCharacters(castReach);
                     s.fillCast();
                 }
                 if (s.scene.open || canPlay()) s.play();
@@ -1160,8 +1183,10 @@ void Render() {
         camera::fly(c, io.DeltaTime);
     }
     if (s.dirty && ImGui::GetTime() - s.savedAt > .8) s.save();
-    // The mouse turns the game's camera away from the panels; the player's keys wait while they perform.
-    if (state.blockGameInput.exchange(false)) input::InputModeChanged();
+    // Blocked (as made), the game gets no keys, mouse or controller while F.A.P.S is open, so reaching for a window never
+    // turns its camera; keys held as the block starts are let go for the game. Otherwise the mouse turns the game's camera
+    // away from the panels, and the player's keys wait while they perform.
+    if (state.blockGameInput.exchange(blockInput) != blockInput && blockInput) input::InputModeChanged();
     // While a scene holds the player, the game gets neither keys nor mouse.
     state.mouseActive = panelHovered || ImGui::IsAnyItemActive() || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) || (performing && holdPlayer) ||
                         (performing && camera::active());
@@ -1217,6 +1242,8 @@ bool uiSetting(const char* key, float& value) {
     else if (k == "Volume") value = volume * 100.f;
     else if (k == "AudioOffset") value = audioOffset;
     else if (k == "Partners") value = partners ? 1.f : 0.f;
+    else if (k == "BlockGameInput") value = blockInput ? 1.f : 0.f;
+    else if (k == "CastReach") value = castReach;
     else if (k == "HoldPlayer") value = holdPlayer ? 1.f : 0.f;
     else if (k == "FreeCamera") value = freeCamera ? 1.f : 0.f;
     else if (k == "FadeWhilePlaying") value = fadeWhilePlaying ? 1.f : 0.f;
@@ -1235,7 +1262,13 @@ bool setUiSetting(const char* key, float value) {
     } else if (k == "Volume") setVolume(value / 100.f);
     else if (k == "AudioOffset") setAudioOffset(value);
     else if (k == "Partners") setPartnerContacts(value >= .5f);
-    else if (k == "HoldPlayer") {
+    else if (k == "CastReach") {
+        castReach = std::round(std::clamp(value, 10.f, 200.f));
+        saveSetting(L"CastReach", static_cast<int>(castReach));
+    } else if (k == "BlockGameInput") {
+        blockInput = value >= .5f;
+        saveSetting(L"BlockGameInput", blockInput);
+    } else if (k == "HoldPlayer") {
         holdPlayer = value >= .5f;
         saveSetting(L"HoldPlayer", holdPlayer);
     } else if (k == "FreeCamera") {

@@ -38,7 +38,9 @@ Under the list: the pack's name, **by** its author, and its description, if it h
 
 One row per part (role). The role's name is on the left; it lights up while that character is in the playing scene.
 
-Open the drop-down and choose **Player** or anyone within **25 m**, with their distance. The list keeps its order while
+Open the drop-down and choose the player or anyone within **60 m**, with their distance. The player says whom you are
+playing: **Player (Kliff)**, **Player (Damiane)** or **Player (Oongka)**; the other two, standing nearby as NPCs, are
+listed by name like anyone else. **List characters within** in Settings sets how far the list reaches (10 to 200 m). The list keeps its order while
 it is open, so nobody walking about moves a name under your mouse. Nobody can play two parts: choosing someone for a
 second part takes them off the first.
 
@@ -77,7 +79,7 @@ again, where the new first character stands.
 
 ## Tips
 
-- If someone you want is not in the list, walk closer: only characters within 25 m are offered.
+- If someone you want is not in the list, walk closer: only characters within 60 m are offered (or as far as **List characters within** says).
 - The scene is placed where the first character stands, on the flat ground under them. Slopes and stairs are not
   followed yet, so pick a flat spot for lying and kneeling scenes.
 - Please do not dismiss or despawn someone (a summoned witch, for example) while they are in a playing scene. Stop the

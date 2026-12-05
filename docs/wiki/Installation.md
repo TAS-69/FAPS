@@ -18,7 +18,7 @@ Every other mod mentioned in this wiki is optional; see [Other mods](Other-Mods)
 ## Installing
 
 1. Close Crimson Desert completely.
-2. Open DMM and go to **Mods**. Choose **Import** and pick `FAPS-1.0.0.zip` (you do not need to unzip it).
+2. Open DMM and go to **Mods**. Choose **Import** and pick `FAPS-1.0.1.zip` (you do not need to unzip it).
 3. Go to **ASI Mods** and make sure **FAPS** is switched on.
 4. Start the game from DMM.
 5. Once you are in the world, press **numpad Enter**. The F.A.P.S window opens.

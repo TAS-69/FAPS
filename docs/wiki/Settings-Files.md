@@ -61,6 +61,8 @@ dismissing), so check before moving F.A.P.S onto them.
 | `Volume` | 0 to 100 (%) | 100 |
 | `AudioOffset` | 750 to 1250; 1000 is no offset | 1000 |
 | `Partners` | 1 or 0 | 1 |
+| `CastReach` | 10 to 200: how far, in metres, the cast lists look for characters | 60 |
+| `BlockGameInput` | 1 or 0: the game gets no keys, mouse or controller while F.A.P.S is open | 1 |
 | `HoldPlayer` | 1 or 0 | 1 |
 | `FreeCamera` | 1 or 0 | 1 |
 | `FadeWhilePlaying` | 1 or 0 | 1 |

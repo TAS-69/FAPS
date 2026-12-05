@@ -6,7 +6,7 @@
 //   10. A build made with `build.cmd release` carries it; any other build carries the dev number and says so.
 // tools\version.py moves either one on. The package script reads these values, so keep them plain string literals.
 #define FAPS_DEV_VERSION_TEXT "0.6.3"
-#define FAPS_RELEASE_VERSION_TEXT "1.0.0"
+#define FAPS_RELEASE_VERSION_TEXT "1.0.1"
 
 #ifdef FAPS_RELEASE
 #define FAPS_VERSION_TEXT FAPS_RELEASE_VERSION_TEXT

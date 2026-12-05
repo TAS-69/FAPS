@@ -27,8 +27,10 @@ struct Placement {
 
 // The game's key for the character an actor is, or zero.
 std::uint32_t characterKey(std::uintptr_t actor);
-// The player of a loaded world, or zero.
+// The player of a loaded world, or zero: the character the player controls, who need not be the one the game lists.
 std::uintptr_t playerActor();
+// "Kliff", "Damiane" or "Oongka" for the playable characters' keys, else null.
+const char* playableName(std::uint32_t key);
 // The player first, then characters within `metres`, nearest first. Walks the game's list; call it about once a second.
 std::vector<Character> nearbyCharacters(float metres);
 // True while the actor is loaded and still the character it was.
@@ -40,6 +42,9 @@ bool moveCharacter(std::uintptr_t actor, const Vec3& position, float yaw);
 float facingOf(const Quat& rotation);
 // The character a drawn model belongs to, or zero.
 std::uintptr_t actorOfModel(std::uintptr_t model);
+// The character a body drawn as `actor` belongs to: after a switch to Damiane or Oongka, while the game's listed player
+// (Kliff) stands nowhere, the played character's body can be drawn as his, and is theirs.
+std::uintptr_t drawnAs(std::uintptr_t actor);
 
 // Any thread. Holds an NPC where they stand through their own AI, as the game's talk menu does, and lets them go.
 void holdCharacter(std::uintptr_t actor, bool held);

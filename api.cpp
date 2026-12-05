@@ -363,6 +363,8 @@ std::vector<AnySetting> allSettings() {
     const struct { const char* key; const char* label; bool flag; double low, high, fallback; } window[]{
         {"InterfaceSize", "Interface size", false, 75., 200., 100.}, {"Volume", "Volume", false, 0., 100., 100.},
         {"AudioOffset", "Audio offset", false, -250., 250., 0.},    {"Partners", "Hands reach partners", true, 0., 1., 1.},
+        {"CastReach", "List characters within (metres)", false, 10., 200., 60.},
+        {"BlockGameInput", "Block game input while F.A.P.S is open", true, 0., 1., 1.},
         {"HoldPlayer", "Hold the player still while a scene plays", true, 0., 1., 1.},
         {"FreeCamera", "Free camera while a scene plays", true, 0., 1., 1.},
         {"FadeWhilePlaying", "Windows fade while a scene plays", true, 0., 1., 1.},

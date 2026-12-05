@@ -24,7 +24,7 @@ scene) or **Separately** (one pack each).
 ## 3. Choose who plays it
 
 Click the animation in the list. Under its name is a row for each part (a single animation has one). Open the drop-down
-and pick **Player** or anyone within 25 m. Their distance is shown next to their name.
+and pick **Player** or anyone within 60 m. Their distance is shown next to their name.
 
 ![Choosing who plays each part](images/02-cast-anyone.jpg)
 

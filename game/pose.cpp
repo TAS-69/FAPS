@@ -481,7 +481,7 @@ bool carries(const Skeleton& bones, const BodyPose& pose, const std::vector<Matr
 }
 
 void afterUpload(std::uintptr_t upload, std::uintptr_t model) {
-    const auto actor = actorOfModel(model);
+    const auto actor = drawnAs(actorOfModel(model));
     if (!actor) return;
     {
         Shared guard;

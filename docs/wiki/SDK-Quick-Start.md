@@ -8,7 +8,7 @@ own way, and listen to what happens.
 
 ![For mod authors](images/11-sdk.jpg)
 
-Everything is in **`faps.h`**, in the separate SDK download (`FAPS-SDK-1.0.0.zip`, under Optional files on Nexus), in
+Everything is in **`faps.h`**, in the separate SDK download (`FAPS-SDK-1.0.1.zip`, under Optional files on Nexus), in
 the main download's `SDK` folder, and [in the repository](https://github.com/TAS-69/FAPS/blob/main/sdk/include/faps.h)).
 It is plain C, works from C and C++ (and anything that can call C), and there is **nothing to link**: you find F.A.P.S's
 function table at runtime. The SDK is Zero-Clause BSD like the rest of my code, so copy what you need.

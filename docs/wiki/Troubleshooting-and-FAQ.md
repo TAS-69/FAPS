@@ -17,7 +17,7 @@ players share. See [Importing animations](Importing-Animations).
 No. Everything happens in memory while the game runs. Switch F.A.P.S off and the game is exactly as before.
 
 **Does it work on NPCs?**
-Yes, anyone within 25 m: the player, companions, NPCs, summoned witches.
+Yes, anyone within 60 m (or as far as **List characters within** in Settings says): the player, companions, NPCs, summoned witches.
 
 **Does it need Two Reasons / Hex Appeal / Instant Surgery?**
 No. They are optional; F.A.P.S works nicely with them. See [Other mods](Other-Mods).
@@ -50,7 +50,7 @@ update. Please wait for a F.A.P.S update; `FAPS.log` lists what was not found.
 Choose a pack, and choose someone for at least one part.
 
 **Someone I want is not in the cast list.**
-Only characters within 25 m are listed. Walk closer.
+Only characters within 60 m are listed: walk closer, or raise **List characters within** in Settings (up to 200 m).
 
 **The character floats or sinks.**
 F.A.P.S takes the floor as the flat ground under the first character. On slopes and stairs, move to flat ground. If

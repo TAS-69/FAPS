@@ -27,7 +27,7 @@ The full guide, with simple and advanced pages for every feature and the SDK, is
 | | |
 | --- | --- |
 | ![Pose, animate, stage scenes](docs/showcase/01-pose-animate-stage.jpg) | ![Cast anyone nearby](docs/showcase/02-cast-anyone.jpg) |
-| **Play** - your library of animations and packs, one click to play. | **Cast** - the player or anyone within 25 m, in any role. |
+| **Play** - your library of animations and packs, one click to play. | **Cast** - the player or anyone within 60 m, in any role. |
 | ![Outfits part by part](docs/showcase/03-outfits.jpg) | ![Every body fits](docs/showcase/04-body-fitting.jpg) |
 | **Outfit** - hide or show any part, or everything at once. It all comes back when the scene ends. | **Body** - fuller replacement bodies, set once per character. Shaping mods are measured for you. |
 | ![The Studio](docs/showcase/05-studio.jpg) | ![Holds that actually hold](docs/showcase/06-holds.jpg) |
@@ -75,7 +75,7 @@ should work the same way, although they have not been tested with F.A.P.S yet.
 ## Install
 
 1. Close Crimson Desert.
-2. In DMM, **Mods > Import** the `FAPS-1.0.0.zip` file.
+2. In DMM, **Mods > Import** the `FAPS-1.0.1.zip` file.
 3. Under **ASI Mods**, make sure **FAPS** is switched on.
 4. Start the game and press **numpad Enter**.
 
@@ -90,6 +90,9 @@ To update, import the new ZIP the same way. Your library, bodies and settings li
 | **-** | Studio |
 | **+** | Next: presses the scene's on-screen button |
 | **/** | Play or pause; hold it to stop |
+
+While F.A.P.S is open the game gets no keys, mouse or controller from you, so reaching for a window never turns the
+camera; close it with **Enter** to play. **Block game input while F.A.P.S is open** in Settings turns that off.
 
 While a scene plays: the mouse looks around, **WASD** moves the camera, **Space** and **Ctrl** go up and down,
 **Shift** is faster and **Alt** slower. With a window open, hold the right mouse button to look. The keys can be

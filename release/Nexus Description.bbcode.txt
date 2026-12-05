@@ -17,7 +17,7 @@ The full guide, with simple and advanced pages for every feature and the SDK, is
 
 [list]
 [*][b]Import and play[/b] - FBX, GLB and glTF, from Mixamo, Blender/Rigify, Unreal, Unity, VRM, 3ds Max and more. A T-pose file lands on the game's skeletons without anyone ending up in a T-pose.[/*]
-[*][b]Cast anyone nearby[/b] - the player or anyone within 25 m, several characters at once, with sound kept in sync.[/*]
+[*][b]Cast anyone nearby[/b] - the player or anyone within 60 m, several characters at once, with sound kept in sync.[/*]
 [*][b]Fits every body[/b] - bone lengths and scale come from each character as drawn. Feet stay planted, a lying pose lies on the floor and hands keep touching what they touched in the file.[/*]
 [*][b]Outfit[/b] - hide or show any part someone wears or carries, or the whole outfit, underwear or weapons at once. Scenes put it all back when they end.[/*]
 [*][b]Body[/b] - chest to calves, for replacement bodies that are fuller without changing the skeleton, remembered per character. Bodies reshaped by [url=https://www.nexusmods.com/crimsondesert/mods/3660][b][color=#FFCD5C]Instant Surgery[/color][/b][/url] or its [url=https://www.nexusmods.com/crimsondesert/mods/4678][b][color=#FFCD5C]Remake[/color][/b][/url] are measured for you.[/*]
@@ -73,6 +73,8 @@ To update, import the new ZIP the same way. Your library, bodies and settings li
 [*][b]Numpad +[/b] - press the scene's on-screen button[/*]
 [*][b]Numpad /[/b] - play or pause; hold it to stop[/*]
 [/list]
+
+While F.A.P.S is open the game gets no keys, mouse or controller from you, so reaching for a window never turns the camera; close it with [b]Numpad Enter[/b] to play. Settings can turn that off.
 
 While a scene plays: the mouse looks, [b]WASD[/b] moves the camera, [b]Space[/b] and [b]Ctrl[/b] go up and down, [b]Shift[/b] is faster and [b]Alt[/b] slower. The keys can be changed (see the wiki).
 

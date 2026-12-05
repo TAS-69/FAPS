@@ -7,6 +7,7 @@
 #include "../overlay/core/log.h"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cctype>
 #include <cmath>
@@ -167,12 +168,92 @@ std::uint32_t characterKey(std::uintptr_t actor) {
     return actorAlive(actor) && readIdentity(actor, key, name) ? key : 0;
 }
 
+const char* playableName(std::uint32_t key) {
+    return key == 1 ? "Kliff" : key == 4 ? "Damiane" : key == 6 ? "Oongka" : nullptr;
+}
+
+namespace {
+// The playable characters by their keys: Kliff, Damiane and Oongka.
+bool playable(std::uint32_t key) { return playableName(key) != nullptr; }
+
+// How plainly the player controls this character. The game marks the played character's control with two fields that
+// are set on it alone: with Kliff and Damiane played in turn and 52 NPCs around, the one not being played and every NPC
+// had zero in both. Two marks, one, or none.
+int playedMarks(std::uintptr_t actor) {
+    const auto control = controlOf(actor);
+    std::uint32_t steered = 0, flags = 0;
+    if (!control || !read(control + 0x1f8, steered) || !read(control + 0x238, flags)) return 0;
+    return int(steered == 1) + int((flags & 0xff00) == 0x100);
+}
+
+// Whom the player was found to control when last looked: looked at again twice a second at most.
+std::atomic<std::uintptr_t> listedFor{0}, playedBy{0};
+std::atomic<std::uint64_t> lookedAt{0};
+std::mutex playedLock;
+std::atomic<std::uintptr_t> lastLogged{0};
+
+// Says in the log whom the player turned out to control, when that changes after the first look.
+void notePlayer(std::uintptr_t played, std::uint32_t key, bool marked) {
+    std::lock_guard guard(playedLock);
+    const auto before = lastLogged.exchange(played);
+    if (before == played || !before) return;
+    const auto* who = playableName(key);
+    if (marked)
+        LOG("The player is %s, whose control is marked as the player's.", who ? who : "a playable character");
+    else
+        LOG("The player is %s, by where they stand: no playable character's control is marked as the player's.", who ? who : "Kliff");
+}
+}
+
+// The character the player controls. The game's actor manager names its player, but that stays Kliff after a switch to
+// Damiane or Oongka, and whoever is not being played can still stand in the world as an NPC - Kliff included. So the
+// playable character whose control carries the marks of being played is the player. Only when nobody carries them does
+// it fall back on where they stand: the listed player if he stands somewhere, else a playable character who does.
 std::uintptr_t playerActor() {
     const auto* a = addresses();
     const auto manager = a ? pointer(a->base + a->managerGlobal) : 0;
     if (!manager || pointer(manager) != a->base + a->manager) return 0;
-    const auto player = pointer(manager + 0x50);
-    return player && pointer(player) == a->base + a->player && controlOf(player) ? player : 0;
+    const auto listed = pointer(manager + 0x50);
+    if (!listed || pointer(listed) != a->base + a->player || !controlOf(listed)) return 0;
+    if (playedMarks(listed) == 2) {
+        if (lastLogged.load() != listed) notePlayer(listed, 1, true);
+        return listed;
+    }
+    const auto now = GetTickCount64();
+    if (listedFor.load() == listed && now - lookedAt.load() < 500) {
+        const auto played = playedBy.load();
+        return played && actorAlive(played) ? played : listed;
+    }
+    std::vector<std::uintptr_t> actors;
+    copyActors(actors);
+    if (std::find(actors.begin(), actors.end(), listed) == actors.end()) actors.push_back(listed);
+    std::uintptr_t marked = 0, placed = 0;
+    std::uint32_t markedKey = 0, placedKey = 0;
+    int most = 0;
+    for (const auto actor : actors) {
+        std::uint32_t key = 0;
+        std::string name;
+        if (pointer(actor) != a->base + a->player || !controlOf(actor) || !readIdentity(actor, key, name) || !playable(key)) continue;
+        const int marks = playedMarks(actor);
+        if (marks > most || (marks && marks == most && actor == listed)) {
+            marked = actor;
+            markedKey = key;
+            most = marks;
+        }
+        Placement place;
+        if (!placed && actor != listed && readPlacement(actor, place)) {
+            placed = actor;
+            placedKey = key;
+        }
+    }
+    Placement place;
+    const bool listedStands = readPlacement(listed, place);
+    const auto played = marked ? marked : listedStands || !placed ? listed : placed;
+    listedFor.store(listed);
+    playedBy.store(played);
+    lookedAt.store(now);
+    notePlayer(played, marked ? markedKey : played == placed ? placedKey : 1, marked != 0);
+    return played;
 }
 
 bool actorAlive(std::uintptr_t actor) {
@@ -268,11 +349,26 @@ std::vector<Character> nearbyCharacters(float metres) {
         other.actor = actor;
         other.distance = std::sqrt(squared);
         if (!readIdentity(actor, other.key, other.id) || !human(other.id)) continue;
-        other.name = readable(other.id);
+        const auto* named = playableName(other.key);
+        other.name = named ? named : readable(other.id);
         found.push_back(std::move(other));
     }
     std::sort(found.begin() + 1, found.end(), [](const Character& a, const Character& b) { return a.distance < b.distance; });
     return found;
+}
+
+std::uintptr_t drawnAs(std::uintptr_t actor) {
+    const auto* a = addresses();
+    const auto manager = a ? pointer(a->base + a->managerGlobal) : 0;
+    if (!actor || !manager || pointer(manager) != a->base + a->manager || pointer(manager + 0x50) != actor) return actor;
+    // Standing somewhere, the listed player is in the world as himself (an NPC while another is played): his body is his.
+    Placement place;
+    if (readPlacement(actor, place)) return actor;
+    const auto played = playerActor();
+    if (!played || played == actor) return actor;
+    static std::atomic<bool> told{false};
+    if (!told.exchange(true)) LOG("The played character's body is drawn as the game's listed player's: it is taken as theirs.");
+    return played;
 }
 
 std::uintptr_t actorOfModel(std::uintptr_t model) {

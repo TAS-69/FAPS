@@ -1,15 +1,36 @@
-# F.A.P.S 1.0.0 - upload notes
+# F.A.P.S 1.0.1 - upload notes
 
 A preparation guide, not part of the mod. Nothing has been uploaded anywhere automatically.
+
+## 1.0.1: what to do on Nexus
+
+1.0.1 is a fix release on top of 1.0.0. The page itself stays as it is, apart from the description (below).
+
+1. **Files > Upload**: `build\FAPS-1.0.1.zip` as a **Main file**, version **1.0.1**, with the same file description as
+   1.0.0 (below). Archive the 1.0.0 main file, or keep it under Old versions.
+2. Upload `build\FAPS-SDK-1.0.1.zip` as an **Optional file**, version **1.0.1**. The SDK itself has not changed; this
+   keeps the numbers together. Archive the 1.0.0 SDK file.
+3. Set the mod version to **1.0.1**.
+4. Paste `Nexus Description.bbcode.txt` again: it now says 60 m where it said 25 m, and how the menu holds the game's
+   input.
+5. **Changelog** for 1.0.1 (Nexus's changelog field takes one line per entry):
+
+   > Playing as Damiane or Oongka works: the character list was empty (or had Kliff as the player) and scenes waited for someone forever. F.A.P.S now asks the game who is actually being played.
+   > The player in the character list says who you are playing, e.g. Player (Damiane). Kliff, Damiane and Oongka as NPCs are listed by name.
+   > The character lists reach 60 m instead of 25 m, so the whole camp turns up. Settings > List characters within sets how far (10 to 200 m).
+   > While F.A.P.S is open the game gets no keys, mouse or controller, so reaching for a window no longer spins the camera. Settings > Block game input while F.A.P.S is open turns it off.
+   > The Play button under a scene's name in the main window works again (it was quietly pressing a different Play button).
+
+6. Reply to the comment that reported the two bugs, once the file is up.
 
 ## Files
 
 | File | Nexus category | Who needs it |
 | --- | --- | --- |
-| `build\FAPS-1.0.0.zip` | **Main files** | Everyone. It is the whole mod: `FAPS.asi`, `FAPS.ini`, README, CHANGELOG, LICENSE, the SDK (`SDK\include\faps.h`, three examples, its README) and every third-party notice |
-| `build\FAPS-SDK-1.0.0.zip` | **Optional files** | Mod authors only. `faps.h`, the three examples, a README and the 0BSD licence. Not a mod: no `mod.json`, nothing to install, and players do not need it |
+| `build\FAPS-1.0.1.zip` | **Main files** | Everyone. It is the whole mod: `FAPS.asi`, `FAPS.ini`, README, CHANGELOG, LICENSE, the SDK (`SDK\include\faps.h`, three examples, its README) and every third-party notice |
+| `build\FAPS-SDK-1.0.1.zip` | **Optional files** | Mod authors only. `faps.h`, the three examples, a README and the 0BSD licence. Not a mod: no `mod.json`, nothing to install, and players do not need it |
 
-Use **1.0.0** as the file version for both, and as the mod version. The dev number (0.6.x) is never shown on Nexus.
+Use **1.0.1** as the file version for both, and as the mod version. The dev number (0.6.x) is never shown on Nexus.
 `python package.py --release` (or `build.cmd release`) writes both ZIPs.
 
 Suggested file description for the main file:
@@ -110,4 +131,10 @@ Author notes:
       out again when set back, the game closes cleanly.
 - [x] DMM shows FAPS 1.0.0 by TASx69 (mod.json), and `FAPS.asi`'s file properties say 1.0.0 and TASx69.
 - [x] GitHub repository and wiki pushed (2026-12-04); the description's links and banner load.
-- [ ] After publishing: `python tools\version.py published` moves the release number on to 1.0.1 for next time.
+- [x] 1.0.1: `build.cmd release` passed every test (2026-12-05).
+- [x] 1.0.1: FAPS.asi installed through DMM and checked in game (2026-12-05): the log says `FAPS 1.0.1.`; played as
+      Damiane at the camp with Kliff standing elsewhere, the list said Player (Damiane), and Dancing Twerk played on her;
+      switching between Kliff and Damiane followed straight away; the camp's people were all listed; the game closed
+      cleanly.
+- [x] 1.0.1: GitHub repository and wiki pushed (2026-12-05).
+- [ ] After publishing: `python tools\version.py published` moves the release number on to 1.0.2 for next time.

@@ -43,6 +43,7 @@ namespace faps {
 const Addresses* addresses() { static Addresses a; return &a; }
 std::string addressStatus() { return {}; }
 std::uintptr_t playerActor() { return 1; }
+const char* playableName(std::uint32_t key) { return key == 1 ? "Kliff" : key == 4 ? "Damiane" : key == 6 ? "Oongka" : nullptr; }
 std::vector<Character> nearbyCharacters(float) {
     return {{1, 1, "Player", "Kliff", 0, true}, {2, 2, "Modesty Witch Store", "NHW_Unique_Modesty_Witch_Store", 2.4f, false}, {3, 3, "Inn keeper", "NHM_Inn", 5.f, false}};
 }
