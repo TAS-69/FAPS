@@ -1,5 +1,6 @@
 #include "rig.h"
 
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
@@ -19,13 +20,15 @@ template<class T> T number(const Bytes& bytes, std::size_t at) {
 std::string compact(std::string_view name) {
     const auto split = name.find_last_of(":|/");
     if (split != name.npos) name.remove_prefix(split + 1);
+    // Skyrim tags its bones with a short code: "NPC L UpperArm [LUar]".
+    if (const auto tag = name.find('['); tag != name.npos && tag > 0) name = name.substr(0, tag);
     std::string result;
     for (char c : name) {
         if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
         if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) result.push_back(c);
     }
     for (const std::string_view prefix : {"mixamorig", "bip001", "bip01", "ccbase", "jbipc", "jbipl", "jbipr", "jbip",
-                                          "def", "valvebiped", "bip"}) {
+                                          "def", "valvebiped", "bip", "npc"}) {
         if (result.size() <= prefix.size() || result.compare(0, prefix.size(), prefix) != 0) continue;
         // VRM spells the side in its prefix: J_Bip_L_UpperArm.
         const char side = prefix == "jbipl" ? 'l' : prefix == "jbipr" ? 'r' : 0;
@@ -70,12 +73,29 @@ Rig readRig(std::string path, const Bytes& bytes) {
     return rig;
 }
 
+bool rigifyDeform(std::string_view name) {
+    const auto split = name.find_last_of(":|/");
+    if (split != name.npos) name.remove_prefix(split + 1);
+    return name.size() > 4 && name.compare(0, 4, "DEF-") == 0;
+}
+
 int slotOf(std::string_view raw, bool numberedSpine) {
     const auto name = compact(raw);
     const auto is = [&](std::initializer_list<std::string_view> names) {
         for (const auto candidate : names) if (name == candidate) return true;
         return false;
     };
+    // Rigify numbers its whole trunk: DEF-spine is the hips, DEF-spine.001 to .003 the spine up to the chest, .004 and
+    // .005 the neck (the lower leads), .006 the head.
+    if (rigifyDeform(raw)) {
+        if (is({"spine"})) return sPelvis;
+        if (is({"spine001"})) return sSpine;
+        if (is({"spine002"})) return sSpine1;
+        if (is({"spine003"})) return sSpine2;
+        if (is({"spine004"})) return sNeck;
+        if (is({"spine005"})) return -1;
+        if (is({"spine006"})) return sHead;
+    }
     if (is({"pelvis", "hips", "hip"})) return sPelvis;
     if (numberedSpine) {
         if (is({"spine1", "spine01"})) return sSpine;
@@ -125,7 +145,9 @@ int slotOf(std::string_view raw, bool numberedSpine) {
             const auto alternative = digit == 4 ? std::string("little") : own;
             const auto ordinal = std::to_string(joint + 1), zero = "0" + ordinal;
             const auto biped = "finger" + std::to_string(digit) + (joint ? std::to_string(joint) : "");
-            if (sided(biped) || sided(own + ordinal) || sided(own + zero) || sided("hand" + own + ordinal) ||
+            // Skyrim numbers every joint: Finger00 is the thumb's first, Finger12 the index's last.
+            const auto skyrim = "finger" + std::to_string(digit) + std::to_string(joint);
+            if (sided(biped) || sided(skyrim) || sided(own + ordinal) || sided(own + zero) || sided("hand" + own + ordinal) ||
                 sided(alternative + ordinal) || sided(alternative + zero) || sided("f" + own + zero) ||
                 (digit && sided(alternative + std::string(phalanges[joint]))) ||
                 (!digit && sided(thumbs[joint])))
@@ -139,6 +161,16 @@ const char* slotName(int slot) {
         "L Clavicle", "L UpperArm", "L Forearm", "L Hand", "R Clavicle", "R UpperArm", "R Forearm", "R Hand",
         "L Thigh", "L Calf", "L Foot", "L Toe", "R Thigh", "R Calf", "R Foot", "R Toe"};
     return slot >= 0 && slot < sFingers ? names[slot] : slot >= sFingers && slot < sCount ? "Finger" : "?";
+}
+
+
+std::string bodySex(const std::string& modelPath) {
+    const auto slash = modelPath.find_last_of("/\\");
+    const auto file = modelPath.substr(slash == std::string::npos ? 0 : slash + 1);
+    const auto kind = file.substr(0, file.find('_'));
+    if (kind.size() != 3 || file.size() <= kind.size()) return {};
+    const char last = static_cast<char>(std::tolower(static_cast<unsigned char>(kind.back())));
+    return last == 'm' ? "male" : last == 'w' ? "female" : std::string();
 }
 
 }

@@ -3,6 +3,8 @@
 #include <windows.h>
 
 #include "actions.h"
+#include "director.h"
+#include "journal.h"
 #include "addresses.h"
 #include "wardrobe.h"
 #include "world.h"
@@ -10,6 +12,9 @@
 #include "../sdk/include/HexAppealWardrobe.h"
 
 #include <algorithm>
+#include <set>
+#include <atomic>
+#include <cstdlib>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -80,6 +85,20 @@ void later(std::function<void()> job) {
 }
 
 // The undo for a Hex Appeal change is learnt on that thread just before the change is made.
+// A change that is to be put back goes on disk until it is (journal.h), so a game that closes or crashes mid-scene
+// still has it put back the next time. The token names it there; empty when there is nothing to keep.
+std::string remember(const std::string& undo) {
+    if (undo.empty()) return {};
+    static std::atomic<unsigned> serial{0};
+    const auto token = "faps" + std::to_string(++serial);
+    journal::keep(token, undo);
+    return token;
+}
+std::string partUndo(std::uintptr_t actor, const std::string& part, bool was) {
+    const auto key = characterKey(actor);
+    return key ? "part\t" + std::to_string(key) + "\t" + part + "\t" + (was ? "1" : "0") : std::string();
+}
+
 struct Remembered {
     std::mutex lock;
     std::vector<std::function<void()>> steps;
@@ -125,8 +144,32 @@ int witchOfActor(std::uintptr_t actor) {
 // FAPS's own: hides or shows every part of some groups, and keeps them so while the scene plays.
 void ownParts(std::uintptr_t actor, std::initializer_list<wardrobe::Group> groups, bool hidden, bool restore, bool keep = true);
 bool once = false;  // runNow: nothing held, nothing put back
+// Parts FAPS hid itself, by character. Showing an outfit skips what is not showing, so as not to show what the game
+// keeps hidden on purpose (empty slots, what Item Hider hides), but what FAPS hid it shows again.
+std::mutex ownHiddenLock;
+std::set<std::pair<std::uintptr_t, std::string>> ownHidden;
+// A part just hidden (or shown) by FAPS; `wasShowing`: whether it showed before. Hiding what already hid adds nothing.
+void noteOwn(std::uintptr_t actor, const std::string& part, bool hidden, bool wasShowing) {
+    std::lock_guard lock(ownHiddenLock);
+    if (!hidden) ownHidden.erase({actor, part});
+    else if (wasShowing) ownHidden.insert({actor, part});
+}
+bool hidByUs(std::uintptr_t actor, const std::string& part) {
+    std::lock_guard lock(ownHiddenLock);
+    return ownHidden.count({actor, part}) != 0;
+}
 std::mutex customLock;
 std::vector<Custom> custom;
+
+// Hex Appeal's own words for its last refusal, for the log.
+std::string hexError(const HA_WardrobeAPI* api) {
+    char text[256]{};
+    if (!api->GetLastError) return {};
+    const int got = api->GetLastError(text, sizeof text);  // HA_LIMIT: cut to fit
+    if (got != HA_OK && got != HA_LIMIT) return {};
+    text[sizeof text - 1] = 0;
+    return text;
+}
 
 void hexOutfit(int witch, std::string outfit, bool restore) {
     const auto remembered = hexUndo;
@@ -140,12 +183,16 @@ void hexOutfit(int witch, std::string outfit, bool restore) {
                 if (api->GetSelection(w, &before) != HA_OK) continue;
                 before.outfit[sizeof before.outfit - 1] = 0;
                 const std::string old = before.outfit;
+                const auto token = remember("hexoutfit\t" + std::to_string(w) + "\t" + old);
                 std::lock_guard lock(remembered->lock);
-                remembered->steps.push_back([w, old] { if (const auto* a = wardrobe()) a->SelectOutfit(w, old.c_str()); });
+                remembered->steps.push_back([w, old, token] {
+                    if (const auto* a = wardrobe()) a->SelectOutfit(w, old.c_str());
+                    journal::drop(token);
+                });
             }
         const auto chosen = outfit.empty() ? std::string("hexappeal/default") : outfit;
         const int result = api->SelectOutfit(witch, chosen.c_str());
-        if (result != HA_OK) LOG("Hex Appeal did not change the outfit to %s (%d).", chosen.c_str(), result);
+        if (result != HA_OK) LOG("Hex Appeal did not change the outfit to %s (%d): %s", chosen.c_str(), result, hexError(api).c_str());
     });
 }
 
@@ -173,15 +220,21 @@ void hexControl(int witch, const std::string& value, bool restore) {
             before.size = sizeof before;
             if (restore && api->GetControl(w, outfit.c_str(), control.c_str(), &before) == HA_OK) {
                 const auto old = before.value;
+                const auto token = remember("hexcontrol\t" + std::to_string(w) + "\t" + outfit + "\t" + control + "\t" + std::to_string(old));
                 std::lock_guard lock(remembered->lock);
-                remembered->steps.push_back([=] { if (const auto* a = wardrobe()) a->SetControl(w, outfit.c_str(), control.c_str(), old); });
+                remembered->steps.push_back([=] {
+                    if (const auto* a = wardrobe()) a->SetControl(w, outfit.c_str(), control.c_str(), old);
+                    journal::drop(token);
+                });
             }
-            api->SetControl(w, outfit.c_str(), control.c_str(), number);
+            const int result = api->SetControl(w, outfit.c_str(), control.c_str(), number);
+            if (result != HA_OK)
+                LOG("Hex Appeal did not set %s to %u on %s (%d): %s", control.c_str(), static_cast<unsigned>(number), outfit.c_str(), result, hexError(api).c_str());
         }
     });
 }
 
-template<class Api> void hexHide(const Api* (*api)(), int witch, bool hidden, bool restore) {
+template<class Api> void hexHide(const Api* (*api)(), const char* which, int witch, bool hidden, bool restore) {
     const auto remembered = hexUndo;
     later([=] {
         const auto* a = api();
@@ -192,8 +245,12 @@ template<class Api> void hexHide(const Api* (*api)(), int witch, bool hidden, bo
                 before.size = sizeof before;
                 if (a->GetState(w, &before) != HA_OK) continue;
                 const auto old = before.hidden;
+                const auto token = remember(std::string("hexhidden\t") + which + "\t" + std::to_string(w) + "\t" + std::to_string(old));
                 std::lock_guard lock(remembered->lock);
-                remembered->steps.push_back([=] { if (const auto* now = api()) now->SetHidden(w, old); });
+                remembered->steps.push_back([=] {
+                    if (const auto* now = api()) now->SetHidden(w, old);
+                    journal::drop(token);
+                });
             }
         a->SetHidden(witch, hidden ? 1u : 0u);
     });
@@ -228,18 +285,33 @@ void ownParts(std::uintptr_t actor, std::initializer_list<wardrobe::Group> group
     int changed = 0;
     for (const auto& part : wardrobe::parts(actor)) {
         if (std::find(groups.begin(), groups.end(), part.group) == groups.end()) continue;
-        // Showing an outfit shows what it is made of, not what the game keeps hidden on purpose (empty slots).
-        if (!hidden && !part.visible) continue;
+        // Showing an outfit shows what it is made of, not what the game keeps hidden on purpose (empty slots) - but
+        // what FAPS hid, it shows again.
+        if (!hidden && !part.visible && !hidByUs(actor, part.name)) continue;
         if (!keep) {
-            if (showPart(actor, part.name, !hidden)) ++changed;
+            if (showPart(actor, part.name, !hidden)) {
+                ++changed;
+                noteOwn(actor, part.name, hidden, part.visible);
+            }
             continue;
         }
-        if (!wardrobe::hold(actor, part.name, !hidden)) continue;
+        bool was = false;
+        if (!wardrobe::hold(actor, part.name, !hidden, &was)) continue;
         ++changed;
+        noteOwn(actor, part.name, hidden, part.visible);
+        if (!restore) continue;
+        const auto token = remember(partUndo(actor, part.name, was));
         std::lock_guard lock(undoMutex());
-        if (restore) undoSteps().push_back([actor, name = part.name] { wardrobe::release(actor, name); });
+        undoSteps().push_back([actor, name = part.name, token] {
+            wardrobe::release(actor, name);
+            journal::drop(token);
+        });
     }
-    if (!changed) LOG("No parts of that kind were found to %s.", hidden ? "hide" : "show");
+    if (!changed) {
+        // Once a character: a looping stage runs its actions again every turn.
+        static std::set<std::pair<std::uintptr_t, bool>> told;
+        if (told.insert({actor, hidden}).second) LOG("No parts of that kind were found to %s.", hidden ? "hide" : "show");
+    }
 }
 
 void callCustom(Callback callback, void* user, std::uintptr_t actor, const char* value, const char* extra, int undoing) {
@@ -269,6 +341,9 @@ std::vector<Info> list() {
         {"hexappeal.option", "Change an outfit option", "Hex Appeal", "Option", "option=number, or outfit|option=number", "Who", "", witches, wardrobe() != nullptr, wardrobe() ? "" : noHex},
         {"hexappeal.hide_outfit", "Hide the outfit", "Hex Appeal", "Hidden", "1 to hide, 0 to show", "Who", "", witches, visibility() != nullptr, visibility() ? "" : noHex},
         {"hexappeal.hide_underwear", "Hide underwear", "Hex Appeal", "Hidden", "1 to hide, 0 to show", "Who", "", witches, underwear() != nullptr, underwear() ? "" : noHex},
+        {"camera.shot", "Cut to a camera shot", "Camera", "Shot", "The shot's name, or its number from 1", "Seconds",
+         "How long it shows; empty for the shot's own length", {}, true, ""},
+        {"camera.free", "Give the camera back", "Camera", "", "", "", "", {}, true, ""},
     };
     std::lock_guard lock(customLock);
     for (const auto& c : custom) result.push_back({c.id, c.label, c.group.empty() ? "Other mods" : c.group, c.valueLabel, "", "Extra", "", {}, true, ""});
@@ -282,18 +357,24 @@ void run(const std::string& id, std::uintptr_t actor, const std::string& value, 
         const bool visible = id == "part.show";
         bool was = false;
         if (once) {
-            if (!showPart(actor, value, visible)) LOG("The outfit part %s could not be %s.", value.c_str(), visible ? "shown" : "hidden");
+            if (!showPart(actor, value, visible, &was))
+                LOG("The outfit part %s could not be %s: %s.", value.c_str(), visible ? "shown" : "hidden", partTrouble(actor, value, visible).c_str());
+            else noteOwn(actor, value, !visible, was);
             return;
         }
         if (!wardrobe::hold(actor, value, visible, &was)) {
-            LOG("The outfit part %s could not be %s.", value.c_str(), visible ? "shown" : "hidden");
+            LOG("The outfit part %s could not be %s: %s.", value.c_str(), visible ? "shown" : "hidden", partTrouble(actor, value, visible).c_str());
             return;
         }
+        noteOwn(actor, value, !visible, was);
+        const auto token = restore ? remember(partUndo(actor, value, was)) : std::string();
         std::lock_guard lock(undoLock);
-        undo.push_back([actor, value, restore, visible] {
+        undo.push_back([actor, value, restore, visible, token] {
             // Kept as the scene left it unless it is put back.
-            if (restore) wardrobe::release(actor, value);
-            else {
+            if (restore) {
+                wardrobe::release(actor, value);
+                journal::drop(token);
+            } else {
                 bool ignored = false;
                 showPart(actor, value, visible, &ignored);
             }
@@ -303,12 +384,22 @@ void run(const std::string& id, std::uintptr_t actor, const std::string& value, 
     if (generic) {
         const int witch = witchOfActor(actor);
         const bool hidden = yes(value);
+        {
+            // Once a character and action: who does the work, for anyone checking another mod's hand-over.
+            static std::mutex saidLock;
+            static std::set<std::pair<std::uintptr_t, std::string>> said;
+            std::lock_guard lock(saidLock);
+            if (said.insert({actor, id}).second)
+                DEV_LOG("[outfit] %s for character %u: %s.", id.c_str(), static_cast<unsigned>(characterKey(actor)),
+                    witch < 0 ? "FAPS's own parts (not one of Hex Appeal's witches)"
+                    : hexAppeal() ? "Hex Appeal, for its witch" : "FAPS's own parts (Hex Appeal is not loaded)");
+        }
         if (id == "outfit.hide") {
-            if (witch >= 0 && visibility()) return hexHide(&visibility, witch, hidden, restore);
+            if (witch >= 0 && visibility()) return hexHide(&visibility, "outfit", witch, hidden, restore);
             return ownParts(actor, {wardrobe::Group::outfit}, hidden, restore);
         }
         if (id == "outfit.underwear") {
-            if (witch >= 0 && underwear()) return hexHide(&underwear, witch, hidden, restore);
+            if (witch >= 0 && underwear()) return hexHide(&underwear, "underwear", witch, hidden, restore);
             return ownParts(actor, {wardrobe::Group::underwear}, hidden, restore);
         }
         if (id == "outfit.gear") return ownParts(actor, {wardrobe::Group::gear}, hidden, restore);
@@ -318,11 +409,18 @@ void run(const std::string& id, std::uintptr_t actor, const std::string& value, 
             return;
         }
     }
+    // The camera: a cut to one of the pack's placed shots, or back to whatever the timeline and the user have.
+    if (id == "camera.shot") {
+        const float seconds = static_cast<float>(std::atof(extra.c_str()));
+        if (!director::cut(value, seconds)) LOG("The pack has no camera shot \"%s\".", value.c_str());
+        return;
+    }
+    if (id == "camera.free") return director::release(.6f);
     const int witch = witchOf(extra);
     if (id == "hexappeal.outfit") return hexOutfit(witch, value, restore);
     if (id == "hexappeal.option") return hexControl(witch, value, restore);
-    if (id == "hexappeal.hide_outfit") return hexHide(&visibility, witch, yes(value), restore);
-    if (id == "hexappeal.hide_underwear") return hexHide(&underwear, witch, yes(value), restore);
+    if (id == "hexappeal.hide_outfit") return hexHide(&visibility, "outfit", witch, yes(value), restore);
+    if (id == "hexappeal.hide_underwear") return hexHide(&underwear, "underwear", witch, yes(value), restore);
     Custom found{};
     {
         std::lock_guard lock(customLock);
@@ -367,7 +465,45 @@ void undoAll() {
     });
 }
 
-void tick() { wardrobe::tick(); }
+void tick() {
+    wardrobe::tick();
+    journal::tick();
+}
+
+bool putBack(const std::vector<std::string>& f) {
+    if (f.empty()) return true;
+    const auto number = [&](std::size_t i) { return i < f.size() ? std::strtoul(f[i].c_str(), nullptr, 10) : 0ul; };
+    if (f[0] == "part" && f.size() >= 4) {
+        const auto actor = actorWithKey(static_cast<std::uint32_t>(number(1)));
+        return actor && showPart(actor, f[2], f[3] == "1");
+    }
+    if (f[0] == "hexoutfit" && f.size() >= 3) {
+        if (!wardrobe()) return false;
+        const int w = static_cast<int>(number(1));
+        later([w, old = f[2]] { if (const auto* a = wardrobe()) a->SelectOutfit(w, old.c_str()); });
+        return true;
+    }
+    if (f[0] == "hexcontrol" && f.size() >= 5) {
+        if (!wardrobe()) return false;
+        const int w = static_cast<int>(number(1));
+        const auto old = static_cast<std::uint32_t>(number(4));
+        later([w, outfit = f[2], control = f[3], old] { if (const auto* a = wardrobe()) a->SetControl(w, outfit.c_str(), control.c_str(), old); });
+        return true;
+    }
+    if (f[0] == "hexhidden" && f.size() >= 4) {
+        const int w = static_cast<int>(number(2));
+        const auto old = static_cast<std::uint32_t>(number(3));
+        if (f[1] == "underwear") {
+            if (!underwear()) return false;
+            later([w, old] { if (const auto* a = underwear()) a->SetHidden(w, old); });
+        } else {
+            if (!visibility()) return false;
+            later([w, old] { if (const auto* a = visibility()) a->SetHidden(w, old); });
+        }
+        return true;
+    }
+    return true;  // Nothing this version knows how to put back.
+}
 
 void runNow(const std::string& id, std::uintptr_t actor, const std::string& value, const std::string& extra) {
     once = true;

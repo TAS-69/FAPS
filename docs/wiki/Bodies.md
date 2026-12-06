@@ -28,6 +28,14 @@ character really is.
 | **Calves** | 60% to 180% | Hands holding calves and ankles |
 
 - **Reset** puts every slider back to 100%.
+
+## Plays: which parts they are given
+
+Above the sliders, **Plays** says which parts this character is given first when a pack says whose each part is (a
+man's or a woman's; see [Studio](Studio)). **Their body decides** goes by the body the game draws them with: hover it to
+see whether that is a man's or a woman's. A mod that gives a character the other body is followed by itself; if a body
+mod only changes the look and keeps the old skeleton, choose **Men's parts** or **Women's parts** here. Like the
+sliders, it is kept per character in `Bodies.json`.
 - **Fuller body** is a starting point for curvier replacement bodies such as Venus: chest 130%, hips 120%, thighs 118%,
   calves 110%, waist and arms 100%.
 

@@ -9,11 +9,13 @@
 #include "../game/world.h"
 #include "../game/wardrobe.h"
 #include "../game/camera.h"
+#include "../game/director.h"
 #include "../overlay/core/state.h"
 #include "../overlay/gui/menu.h"
 #include "../overlay/hooks/input.h"
 #include "../ui/menu.h"
 #include "../ui/studio.h"
+#include "imgui_internal.h"
 
 #include <algorithm>
 #include <cmath>
@@ -48,13 +50,35 @@ std::vector<Character> nearbyCharacters(float) {
     return {{1, 1, "Player", "Kliff", 0, true}, {2, 2, "Modesty Witch Store", "NHW_Unique_Modesty_Witch_Store", 2.4f, false}, {3, 3, "Inn keeper", "NHM_Inn", 5.f, false}};
 }
 bool ensurePoseRoutes(std::string& s) { s.clear(); return true; }
+void askBody(std::uintptr_t) {}
+int drawnLately(std::uintptr_t) { return 1; }
+std::string whyNotNearby(std::uintptr_t, float) { return {}; }
+std::string bodyOf(std::uintptr_t actor) {
+    return actor == 1 ? "character/model/1_pc/1_phm/phm_01.pab" : actor == 2 ? "character/model/1_pc/2_phw/phw_01.pab" : std::string();
+}
 void setFrameTick(void (*)()) {}
+namespace watch {
+void start() {}
+void startDrawn() {}
+void startAt(const std::vector<std::uintptr_t>&) {}
+std::string status() { return "Not run yet."; }
+std::uintptr_t hipItemSync() { return 0; }
+std::vector<std::uintptr_t> itemSyncs() { return {}; }
+}
+namespace objects {
+void prepare() {}
+std::string status() { return "Item update not routed yet."; }
+void logUpdates(std::uintptr_t, int) {}
+void liftForAWhile(const std::vector<std::uintptr_t>&, float) {}
+}
 namespace camera {
+void prepare() {}
 bool start() { return true; }
 void stop() {}
 bool active() { return false; }
 std::string status() { return {}; }
 void fly(const Controls&, float) {}
+void aim(const std::array<float, 3>&, const std::array<float, 3>&, const std::array<float, 3>&) {}
 }
 namespace wardrobe {
 const char* groupName(Group g) { return g == Group::outfit ? "Outfit" : g == Group::underwear ? "Underwear" : g == Group::gear ? "Weapons and gear" : g == Group::body ? "Body" : "Other"; }
@@ -65,8 +89,17 @@ std::vector<Part> parts(std::uintptr_t) {
 }
 namespace stage {
 void runNow(const std::string&, std::uintptr_t, const std::string&, const std::string&) {}
-void Motions::folder(const std::filesystem::path&) {}
-const Motion* Motions::get(const std::string&) { return nullptr; }
+// The pack's own motion files, read as the game reads them, so the Studio can tell an overlay from a whole body.
+void Motions::folder(const std::filesystem::path& value) {
+    folder_ = value;
+    loaded_.clear();
+}
+const Motion* Motions::get(const std::string& name) {
+    for (const auto& [known, motion] : loaded_) if (known == name) return motion.get();
+    auto motion = readMotion(folder_ / L"motions" / std::filesystem::u8path(name));
+    loaded_.emplace_back(name, motion);
+    return motion.get();
+}
 void open(std::shared_ptr<const Pack>, std::shared_ptr<const std::filesystem::path>, std::vector<Cast>) { now.open = true; }
 void edit(std::shared_ptr<const Pack>) {}
 void setCast(std::size_t, const Cast&) {}
@@ -78,6 +111,8 @@ void close() {}
 Status status() { return now; }
 void setPartnerContacts(bool) {}
 void setAudioOffset(float) {}
+void setScreenEffects(bool) {}
+ScreenLook screenLook() { return {}; }
 SimSettings simulation() { return simSettings(); }
 void setSimulation(const SimSettings& s, bool) { simSettings() = s; }
 std::vector<SettingInfo> simulationSettings() {
@@ -100,6 +135,8 @@ void prepareRigs(const std::filesystem::path&) {}
 bool rigsReady(std::string& s) { s.clear(); return true; }
 std::vector<std::string> findGameClips(const std::string&, std::size_t) { return {}; }
 std::shared_ptr<const Motion> loadGameClip(const std::string&, std::string&) { return {}; }
+bool hasCameras() { return false; }
+bool cameraView(float, CameraView&) { return false; }
 }
 namespace actions {
 std::vector<Info> list() { return {{"part.hide", "Hide an outfit part", "Outfit", "Part", "Cloak", "", "", {}, true, ""}, {"hexappeal.outfit", "Change outfit", "Hex Appeal", "Outfit", "", "Who", "", {"Lyselia", "Elowen", "All of them"}, true, ""}}; }
@@ -115,6 +152,29 @@ const float* peaks(const std::filesystem::path&, std::size_t& count) {
     return p.data();
 }
 void setMaster(float) {}
+bool isSoundFile(const std::filesystem::path& path) { return _wcsicmp(path.extension().c_str(), L".wav") == 0; }
+}
+namespace stage {
+int shotNow() { return -1; }
+int findShot(const std::string&) { return -1; }
+bool shotView(int, CameraView&) { return false; }
+bool shotOf(int, Shot&) { return false; }
+bool rigView(const RigPoint&, const RigPoint&, CameraView&) { return false; }
+bool shotFromView(const std::array<float, 3>&, const std::array<float, 3>&, Shot&) { return false; }
+void note(std::uint32_t, std::uint32_t) {}
+bool attachmentPart(const Attachment&, std::array<float, 3>&, std::array<float, 4>&) { return false; }
+}
+namespace camera {
+bool view(std::array<float, 3>&, std::array<float, 3>&, std::array<float, 3>&) { return false; }
+bool view(std::array<float, 3>&, std::array<float, 3>&, std::array<float, 3>&, std::array<float, 3>&) { return false; }
+}
+namespace director {
+void update(float, const camera::Controls&, bool, const Options&) {}
+void reset() {}
+bool cut(const std::string&, float) { return false; }
+void rig(const Rig&) {}
+void release(float) {}
+Info info() { return {}; }
 }
 }
 
@@ -263,6 +323,41 @@ int wmain(int argc, wchar_t** argv) {
         p.tidy();
         savePack(made.folder, p, error);
     }
+    // Names in other scripts: a pose whose Japanese name a zip garbled (it reads back as 右手グー), and packs named in
+    // Korean and Chinese. Each shows in its own script.
+    {
+        const auto sjis = [](const wchar_t* text) {
+            const int size = WideCharToMultiByte(932, 0, text, -1, nullptr, 0, nullptr, nullptr);
+            std::string bytes(size > 1 ? size - 1 : 0, '\0');
+            if (size > 1) WideCharToMultiByte(932, 0, text, -1, bytes.data(), size, nullptr, nullptr);
+            return bytes;
+        };
+        const std::string vpd = "Vocaloid Pose Data file\r\n\r\nmodel.osm;\r\n1;\r\n\r\nBone0{" + sjis(L"右人指１") +
+            "\r\n  0.000000,0.000000,0.000000;\r\n  0.000000,0.000000,0.382683,0.923880;\r\n}\r\n";
+        const auto garbled = out / L"\u00ebE\u00c4\u03a6\u00e2O\u00fc[.vpd";
+        std::ofstream(garbled, std::ios::binary).write(vpd.data(), std::streamsize(vpd.size()));
+        const auto made = library::importFiles({garbled}, true);
+        if (made.pack.name != u8"右手グー") {
+            std::printf("FAILED: the garbled pose came in as \"%s\" (%s)\n", made.pack.name.c_str(), made.error.c_str());
+            return 1;
+        }
+        for (const auto* name : {u8"춤 연습", u8"极乐净土"}) library::newPack(name);
+    }
+    // FAPS_PREVIEW_IMPORT="file;file...": animation files or Skyrim scene files (SexLab, P+, OStim) to import first, as
+    // Import animation would, each on its own; what each made, and its note, is printed.
+    if (const char* list = std::getenv("FAPS_PREVIEW_IMPORT")) {
+        std::string all = list;
+        for (std::size_t at = 0; at < all.size();) {
+            auto end = all.find(';', at);
+            if (end == all.npos) end = all.size();
+            const auto one = std::filesystem::u8path(all.substr(at, end - at));
+            at = end + 1;
+            if (one.empty()) continue;
+            const auto made = library::importFiles({one}, false);
+            std::printf("import %s: %s%s\n%s\n", one.filename().u8string().c_str(), made.error.empty() ? "made " : "FAILED: ",
+                        made.error.empty() ? made.pack.name.c_str() : made.error.c_str(), made.note.c_str());
+        }
+    }
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
@@ -280,6 +375,11 @@ int wmain(int argc, wchar_t** argv) {
     auto& s = ui::studio();
     const auto frames = [&](int count) {
         for (int i = 0; i < count; ++i) {
+            // As the game's frame does: fonts rebuilt when names bring new characters.
+            if (ml::gui::FontsNeedRebuild()) {
+                ml::gui::RebuildFonts();
+                io.Fonts->GetTexDataAsRGBA32(&font, &fw, &fh);
+            }
             ImGui::NewFrame();
             ml::gui::PollToggle();
             ml::gui::Render();
@@ -318,6 +418,44 @@ int wmain(int argc, wchar_t** argv) {
     s.studioOpen = true;
     frames(6);
     shot(L"3-studio.bmp");
+    // No two items one ID: with the scene open and paused (the main window shows the scene's Play beside its own Play row),
+    // the pointer goes over every window and Dear ImGui is asked after each place whether two items there share an ID.
+    {
+        now.playing = false;
+        s.playOpen = s.settingsOpen = s.studioOpen = true;
+        frames(6);
+        struct Box { std::string name; ImRect rect; };
+        std::vector<Box> boxes;
+        for (auto* window : GImGui->Windows)
+            if (window->Active && !window->Hidden && !(window->Flags & (ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_Popup | ImGuiWindowFlags_ChildWindow)))
+                boxes.push_back({window->Name, window->Rect()});
+        int places = 0, conflicts = 0;
+        std::vector<std::string> seen;
+        for (const auto& box : boxes)
+            for (float y = box.rect.Min.y + 3.f; y < box.rect.Max.y; y += 7.f)
+                for (float x = box.rect.Min.x + 3.f; x < box.rect.Max.x; x += 14.f) {
+                    io.AddMousePosEvent(x, y);
+                    frames(2);
+                    ++places;
+                    if (GImGui->DebugDrawIdConflicts != 0) {
+                        ++conflicts;
+                        char where[160];
+                        std::snprintf(where, sizeof where, "%s at %.0f,%.0f (id %08x)", box.name.c_str(), x, y, GImGui->DebugDrawIdConflicts);
+                        if (seen.size() < 12) seen.push_back(where);
+                    }
+                }
+        io.AddMousePosEvent(-1.f, -1.f);
+        frames(2);
+        std::printf("ID check: %d places over %zu windows, %d with two items sharing an ID\n", places, boxes.size(), conflicts);
+        for (const auto& where : seen) std::printf("  %s\n", where.c_str());
+        if (conflicts) {
+            std::printf("FAILED: items share an ID\n");
+            return 1;
+        }
+        now.playing = true;
+        s.playOpen = s.settingsOpen = false;
+        frames(4);
+    }
     // While it plays and the mouse rests, the windows fade - all but the play and pause button (FAPS_PREVIEW_FADE=1).
     if (const char* fade = std::getenv("FAPS_PREVIEW_FADE"); fade && *fade == '1') {
         frames(90);
@@ -398,6 +536,41 @@ int wmain(int argc, wchar_t** argv) {
             io.AddMouseButtonEvent(0, false);
             frames(4);
             shot(L"8-stage.bmp");
+        }
+    }
+    // A pack of one's own in the Studio, as it opens and scrolled down its lanes: FAPS_PREVIEW_PACK=<pack folder>.
+    if (const char* packFolder = std::getenv("FAPS_PREVIEW_PACK")) {
+        const auto from = std::filesystem::u8path(packFolder);
+        const auto to = bin / L"FAPS" / L"Packs" / from.filename();
+        std::filesystem::copy(from, to, std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ignored);
+        now = {};
+        s.refresh();
+        s.choose(to);
+        s.studioOpen = true;
+        frames(6);
+        shot(L"10-pack.bmp");
+        float wheelX = 100, wheelY = 880;
+        if (const char* at = std::getenv("FAPS_PREVIEW_SCROLL_AT")) std::sscanf(at, "%f,%f", &wheelX, &wheelY);
+        io.AddMousePosEvent(wheelX, wheelY);
+        frames(2);
+        for (int i = 0; i < 6; ++i) {
+            io.AddMouseWheelEvent(0, -3);
+            frames(2);
+        }
+        frames(4);
+        shot(L"10b-pack-scrolled.bmp");
+        // And a click there (FAPS_PREVIEW_PACK_CLICK="x,y"), for what was clicked's controls.
+        if (const char* click = std::getenv("FAPS_PREVIEW_PACK_CLICK")) {
+            float x = 0, y = 0;
+            if (std::sscanf(click, "%f,%f", &x, &y) == 2) {
+                io.AddMousePosEvent(x, y);
+                frames(2);
+                io.AddMouseButtonEvent(0, true);
+                frames(2);
+                io.AddMouseButtonEvent(0, false);
+                frames(4);
+                shot(L"10c-pack-picked.bmp");
+            }
         }
     }
     std::printf("Wrote the pictures.\n");

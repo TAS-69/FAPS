@@ -5,6 +5,7 @@
 #include "../core/archive.h"
 #include "../game/actions.h"
 #include "../game/addresses.h"
+#include "../game/objects.h"
 #include "../game/pose.h"
 #include "../game/sound.h"
 #include "../game/stage.h"
@@ -20,6 +21,7 @@
 
 #include <DirectXMath.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -47,7 +49,8 @@ struct Person {
     std::vector<Matrix> build;
     std::shared_ptr<const BodyPose> pose;
     bool alive = true, held = false;
-    int moves = 0;
+    bool watched = false;  // as the game's, a build is known only for a character being watched
+    int moves = 0, firmMoves = 0;
 };
 std::map<std::uintptr_t, Person> people;
 std::vector<std::string> ran;
@@ -78,8 +81,8 @@ std::vector<Matrix> build(const Rig& rig, float legs, float arms, float trunk) {
     return out;
 }
 
-// What the game would draw: every bone in the world.
-std::vector<XMVECTOR> drawn(const Person& p) {
+// What the game would draw: every bone in the world (and, if asked, how each is turned there).
+std::vector<XMVECTOR> drawn(const Person& p, std::vector<XMVECTOR>* turns = nullptr) {
     auto locals = p.build;
     if (p.pose) {
         const auto set = [&](int bone, const Quat& turn, const Vec3* place) {
@@ -88,7 +91,8 @@ std::vector<XMVECTOR> drawn(const Person& p) {
             locals[bone] = matrix(m);
         };
         set(p.pose->fit.root, p.pose->fit.rootTurn, &p.pose->fit.rootPlace);
-        for (const auto& joint : p.pose->fit.joints) set(joint.bone, joint.local, nullptr);
+        // A joint placed against its parent (a carried object's bone) sits there; the rest keep their build's length.
+        for (const auto& joint : p.pose->fit.joints) set(joint.bone, joint.local, joint.placed ? &joint.place : nullptr);
     }
     std::vector<XMMATRIX> model;
     std::vector<XMVECTOR> world;
@@ -96,6 +100,11 @@ std::vector<XMVECTOR> drawn(const Person& p) {
     for (std::size_t i = 0; i < bones.size(); ++i) {
         model.push_back(bones[i].parent < 0 ? matrix(locals[i]) : matrix(locals[i]) * model[bones[i].parent]);
         world.push_back(XMVector3Rotate(XMVectorSetW(model[i].r[3], 0) * v(p.place.scale), q(p.place.rotation)) + v(p.place.position));
+        if (turns) {
+            XMVECTOR size, turn, place;
+            XMMatrixDecompose(&size, &turn, &place, model[i]);
+            turns->push_back(XMQuaternionNormalize(XMQuaternionMultiply(turn, q(p.place.rotation))));
+        }
     }
     return world;
 }
@@ -124,15 +133,41 @@ namespace faps {
 const Addresses* addresses() { static Addresses a; return &a; }
 std::uintptr_t playerActor() { return 1; }
 bool actorAlive(std::uintptr_t actor) { return people.count(actor) && people[actor].alive; }
+// A move the game carries out late, as it does an NPC's far move: set moveDelay to hold the next moves that long.
+ULONGLONG moveDelay = 0;
+struct LateMove { std::uintptr_t actor; Vec3 position; Quat rotation; ULONGLONG at; };
+std::vector<LateMove> lateMoves;
+void carryOutMoves() {
+    for (auto it = lateMoves.begin(); it != lateMoves.end();)
+        if (GetTickCount64() >= it->at) {
+            people[it->actor].place.position = it->position;
+            people[it->actor].place.rotation = it->rotation;
+            it = lateMoves.erase(it);
+        } else {
+            ++it;
+        }
+}
 bool readPlacement(std::uintptr_t actor, Placement& place) {
+    carryOutMoves();
     if (!actorAlive(actor)) return false;
     place = people[actor].place;
     return true;
 }
-bool moveCharacter(std::uintptr_t actor, const Vec3& position, float yaw) {
+bool readDrawnPlacement(std::uintptr_t actor, Placement& place) { return readPlacement(actor, place); }
+// As the game does with an NPC: a short move that leaves their other records behind is put back.
+bool shortMovesPutBack = false;
+bool moveCharacter(std::uintptr_t actor, const Vec3& position, float yaw, bool firm) {
+    ++people[actor].moves;
+    if (firm) ++people[actor].firmMoves;
+    const auto& was = people[actor].place.position;
+    const float dx = position[0] - was[0], dz = position[2] - was[2];
+    if (shortMovesPutBack && !firm && std::sqrt(dx * dx + dz * dz) < 3.f) return true;
+    if (moveDelay && !firm) {
+        lateMoves.push_back({actor, position, yawed(yaw), GetTickCount64() + moveDelay});
+        return true;
+    }
     people[actor].place.position = position;
     people[actor].place.rotation = yawed(yaw);
-    ++people[actor].moves;
     return true;
 }
 float facingOf(const Quat& r) { const auto f = XMVector3Rotate(XMVectorSet(0, 0, -1, 0), q(r)); return std::atan2(-XMVectorGetX(f), -XMVectorGetZ(f)); }
@@ -140,8 +175,8 @@ void holdCharacter(std::uintptr_t actor, bool held) { people[actor].held = held;
 void releaseHolds() { for (auto& [id, p] : people) p.held = false; }
 void tickHolds() {}
 void setBindings(std::vector<std::shared_ptr<const Binding>>) {}
-void watchActor(std::uintptr_t, bool) {}
-void forgetActors() {}
+void watchActor(std::uintptr_t actor, bool on) { if (people.count(actor)) people[actor].watched = on; }
+void forgetActors() { for (auto& [id, p] : people) p.watched = false; }
 // Bodies here are drawn as their builds have them: their fullness read from those, as the game's would be.
 bool actorGirth(std::uintptr_t actor, Girth& girth) {
     if (!people.count(actor) || !people[actor].binding) return false;
@@ -149,7 +184,7 @@ bool actorGirth(std::uintptr_t actor, Girth& girth) {
     return true;
 }
 bool actorBuild(std::uintptr_t actor, std::shared_ptr<const Binding>& binding, std::vector<Matrix>& locals) {
-    if (!actorAlive(actor)) return false;
+    if (!actorAlive(actor) || !people[actor].watched) return false;
     auto& p = people[actor];
     binding = p.binding;
     locals = p.build;
@@ -160,7 +195,8 @@ bool actorBuild(std::uintptr_t actor, std::shared_ptr<const Binding>& binding, s
             locals[bone] = matrix(m);
         };
         set(p.pose->fit.root, p.pose->fit.rootTurn, &p.pose->fit.rootPlace);
-        for (const auto& joint : p.pose->fit.joints) set(joint.bone, joint.local, nullptr);
+        // A joint placed against its parent (a carried object's bone) sits there; the rest keep their build's length.
+        for (const auto& joint : p.pose->fit.joints) set(joint.bone, joint.local, joint.placed ? &joint.place : nullptr);
     }
     return true;
 }
@@ -169,7 +205,60 @@ bool poseShown(std::uintptr_t actor) { return people[actor].pose != nullptr; }
 void probeJoint(std::uintptr_t, int) {}
 void clearProbes() {}
 bool drawnJoint(std::uintptr_t, int, Vec3&, unsigned&) { return false; }
+bool drawnBone(std::uintptr_t actor, int rigBone, Vec3& world, Quat& turn, unsigned& frame) {
+    if (!actorAlive(actor) || !people[actor].binding) return false;
+    std::vector<XMVECTOR> turns;
+    const auto places = drawn(people[actor], &turns);
+    if (rigBone < 0 || static_cast<std::size_t>(rigBone) >= places.size()) return false;
+    world = store(places[static_cast<std::size_t>(rigBone)]);
+    XMStoreFloat4(reinterpret_cast<XMFLOAT4*>(turn.data()), turns[static_cast<std::size_t>(rigBone)]);
+    frame = 0;
+    return true;
+}
 unsigned drawnFrame() { return 0; }
+// The pretend game's carried items: standing where they are, or hanging on a character's bone as the game hangs them -
+// drawn where the bone was last drawn, so many centimetres off it and turned so against it. Pinned items are put where
+// they are asked to be, to see where that is.
+namespace objects {
+struct PretendHang {
+    std::uintptr_t sync = 0, actor = 0;
+    int bone = -1;
+    XMFLOAT3 place{};
+    XMFLOAT4 turn{0.f, 0.f, 0.f, 1.f};
+};
+std::vector<Seen> pretendItems;
+std::vector<PretendHang> pretendHangs;
+std::map<std::uintptr_t, std::array<double, 7>> pretendPins;  // sync -> place and turn
+bool ready() { return true; }
+bool pinAt(std::uintptr_t sync, const double place[3], const float turn[4]) {
+    pretendPins[sync] = {place[0], place[1], place[2], turn[0], turn[1], turn[2], turn[3]};
+    return true;
+}
+void unpin(std::uintptr_t sync) { pretendPins.erase(sync); }
+std::vector<Seen> itemsNear(const double place[3], float metres) {
+    std::vector<Seen> out, all = pretendItems;
+    for (const auto& h : pretendHangs) {
+        Vec3 at;
+        Quat turn;
+        unsigned frame;
+        if (!drawnBone(h.actor, h.bone, at, turn, frame)) continue;
+        Seen item;
+        item.sync = h.sync;
+        const auto hung = v(at) + XMVector3Rotate(XMLoadFloat3(&h.place), q(turn));
+        item.place[0] = XMVectorGetX(hung);
+        item.place[1] = XMVectorGetY(hung);
+        item.place[2] = XMVectorGetZ(hung);
+        XMStoreFloat4(reinterpret_cast<XMFLOAT4*>(item.turn), XMQuaternionNormalize(XMQuaternionMultiply(XMLoadFloat4(&h.turn), q(turn))));
+        all.push_back(item);
+    }
+    for (const auto& s : all) {
+        double d = 0;
+        for (int i = 0; i < 3; ++i) d += (s.place[i] - place[i]) * (s.place[i] - place[i]);
+        if (d <= double(metres) * metres) out.push_back(s);
+    }
+    return out;
+}
+}
 namespace actions {
 void run(const std::string& id, std::uintptr_t, const std::string& value, const std::string&, bool) { ran.push_back(id + "=" + value); }
 void undoAll() { ++undone; }

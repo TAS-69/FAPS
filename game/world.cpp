@@ -3,6 +3,7 @@
 #include "world.h"
 
 #include "addresses.h"
+#include "config.h"
 #include "mem.h"
 #include "../overlay/core/log.h"
 
@@ -11,7 +12,11 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <cwchar>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 
 // The layouts here follow Kliffhanger (game_actors.cpp and ai_hold.cpp, by TAS-69).
@@ -101,9 +106,28 @@ bool human(const std::string& id) {
     return true;
 }
 
+// Children are never offered for a scene: an id with a word of its own saying so (NHM_Child_MiddleCitizen_6011).
+bool child(const std::string& id) {
+    std::string word;
+    const auto says = [&] {
+        for (const auto* young : {"child", "children", "kid", "kids", "baby", "infant", "toddler", "boy", "girl"})
+            if (word == young) return true;
+        return false;
+    };
+    for (const char c : id) {
+        if (std::isalpha(static_cast<unsigned char>(c))) {
+            word += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            continue;
+        }
+        if (says()) return true;
+        word.clear();
+    }
+    return says();
+}
+
 // ---- Holds -----------------------------------------------------------------------------
 
-struct Hold { bool wanted = false, sent = false; };
+struct Hold { bool wanted = false, sent = false; unsigned long long sentAt = 0; };
 std::mutex holdLock;
 std::unordered_map<std::uintptr_t, Hold> holds;
 bool holdReported = false;
@@ -111,24 +135,86 @@ bool holdReported = false;
 using BuildEvent = void* (*)(void*, const void*);
 using SendEvent = void* (*)(void*, void*, void*, void*);
 
-bool sendEvent(std::uintptr_t actor, std::uintptr_t player, std::uintptr_t record, const Addresses& a) noexcept {
+bool classTable(std::uintptr_t object);
+
+// What the game wrote back for an AI event, for the log while the crash that follows holds is looked into: the result
+// is given far more room than the game's own callers seem to need, marked so what it wrote shows.
+struct EventTrace {
+    std::uintptr_t handler = 0, resultAt = 0;
+    unsigned char result[0x200];
+};
+
+// A fault inside one of the game's own functions stops it partway, and the game's state with it: a list half linked, an
+// object freed and still pointed at. Caught, it does not crash the game there and then, but it can later and somewhere
+// else. So it is caught only to say so: the fault goes in the log, and F.A.P.S stops calling that function for the rest
+// of the session. A fault in F.A.P.S's own reads before the call (a character already gone) only refuses the call.
+struct Fault {
+    unsigned code = 0;
+    std::uintptr_t at = 0;
+    bool inGame = false;
+};
+int caught(const EXCEPTION_POINTERS* e, Fault* fault, int inside) noexcept {
+    fault->code = e->ExceptionRecord->ExceptionCode;
+    fault->at = reinterpret_cast<std::uintptr_t>(e->ExceptionRecord->ExceptionAddress);
+    fault->inGame = inside != 0;
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+enum Route { holdRoute, partRoute, nameRoute, routeCount };
+std::atomic<bool> routeBroken[routeCount]{};
+void reportFault(Route route, const Fault& fault) {
+    if (!fault.inGame || routeBroken[route].exchange(true)) return;
+    std::string where = "an unknown place";
+    HMODULE module = nullptr;
+    wchar_t path[MAX_PATH]{};
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(fault.at), &module) &&
+        GetModuleFileNameW(module, path, MAX_PATH)) {
+        const wchar_t* name = std::wcsrchr(path, L'\\');
+        char text[300];
+        std::snprintf(text, sizeof text, "%ls+0x%llx", name ? name + 1 : path,
+                      static_cast<unsigned long long>(fault.at - reinterpret_cast<std::uintptr_t>(module)));
+        where = text;
+    }
+    static const char* const what[]{"AI event (the hold that keeps a character in place)", "part switch (showing and hiding outfit parts)",
+                                    "part name lookup"};
+    static const char* const after[]{"Characters are not held again this session, so NPCs may wander while they play",
+                                     "Outfit parts are not shown or hidden again this session", "Outfit parts are not shown or hidden again this session"};
+    LOG_ERR("The game faulted inside its own %s (exception %08x at %s). %s. Restart the game before playing on: the fault may have left it "
+            "in a bad state.", what[route], fault.code, where.c_str(), after[route]);
+}
+
+bool sendEvent(std::uintptr_t actor, std::uintptr_t player, std::uintptr_t record, const Addresses& a, EventTrace* trace, Fault& fault,
+               bool idsAtZero = false) noexcept {
+    if (routeBroken[holdRoute].load()) return false;
+    volatile int inside = 0;
     __try {
-        const auto first = *reinterpret_cast<const std::uint32_t*>(a.base + record + 4);
+        // Most event records keep their ids at +4 and +8; the sequencer's own at +0 and +8 (Kliffhanger's research).
+        const auto first = *reinterpret_cast<const std::uint32_t*>(a.base + record + (idsAtZero ? 0 : 4));
         const auto second = *reinterpret_cast<const std::uint32_t*>(a.base + record + 8);
         if (!first && !second) return false;
         const auto component = *reinterpret_cast<const std::uintptr_t*>(*reinterpret_cast<const std::uintptr_t*>(actor + 0x68) + 0x58);
-        if (!component) return false;
+        if (!component || !classTable(component)) return false;
         alignas(16) std::uint32_t params[4]{0xffff, first, second, 0};
         alignas(16) unsigned char event[0x100]{};
+        inside = 1;
         reinterpret_cast<BuildEvent>(a.base + a.buildAiEvent)(event, params);
+        inside = 0;
         const auto sender = *reinterpret_cast<const std::uint32_t*>(player + 0x60);
         std::memcpy(event + 0x18, &sender, 4);
         std::memcpy(event + 0x1c, &sender, 4);
-        alignas(16) std::uint32_t result[8]{};
+        alignas(16) unsigned char result[0x200];
+        std::memset(result, 0xcd, sizeof result);
         const auto vtable = *reinterpret_cast<const std::uintptr_t*>(component);
-        reinterpret_cast<SendEvent>(*reinterpret_cast<const std::uintptr_t*>(vtable + 0x190))(reinterpret_cast<void*>(component), result, event, nullptr);
+        const auto handler = *reinterpret_cast<const std::uintptr_t*>(vtable + 0x190);
+        inside = 1;
+        reinterpret_cast<SendEvent>(handler)(reinterpret_cast<void*>(component), result, event, nullptr);
+        inside = 0;
+        if (trace) {
+            trace->handler = handler - a.base;
+            trace->resultAt = reinterpret_cast<std::uintptr_t>(result);
+            std::memcpy(trace->result, result, sizeof result);
+        }
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } __except (caught(GetExceptionInformation(), &fault, inside)) {
         return false;
     }
 }
@@ -139,25 +225,54 @@ using SetPart = void (*)(void*, const std::uint32_t*, float, std::uint32_t, std:
 using GetPart = bool (*)(void*, const std::uint32_t*);
 using Intern = void* (*)(std::uint32_t*, const char*, std::uint32_t, std::uint32_t);
 
-bool internName(const Addresses& a, const char* name, std::uint32_t* key) noexcept {
+bool internName(const Addresses& a, const char* name, std::uint32_t* key, Fault& fault) noexcept {
+    *key = 0;
+    if (routeBroken[nameRoute].load()) return false;
     __try {
-        *key = 0;
         reinterpret_cast<Intern>(a.base + a.intern)(key, name, 1, 0x2ffff);
         return *key != 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } __except (caught(GetExceptionInformation(), &fault, 1)) {
         return false;
     }
 }
 
-bool changePart(const Addresses& a, std::uintptr_t renderer, std::uint32_t key, bool visible, bool* was) noexcept {
+// The name lookup, with a fault in it reported.
+bool lookUpName(const Addresses& a, const char* name, std::uint32_t* key) {
+    Fault fault;
+    const bool known = internName(a, name, key, fault);
+    reportFault(nameRoute, fault);
+    return known;
+}
+
+thread_local bool switching = false;
+
+bool changePart(const Addresses& a, std::uintptr_t renderer, std::uint32_t key, bool visible, bool* was, Fault& fault) noexcept {
+    if (routeBroken[partRoute].load()) return false;
+    // Only the switch itself changes anything: a fault reading what is shown (a character already gone) only refuses.
+    volatile int inside = 0;
     __try {
         const bool before = reinterpret_cast<GetPart>(a.base + a.partGet)(reinterpret_cast<void*>(renderer), &key);
         if (was) *was = before;
-        if (before != visible) reinterpret_cast<SetPart>(a.base + a.partSet)(reinterpret_cast<void*>(renderer), &key, visible ? 1.f : 0.f, 0, 0);
+        if (before != visible) {
+            switching = true;
+            inside = 1;
+            reinterpret_cast<SetPart>(a.base + a.partSet)(reinterpret_cast<void*>(renderer), &key, visible ? 1.f : 0.f, 0, 0);
+            inside = 0;
+            switching = false;
+        }
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } __except (caught(GetExceptionInformation(), &fault, inside)) {
+        switching = false;
         return false;
     }
+}
+
+// The part switch, with a fault in it reported.
+bool switchPart(const Addresses& a, std::uintptr_t renderer, std::uint32_t key, bool visible, bool* was) {
+    Fault fault;
+    const bool done = changePart(a, renderer, key, visible, was, fault);
+    reportFault(partRoute, fault);
+    return done;
 }
 
 }
@@ -166,6 +281,15 @@ std::uint32_t characterKey(std::uintptr_t actor) {
     std::uint32_t key = 0;
     std::string name;
     return actorAlive(actor) && readIdentity(actor, key, name) ? key : 0;
+}
+
+std::uintptr_t actorWithKey(std::uint32_t key) {
+    if (!key) return 0;
+    std::vector<std::uintptr_t> actors;
+    copyActors(actors);
+    for (const auto actor : actors)
+        if (characterKey(actor) == key) return actor;
+    return 0;
 }
 
 const char* playableName(std::uint32_t key) {
@@ -282,6 +406,26 @@ bool readPlacement(std::uintptr_t actor, Placement& placement) {
     return true;
 }
 
+bool readDrawnPlacement(std::uintptr_t actor, Placement& placement) {
+    const auto control = controlOf(actor);
+    const auto scene = control ? pointer(control + 0x140) : 0;
+    struct { float scale[3], rotation[4], position[3]; std::int16_t tile[2]; } transform{};
+    if (!scene || !read(scene + 0x9c, transform)) return false;
+    const float world[3]{transform.position[0] + transform.tile[0] * 1000.f, transform.position[1], transform.position[2] + transform.tile[1] * 1000.f};
+    float norm = 0.f;
+    for (const float q : transform.rotation) norm += q * q;
+    if (!std::isfinite(norm) || std::abs(norm - 1.f) > .05f) return false;
+    // Streaming can leave it reading as nowhere: at the world's origin, or with no size.
+    if (std::abs(transform.position[0]) + std::abs(transform.position[2]) < 1e-3f && !transform.tile[0] && !transform.tile[1]) return false;
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(world[i]) || !(transform.scale[i] > .01f && transform.scale[i] < 20.f)) return false;
+        placement.position[i] = world[i];
+        placement.scale[i] = transform.scale[i];
+    }
+    for (int i = 0; i < 4; ++i) placement.rotation[i] = transform.rotation[i];
+    return true;
+}
+
 float facingOf(const Quat& q) {
     // Characters face -Z.
     const float x = -2.f * (q[0] * q[2] + q[3] * q[1]), z = -(1.f - 2.f * (q[0] * q[0] + q[1] * q[1]));
@@ -290,38 +434,110 @@ float facingOf(const Quat& q) {
 
 namespace {
 // An NPC leads with its transform sync and its physics body follows; both must agree on where they are first.
-struct Body { std::uintptr_t position[2], columns, rotation; float tile[2]; };
+// Where an NPC's place is kept: the transform sync and the physics body (moved together), the turn's columns and
+// quaternion, and - for a short move - the scene node the game draws from and the control's own record.
+struct Body { std::uintptr_t position[2], columns, rotation; float tile[2]; std::uintptr_t drawn, drawnTurn, kept; };
 
-bool locateBody(std::uintptr_t actor, Body& body) {
+// Whether an object still looks like one of the game's: its first 8 bytes, its class's table, lie in the game's image.
+// The allocator takes those bytes over as soon as an object is freed, though the rest of it reads as before - so a
+// position check alone would let a write into a freed body through.
+bool classTable(std::uintptr_t object) {
+    static const std::uintptr_t size = [] {
+        const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+        return static_cast<std::uintptr_t>(nt->OptionalHeader.SizeOfImage);
+    }();
+    const auto* a = addresses();
+    const auto table = object ? pointer(object) : 0;
+    return a && table >= a->base && table < a->base + size;
+}
+
+// Which of a body's objects have a class table, learnt from the first body found whole: -1 not known yet.
+std::atomic<int> tabled[3]{-1, -1, -1};
+
+bool locateBody(std::uintptr_t actor, Body& body, const char*& why) {
     const auto control = controlOf(actor), components = pointer(actor + 0x68);
     const auto scene = control ? pointer(control + 0x140) : 0;
     std::int16_t tile[2]{};
     float world[3]{};
+    why = !control ? "no control" : !scene ? "no scene node" : "no tile or world place";
     if (!scene || !read(scene + 0x9c + 40, tile) || !read(control + 0x168, world)) return false;
     const auto physics = pointer(scene + 0x2d0), sync = pointer(components + 0x1a0);
+    why = !physics ? "no physics body" : !sync ? "no transform sync" : "the transform sync is someone else's";
     if (!physics || !sync || pointer(sync + 8) != actor) return false;
-    body = {{sync + 0x98 + 28, physics + 0x90}, physics + 0x60, sync + 0x98 + 12, {tile[0] * 1000.f, tile[1] * 1000.f}};
+    why = "an object is no longer the game's";
+    const std::uintptr_t objects[3]{scene, physics, sync};
+    for (int i = 0; i < 3; ++i)
+        if (tabled[i].load() == 1 && !classTable(objects[i])) {
+            static std::atomic<int> told{0};
+            if (told.fetch_add(1) < 5) LOG("A character's body was not moved: its %s is no longer the game's (freed or replaced).",
+                                           i == 0 ? "scene node" : i == 1 ? "physics body" : "transform sync");
+            return false;
+        }
+    body = {{sync + 0x98 + 28, physics + 0x90}, physics + 0x60, sync + 0x98 + 12, {tile[0] * 1000.f, tile[1] * 1000.f}, scene + 0x9c + 28, scene + 0x9c + 12,
+            control + 0x168};
     for (const auto at : body.position) {
         float local[3]{};
+        why = at == body.position[0] ? "the transform sync is elsewhere" : "the physics body is elsewhere";
         if (!read(at, local) || !(std::abs(local[0] + body.tile[0] - world[0]) < 1.f) || !(std::abs(local[1] - world[1]) < 1.f) ||
             !(std::abs(local[2] + body.tile[1] - world[2]) < 1.f)) return false;
+    }
+    why = nullptr;
+    if (tabled[0].load() < 0) {
+        for (int i = 0; i < 3; ++i) tabled[i].store(classTable(objects[i]) ? 1 : 0);
+        LOG("A character's body: scene node %s, physics body %s, transform sync %s a class table, and each is checked for one before it is moved.",
+            tabled[0].load() ? "has" : "has no", tabled[1].load() ? "has" : "has no", tabled[2].load() ? "has" : "has no");
     }
     return true;
 }
 }
 
-bool moveCharacter(std::uintptr_t actor, const Vec3& position, float yaw) {
+bool moveCharacter(std::uintptr_t actor, const Vec3& position, float yaw, bool firm) {
+#ifndef FAPS_RELEASE
+    // Dev builds: [Debug] MoveNpcs=0 moves nobody (Advanced, Developer: AI hold), for bisecting the allocator crash.
+    {
+        static unsigned long long readAt = 0;
+        static bool allowed = true;
+        const auto now = GetTickCount64();
+        if (!readAt || now - readAt > 1000) {
+            readAt = now;
+            allowed = config::number(L"Debug", L"MoveNpcs", 1) != 0;
+        }
+        if (!allowed) {
+            static std::atomic<int> told{0};
+            if (told.fetch_add(1) < 5) DEV_LOG("[move] actor %llx not moved: NPC moves are off ([Debug] MoveNpcs=0).", static_cast<unsigned long long>(actor));
+            return false;
+        }
+    }
+#endif
     const auto* a = addresses();
     Body body{};
-    if (!a || actor == playerActor() || !actorAlive(actor) || !locateBody(actor, body) || !std::isfinite(yaw)) return false;
+    const char* why = "not a character here";
+    if (!a || actor == playerActor() || !actorAlive(actor) || !locateBody(actor, body, why) || !std::isfinite(yaw)) {
+        static std::atomic<int> told{0};
+        if (told.fetch_add(1) < 40) DEV_LOG("[move] actor %llx not moved: %s.", static_cast<unsigned long long>(actor), why ? why : "bad turn");
+        return false;
+    }
     const float local[3]{position[0] - body.tile[0], position[1], position[2] - body.tile[1]};
     for (const float v : local) if (!std::isfinite(v) || std::abs(v) > 4000.f) return false;
     const float c = std::cos(yaw), s = std::sin(yaw);
     const float half[4]{0.f, std::sin(yaw / 2), 0.f, std::cos(yaw / 2)};
     const float first[3]{c, 0.f, -s}, third[4]{s, s, 0.f, c};
-    return mem::write(body.position[0], local, sizeof local) && mem::write(body.position[1], local, sizeof local) &&
-           mem::write(body.columns, first, sizeof first) && mem::write(body.columns + 28, third, sizeof third) &&
-           mem::write(body.rotation, half, sizeof half);
+    bool moved = mem::write(body.position[0], local, sizeof local) && mem::write(body.position[1], local, sizeof local) &&
+                 mem::write(body.columns, first, sizeof first) && mem::write(body.columns + 28, third, sizeof third) &&
+                 mem::write(body.rotation, half, sizeof half);
+    // A long move is taken as a teleport, and the game brings the rest of the character along in its own time. A short
+    // one is not: the game puts the body back where its control and scene node still have them. So for a short move
+    // those two are moved as well, and every record of where they stand agrees.
+    if (moved && firm) {
+        const float world[3]{position[0], position[1], position[2]};
+        moved = mem::write(body.kept, world, sizeof world) && mem::write(body.drawn, local, sizeof local) && mem::write(body.drawnTurn, half, sizeof half);
+    }
+    static std::atomic<int> told{0};
+    if (told.fetch_add(1) < 60) DEV_LOG("[move] actor %llx moved to %.2f, %.2f, %.2f%s%s.", static_cast<unsigned long long>(actor), position[0], position[1], position[2],
+                                    firm ? " (a short move: control and scene node too)" : "", moved ? "" : " - a write failed");
+    return moved;
 }
 
 std::vector<Character> nearbyCharacters(float metres) {
@@ -348,13 +564,34 @@ std::vector<Character> nearbyCharacters(float metres) {
         Character other;
         other.actor = actor;
         other.distance = std::sqrt(squared);
-        if (!readIdentity(actor, other.key, other.id) || !human(other.id)) continue;
+        if (!readIdentity(actor, other.key, other.id) || !human(other.id) || child(other.id)) continue;
         const auto* named = playableName(other.key);
         other.name = named ? named : readable(other.id);
         found.push_back(std::move(other));
     }
     std::sort(found.begin() + 1, found.end(), [](const Character& a, const Character& b) { return a.distance < b.distance; });
     return found;
+}
+
+std::string whyNotNearby(std::uintptr_t actor, float metres) {
+    std::vector<std::uintptr_t> actors;
+    copyActors(actors);
+    if (std::find(actors.begin(), actors.end(), actor) == actors.end()) return "not in the game's list of actors";
+    if (!actorAlive(actor)) return "no longer alive to the game";
+    Placement place, self;
+    if (!readPlacement(actor, place)) return "their place cannot be read";
+    const auto player = playerActor();
+    if (player && readPlacement(player, self)) {
+        float squared = 0.f;
+        for (int i = 0; i < 3; ++i) squared += (place.position[i] - self.position[i]) * (place.position[i] - self.position[i]);
+        if (!(squared <= metres * metres)) return "farther than " + std::to_string(static_cast<int>(metres)) + " m";
+    }
+    std::uint32_t key = 0;
+    std::string id;
+    if (!readIdentity(actor, key, id)) return "who they are cannot be read";
+    if (!human(id)) return "not a person";
+    if (child(id)) return "a child";
+    return {};
 }
 
 std::uintptr_t drawnAs(std::uintptr_t actor) {
@@ -385,6 +622,43 @@ std::uintptr_t actorOfModel(std::uintptr_t model) {
     return actor && actorAlive(actor) ? actor : 0;
 }
 
+std::uintptr_t transformSyncOf(std::uintptr_t actor) {
+    const auto components = actor ? pointer(actor + 0x68) : 0;
+    const auto sync = components ? pointer(components + 0x1a0) : 0;
+    // The component knows its actor.
+    return sync && pointer(sync + 8) == actor ? sync : 0;
+}
+
+std::uintptr_t gimmickOf(std::uintptr_t actor) {
+    const auto components = actor ? pointer(actor + 0x68) : 0;
+    return components ? pointer(components + 0x30) : 0;
+}
+
+std::vector<std::uintptr_t> itemsOf(std::uintptr_t owner) {
+    std::vector<std::uintptr_t> found;
+    Placement self;
+    if (!owner || !readPlacement(owner, self)) return found;
+    std::vector<std::uintptr_t> actors;
+    copyActors(actors);
+    for (const auto actor : actors) {
+        std::uint32_t key = 0;
+        std::string id;
+        if (actor == owner || !readIdentity(actor, key, id) || id.rfind("Object_Gimmick", 0) != 0) continue;
+        const auto gimmick = gimmickOf(actor), sync = transformSyncOf(actor);
+        struct { float scale[3], turn[4], place[3]; } world{};
+        float local[3]{};
+        if (!gimmick || !sync || !read(gimmick + 0x94, world) || !read(sync + 0xb4, local)) continue;
+        // Carried: its own place is a small offset (against its carrier), not a place in the world. Its gimmick's world
+        // place is where it was made - where the world was loaded - so near is all that can be asked of it.
+        const bool attached = std::abs(local[0]) < 3.f && std::abs(local[2]) < 3.f && local[1] > -1.f && local[1] < 3.f &&
+                              std::abs(local[0]) + std::abs(local[1]) + std::abs(local[2]) > .01f;
+        float squared = 0.f;
+        for (int i = 0; i < 3; ++i) squared += (world.place[i] - self.position[i]) * (world.place[i] - self.position[i]);
+        if (attached && squared < 15.f * 15.f) found.push_back(actor);
+    }
+    return found;
+}
+
 void holdCharacter(std::uintptr_t actor, bool held) {
     if (!actor) return;
     std::lock_guard lock(holdLock);
@@ -399,14 +673,66 @@ void releaseHolds() {
     for (auto& [actor, hold] : holds) hold.wanted = false;
 }
 
+// Dev builds: which AI events hold an NPC, beside the wait the Interact menu sends ([Debug] HoldWith in Settings.ini:
+// wait, focus, dialog, attract, sequencer, navpause, talktree or all), and whether the hold is sent again now and then
+// ([Debug] HoldRenewMs, 0 for never). For finding what keeps a camp NPC's job from moving them under a pose.
+struct HoldEvent { std::size_t start, end; bool idsAtZero; };
+// The two settings, read again at most once a second (they change from the Advanced panel while a scene plays).
+std::wstring holdWith = L"wait";
+int holdRenewMs = 0;
+void readHoldSettings() {
+    static unsigned long long readAt = 0;
+    const auto now = GetTickCount64();
+    if (readAt && now - readAt < 1000) return;
+    readAt = now;
+    holdWith = config::text(L"Debug", L"HoldWith", L"wait");
+    holdRenewMs = config::number(L"Debug", L"HoldRenewMs", 0);
+}
+std::vector<HoldEvent> extraHoldEvents() {
+    const auto& with = holdWith;
+    std::vector<HoldEvent> extra;
+    const auto use = [&](const wchar_t* name, std::size_t start, std::size_t end, bool atZero) {
+        if (with == name || with == L"all") extra.push_back({start, end, atZero});
+    };
+    use(L"focus", 0, 1, false);
+    use(L"dialog", 2, 3, false);
+    use(L"attract", 4, 5, false);
+    use(L"sequencer", 6, 7, true);
+    use(L"navpause", 8, 9, false);
+    use(L"talktree", 10, 11, false);
+    return extra;
+}
+
 void tickHolds() {
     const auto* a = addresses();
     if (!a) return;
+    static bool listed = false;
+    if (!listed && a->buildAiEvent) {
+        listed = true;
+        std::string found;
+        for (std::size_t k = 0; k < Addresses::aiEventCount; ++k) {
+            char item[160];
+            if (!a->aiEvents[k]) std::snprintf(item, sizeof item, " %s (not found);", Addresses::aiEventNames[k]);
+            else {
+                const auto* w = reinterpret_cast<const std::uint32_t*>(a->base + a->aiEvents[k]);
+                std::snprintf(item, sizeof item, " %s %08x %08x %08x;", Addresses::aiEventNames[k], w[0], w[1], w[2]);
+            }
+            found += item;
+        }
+        DEV_LOG("[hold] AI events:%s", found.c_str());
+    }
+    const auto now = GetTickCount64();
+    readHoldSettings();
+    const int renew = holdRenewMs;
     std::vector<std::pair<std::uintptr_t, bool>> due;
     {
         std::lock_guard lock(holdLock);
         for (auto it = holds.begin(); it != holds.end();) {
-            if (it->second.wanted != it->second.sent) due.emplace_back(it->first, it->second.wanted);
+            const bool again = it->second.wanted && it->second.sent && renew > 0 && now - it->second.sentAt >= static_cast<unsigned long long>(renew);
+            if (it->second.wanted != it->second.sent || again) {
+                due.emplace_back(it->first, it->second.wanted);
+                it->second.sentAt = now;
+            }
             it->second.sent = it->second.wanted;
             if (!it->second.wanted) it = holds.erase(it);
             else ++it;
@@ -423,8 +749,46 @@ void tickHolds() {
     copyActors(actors);
     for (const auto& [actor, held] : due) {
         if (!player || actor == player || std::find(actors.begin(), actors.end(), actor) == actors.end() || !actorAlive(actor)) continue;
-        const bool ok = sendEvent(actor, player, held ? a->waitStart : a->waitEnd, *a);
-        LOG("%s a character%s.", held ? "Held" : "Let go of", ok ? "" : ", but their AI did not take it");
+        static EventTrace trace;
+        trace.handler = 0;
+        Fault fault;
+        bool ok = sendEvent(actor, player, held ? a->waitStart : a->waitEnd, *a, &trace, fault);
+        reportFault(holdRoute, fault);
+        const auto extra = extraHoldEvents();
+        std::string also;
+        for (const auto& e : extra) {
+            const auto record = a->aiEvents[held ? e.start : e.end];
+            Fault extraFault;
+            const bool sent = record && sendEvent(actor, player, record, *a, nullptr, extraFault, e.idsAtZero);
+            reportFault(holdRoute, extraFault);
+            also += std::string(" ") + Addresses::aiEventNames[held ? e.start : e.end] + (sent ? "" : " (not sent)");
+        }
+        static std::unordered_map<std::uintptr_t, int> told;
+        if (told[actor]++ < 3)
+            LOG("%s a character%s%s%s.", held ? "Held" : "Let go of", ok ? "" : ", but their AI did not take it", also.empty() ? "" : ", also", also.c_str());
+        static int traced = 0;
+        if (ok && trace.handler && traced < 6) {
+            ++traced;
+            // How far the game wrote, and what each 8 bytes of that is: a pointer back into the result or onto this
+            // thread's stack would mean the game keeps hold of it.
+            std::size_t extent = 0;
+            for (std::size_t i = 0; i < sizeof trace.result; ++i) if (trace.result[i] != 0xcd) extent = i + 1;
+            const auto* tib = reinterpret_cast<const NT_TIB*>(NtCurrentTeb());
+            const auto low = reinterpret_cast<std::uintptr_t>(tib->StackLimit), high = reinterpret_cast<std::uintptr_t>(tib->StackBase);
+            std::string words;
+            for (std::size_t at = 0; at < extent && at < 0x80; at += 8) {
+                std::uint64_t v = 0;
+                std::memcpy(&v, trace.result + at, 8);
+                const char* kind = v == 0xcdcdcdcdcdcdcdcdull ? "untouched" : !v ? "zero"
+                    : v >= trace.resultAt && v < trace.resultAt + sizeof trace.result ? "INTO THE RESULT"
+                    : v >= low && v < high ? "ONTO THIS STACK" : v >= a->base && v < a->base + 0x10000000 ? "game image" : "other";
+                char item[96];
+                std::snprintf(item, sizeof item, " +%02zx=%016llx(%s)", at, static_cast<unsigned long long>(v), kind);
+                words += item;
+            }
+            DEV_LOG("[aievent] %s: handler game+%llx wrote %zu bytes of the result:%s", held ? "hold" : "let go",
+                static_cast<unsigned long long>(trace.handler), extent, words.c_str());
+        }
     }
 }
 
@@ -434,8 +798,33 @@ bool showPart(std::uintptr_t actor, const std::string& part, bool visible, bool*
     const auto control = controlOf(actor);
     const auto renderer = control ? pointer(control + 0x130) : 0;
     std::uint32_t key = 0;
-    if (!renderer || !internName(*a, part.c_str(), &key)) return false;
-    return changePart(*a, renderer, key, visible, was);
+    if (!renderer || !lookUpName(*a, part.c_str(), &key)) return false;
+    return switchPart(*a, renderer, key, visible, was);
+}
+
+std::uint32_t partKey(const std::string& part) {
+    const auto* a = addresses();
+    std::uint32_t key = 0;
+    if (!a || !a->intern || part.empty() || part.size() > 60 || !lookUpName(*a, part.c_str(), &key)) return 0;
+    return key;
+}
+
+bool ownPartChange() { return switching; }
+
+std::string partTrouble(std::uintptr_t actor, const std::string& part, bool visible) {
+    const auto* a = addresses();
+    if (!a || !a->partSet) return "the game's part switch was not found";
+    if (routeBroken[partRoute].load() || routeBroken[nameRoute].load()) return "the game faulted in its part switch earlier this session (see FAPS.log)";
+    if (part.empty() || part.size() > 60) return "no part name";
+    if (!actorAlive(actor)) return actor == playerActor() ? "the player is not a character here" : "the character is gone";
+    const auto control = controlOf(actor);
+    const auto renderer = control ? pointer(control + 0x130) : 0;
+    if (!renderer) return "the character has no look to change";
+    std::uint32_t key = 0;
+    if (!lookUpName(*a, part.c_str(), &key)) return "the game does not know that part's name";
+    bool before = false;
+    if (!switchPart(*a, renderer, key, visible, &before)) return actor == playerActor() ? "the game refused the change on the player" : "the game refused the change";
+    return "it went through when tried again";
 }
 
 }

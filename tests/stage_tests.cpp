@@ -2,6 +2,18 @@
 // way. stage_tests.exe <game folder> <animation>
 #include "pretend_game.h"
 
+// A clock that moves on the same step every frame, for checks that judge frame-to-frame movement: on the real clock, a
+// busy machine's uneven frames read as jerks the scene never made.
+double steadyNow = 0.;
+double steadyClock() { return steadyNow; }
+void startSteadyClock() {
+    LARGE_INTEGER count, frequency;
+    QueryPerformanceCounter(&count);
+    QueryPerformanceFrequency(&frequency);
+    steadyNow = double(count.QuadPart) / double(frequency.QuadPart);
+    stage::setClockForTests(&steadyClock);
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc < 3) return 2;
     const auto index = archive::scan(argv[1], {".pab"}, [](std::string_view path) {
@@ -16,6 +28,43 @@ int wmain(int argc, wchar_t** argv) {
     check(woman && man, "the game's skeletons read");
     const auto file = importMotion(argv[2]);
     if (file.motions.empty() || !woman || !man) { std::printf("%s\n", file.error.c_str()); return 1; }
+
+    // The game's own clips, in each header the game uses: Kliff's mostly name no skeleton (their folder does), some
+    // have no description either, and Damiane's name theirs. Each imports and moves.
+    {
+        const std::pair<const char*, bool> clips[]{
+            {"character/motion/1_pc/1_phm/01_npc/cd_ss00053_16_dancemusic_00_4act_phm_end_00.paa", true},
+            {"character/motion/1_pc/1_phm/cd_phm_lk_sanimal_move_wallup90to150_150_150cm_walkfast_l_end_00.paa", true},
+            {"character/motion/1_pc/1_phm/02_mission/cd_seq_10_demenissrecover_pom_loop_00.paa", true},
+            {"character/motion/1_pc/2_phw/01_npc/cd_ss00053_16_dancemusic_00_4act_phw_end_00.paa", false},
+        };
+        const auto paa = archive::scan(argv[1], {".paa"}, [&](std::string_view path) {
+            for (const auto& [clip, male] : clips) if (path == clip) return true;
+            return false;
+        });
+        int imported = 0;
+        for (const auto& [clip, male] : clips) {
+            const auto found = paa.find(clip);
+            if (found == paa.end()) {
+                std::printf("  game clip missing: %s\n", clip);
+                continue;
+            }
+            const auto bytes = archive::read(found->second);
+            std::string error;
+            const auto motion = importGameClip("clip", bytes, *(male ? man : woman)->rig, error);
+            bool moves = false;
+            if (motion && motion->frames > 1)
+                for (std::size_t i = 0; i < motion->columns && !moves; ++i) {
+                    const auto& a = motion->turns[i];
+                    const auto& b = motion->turns[(motion->frames - 1) * motion->columns + i];
+                    moves = std::abs(a[0] - b[0]) + std::abs(a[1] - b[1]) + std::abs(a[2] - b[2]) + std::abs(a[3] - b[3]) > .01f;
+                }
+            std::printf("  game clip %s: %s, %u frames%s\n", std::strrchr(clip, '/') + 1, motion ? "imported" : error.c_str(),
+                        motion ? motion->frames : 0u, moves ? ", moving" : "");
+            if (motion && moves) ++imported;
+        }
+        check(imported == 4, "the game's clips import, with their skeleton named or not");
+    }
 
     // Two characters animated in one space: the second faces the first, close enough that the first's palm rests on
     // the second's chest at the start.
@@ -176,8 +225,175 @@ int wmain(int argc, wchar_t** argv) {
         stage::close();
         stage::tick();
         check(!people[1].pose && !people[2].pose && !people[2].held && undone > undoneBefore && !sounding, "closing gives everyone back");
-        check(length(v(people[2].place.position) - v(home)) < 1e-3f, "the partner goes back to where they stood");
+        check(length(v(people[2].place.position) - v(home)) > .05f, "the partner is let go where they stand, not moved back");
         check(!stage::status().open, "closing ends the scene");
+    }
+    // Two characters swapping roles mid-scene come as two changes, one after the other: the one the first hands over is
+    // still watched, held and posed after the second, and both play their new parts. (Let go by the second, they were
+    // never drawn for the scene again and it waited for them, posing no one.)
+    {
+        people.clear();
+        people[1] = {{{100, 20, -50}, {1, 1, 1}, yawed(.7f)}, man, build(*man->rig, 1, 1, 1)};
+        people[2] = {{{102, 20, -50}, {1, 1, 1}, yawed(-.7f)}, woman, build(*woman->rig, 1, 1, 1)};
+        std::vector<stage::Cast> cast(2);
+        cast[0].actor = 1;
+        cast[1].actor = 2;
+        stage::open(std::make_shared<const Pack>(pack), std::make_shared<const std::filesystem::path>(folder), cast);
+        stage::play();
+        for (int i = 0; i < 40; ++i) {
+            Sleep(12);
+            stage::tick();
+        }
+        check(people[1].pose && people[2].pose, "both characters are posed before the swap");
+        stage::Cast first, second;
+        first.actor = 2;
+        second.actor = 1;
+        stage::setCast(0, first);
+        stage::setCast(1, second);
+        people[1].pose.reset();
+        people[2].pose.reset();
+        for (int i = 0; i < 60; ++i) {
+            Sleep(12);
+            stage::tick();
+        }
+        check(people[1].watched && people[2].watched, "characters who swap roles are both still watched");
+        check(people[1].pose && people[2].pose, "characters who swap roles both play their new parts");
+        stage::close();
+        stage::tick();
+    }
+    // The game can take a character moved to their mark back where it had them (moved home by a scene that just
+    // ended, and out again within seconds): they are moved again, and stay.
+    {
+        people.clear();
+        people[1] = {{{100, 20, -50}, {1, 1, 1}, yawed(.7f)}, man, build(*man->rig, 1, 1, 1)};
+        people[2] = {{{106, 20, -50}, {1, 1, 1}, yawed(-.7f)}, woman, build(*woman->rig, 1, 1, 1)};
+        const Vec3 home = people[2].place.position;
+        std::vector<stage::Cast> cast(2);
+        cast[0].actor = 1;
+        cast[1].actor = 2;
+        stage::open(std::make_shared<const Pack>(pack), std::make_shared<const std::filesystem::path>(folder), cast);
+        stage::play();
+        for (int i = 0; i < 20 && people[2].moves == 0; ++i) {
+            Sleep(12);
+            stage::tick();
+        }
+        const Vec3 mark = people[2].place.position;
+        people[2].place.position = home;  // the game puts her back
+        for (int i = 0; i < 90; ++i) {
+            Sleep(12);
+            stage::tick();
+        }
+        const float dx = people[2].place.position[0] - mark[0], dz = people[2].place.position[2] - mark[2];
+        check(people[2].moves >= 2 && std::sqrt(dx * dx + dz * dz) < .5f, "a character the game takes off their mark is moved back onto it");
+        stage::close();
+        stage::tick();
+    }
+    // A far move the game carries out late: the scene's clock holds its first moment until the partner is drawn on
+    // their mark, so both start together, and then runs.
+    {
+        people.clear();
+        people[1] = {{{100, 20, -50}, {1, 1, 1}, yawed(.7f)}, man, build(*man->rig, 1, 1, 1)};
+        people[2] = {{{130, 20, -50}, {1, 1, 1}, yawed(-.7f)}, woman, build(*woman->rig, 1, 1, 1)};
+        moveDelay = 1200;
+        std::vector<stage::Cast> cast(2);
+        cast[0].actor = 1;
+        cast[1].actor = 2;
+        stage::open(std::make_shared<const Pack>(pack), std::make_shared<const std::filesystem::path>(folder), cast);
+        stage::play();
+        const auto started = GetTickCount64();
+        while (GetTickCount64() - started < 700) {
+            Sleep(12);
+            stage::tick();
+        }
+        const double held = stage::status().time;
+        while (GetTickCount64() - started < 2600) {
+            Sleep(12);
+            stage::tick();
+        }
+        const double ran = stage::status().time;
+        moveDelay = 0;
+        std::printf("a late move: the clock at %.2f s while she was on her way, %.2f s once she was there\n", held, ran);
+        check(held < .05 && ran > .5, "the scene waits for a partner the game moves late, then plays");
+        stage::close();
+        stage::tick();
+    }
+    // Started again a moment after the last scene, a partner can stand under a metre from their new mark. The game puts
+    // a short move back unless every record of their place moves with it: the move is made firm, and they get there.
+    {
+        people.clear();
+        people[1] = {{{100, 20, -50}, {1, 1, 1}, yawed(.7f)}, man, build(*man->rig, 1, 1, 1)};
+        people[2] = {{{130, 20, -50}, {1, 1, 1}, yawed(-.7f)}, woman, build(*woman->rig, 1, 1, 1)};
+        std::vector<stage::Cast> cast(2);
+        cast[0].actor = 1;
+        cast[1].actor = 2;
+        stage::open(std::make_shared<const Pack>(pack), std::make_shared<const std::filesystem::path>(folder), cast);
+        stage::play();
+        for (int i = 0; i < 20 && people[2].moves == 0; ++i) {
+            Sleep(12);
+            stage::tick();
+        }
+        const Vec3 mark = people[2].place.position;
+        stage::close();
+        stage::tick();
+        people[2].place.position = {mark[0] + .65f, mark[1], mark[2] + .65f};
+        people[2].moves = people[2].firmMoves = 0;
+        shortMovesPutBack = true;
+        stage::open(std::make_shared<const Pack>(pack), std::make_shared<const std::filesystem::path>(folder), cast);
+        stage::play();
+        const auto started = GetTickCount64();
+        while (GetTickCount64() - started < 1500) {
+            Sleep(12);
+            stage::tick();
+        }
+        shortMovesPutBack = false;
+        const float dx = people[2].place.position[0] - mark[0], dz = people[2].place.position[2] - mark[2];
+        std::printf("a short move: %d moves, %d firm, %.2f m from the mark, the clock at %.2f s\n", people[2].moves, people[2].firmMoves,
+                    std::sqrt(dx * dx + dz * dz), stage::status().time);
+        check(people[2].firmMoves >= 1 && std::sqrt(dx * dx + dz * dz) < .1f && stage::status().time > .5,
+              "a partner under a metre from their mark is moved there firmly, and the scene plays");
+        stage::close();
+        stage::tick();
+    }
+    // Never a child: a body too small to be an adult's is left out of the scene, however it was chosen - not posed, not
+    // held - while the adult in it plays on.
+    {
+        people.clear();
+        people[1] = {{{100, 20, -50}, {1, 1, 1}, yawed(.7f)}, man, build(*man->rig, 1, 1, 1)};
+        people[2] = {{{102, 20, -50}, {1, 1, 1}, yawed(-.7f)}, woman, build(*woman->rig, .6f, .6f, .7f)};
+        std::vector<stage::Cast> cast(2);
+        cast[0].actor = 1;
+        cast[1].actor = 2;
+        stage::open(std::make_shared<const Pack>(pack), std::make_shared<const std::filesystem::path>(folder), cast);
+        stage::play();
+        for (int i = 0; i < 40; ++i) {
+            Sleep(12);
+            stage::tick();
+        }
+        check(people[1].pose != nullptr, "the adult plays with a child-sized body cast beside them");
+        check(!people[2].pose, "a child-sized body is never posed");
+        check(!people[2].held, "a child-sized body is never held");
+        stage::close();
+        stage::tick();
+    }
+    // A smaller people's adult (a goblin, a dwarf) is not a child: only a human's size says anything, and other
+    // peoples' children are known by their ids.
+    {
+        people.clear();
+        people[1] = {{{100, 20, -50}, {1, 1, 1}, yawed(.7f)}, man, build(*man->rig, 1, 1, 1)};
+        people[2] = {{{102, 20, -50}, {1, 1, 1}, yawed(-.7f)}, woman, build(*woman->rig, .6f, .6f, .7f)};
+        std::vector<stage::Cast> cast(2);
+        cast[0].actor = 1;
+        cast[1].actor = 2;
+        cast[1].id = "NHM_Goblin_Scout_12";
+        stage::open(std::make_shared<const Pack>(pack), std::make_shared<const std::filesystem::path>(folder), cast);
+        stage::play();
+        for (int i = 0; i < 40; ++i) {
+            Sleep(12);
+            stage::tick();
+        }
+        check(people[2].pose != nullptr, "a goblin-sized adult of a smaller people is posed");
+        stage::close();
+        stage::tick();
     }
     std::printf("Worst: stands %.0f mm off the mark, faces %.1f deg off, palm %.0f mm from the chest's surface\n", worstStand * 1000, worstFacing, worstGap * 1000);
     check(worstStand < .12f, "the lead plays where they stand");
@@ -298,6 +514,9 @@ int wmain(int argc, wchar_t** argv) {
         std::vector<stage::Cast> cast(2);
         cast[0].actor = 1;
         cast[1].actor = 2;
+        // FAPS_REAL_CLOCK=1 plays it on the real clock, as the game does.
+        const bool steady = !std::getenv("FAPS_REAL_CLOCK");
+        if (steady) startSteadyClock();
         stage::open(std::make_shared<const Pack>(played), std::make_shared<const std::filesystem::path>(dir), cast);
         stage::play();
         static const struct { int who; int slot; const char* name; } parts[]{
@@ -311,8 +530,19 @@ int wmain(int argc, wchar_t** argv) {
         int seen = 0;
         float worst = 0.f;
         int leaps = 0;
-        for (int i = 0; i < 2000 && !stage::status().finished; ++i) {
+        stage::tick();
+        const int undoneAtStart = undone;
+        // FAPS_NEXT_EVERY=seconds presses Next that often, so a pack of looping stages is played through, every stage
+        // going round a few times.
+        const double nextEvery = std::getenv("FAPS_NEXT_EVERY") ? std::atof(std::getenv("FAPS_NEXT_EVERY")) : 0.;
+        auto nextAt = GetTickCount64() + static_cast<ULONGLONG>(nextEvery * 1000.);
+        for (int i = 0; i < (nextEvery > 0. ? 20000 : 2000) && !stage::status().finished; ++i) {
             Sleep(5);
+            if (steady) steadyNow += 1. / 150.;
+            if (nextEvery > 0. && GetTickCount64() >= nextAt) {
+                stage::trigger();
+                nextAt = GetTickCount64() + static_cast<ULONGLONG>(nextEvery * 1000.);
+            }
             stage::tick();
             if (!people[1].pose || !people[2].pose) continue;
             const double t = stage::status().time;
@@ -323,7 +553,7 @@ int wmain(int argc, wchar_t** argv) {
                     if (seen >= 2 && t > .1) {
                         const float jerk = length(moved - velocity[k]);
                         worst = (std::max)(worst, jerk);
-                        if (jerk > (std::getenv("FAPS_JERK") ? std::atof(std::getenv("FAPS_JERK")) : .025) && leaps++ < 40)
+                        if (jerk > (std::getenv("FAPS_JERK") ? std::atof(std::getenv("FAPS_JERK")) : .025) && leaps++ < (std::getenv("FAPS_JERK_LINES") ? std::atoi(std::getenv("FAPS_JERK_LINES")) : 40))
                             std::printf("  jerk at %.3f s: %s moved %.0f mm, %.0f mm unlike the frame before\n", t, parts[k].name,
                                         length(moved) * 1000.f, jerk * 1000.f);
                     }
@@ -335,6 +565,9 @@ int wmain(int argc, wchar_t** argv) {
         }
         std::printf("pack %s: largest jerk of any part between frames %.0f mm, %d over 25 mm\n", played.name.c_str(), worst * 1000.f, leaps);
         check(leaps == 0, "a pack plays without jerks");
+        if (steady) stage::setClockForTests(nullptr);
+        // What the scene changed (the outfit, weapons) is put back as it reaches its end, not only once it is stopped.
+        check(stage::status().finished && undone > undoneAtStart, "a scene that reaches its end puts back what it changed");
         stage::close();
         stage::tick();
     }

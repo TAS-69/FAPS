@@ -1,37 +1,56 @@
-# F.A.P.S 1.0.1 - upload notes
+# F.A.P.S 1.0.2 - upload notes
 
 A preparation guide, not part of the mod. Nothing has been uploaded anywhere automatically.
 
-## 1.0.1: what to do on Nexus
+## 1.0.2: what to do on Nexus
 
-1.0.1 is a fix release on top of 1.0.0. The page itself stays as it is, apart from the description (below).
+1.0.2 is a feature release: Skyrim animations, MikuMikuDance with its faces, song and camera, placed camera shots,
+carried objects, screen effects and SDK 3, plus the fixes from a long round of testing.
 
-1. **Files > Upload**: `build\FAPS-1.0.1.zip` as a **Main file**, version **1.0.1**, with the same file description as
-   1.0.0 (below). Archive the 1.0.0 main file, or keep it under Old versions.
-2. Upload `build\FAPS-SDK-1.0.1.zip` as an **Optional file**, version **1.0.1**. The SDK itself has not changed; this
-   keeps the numbers together. Archive the 1.0.0 SDK file.
-3. Set the mod version to **1.0.1**.
-4. Paste `Nexus Description.bbcode.txt` again: it now says 60 m where it said 25 m, and how the menu holds the game's
-   input.
-5. **Changelog** for 1.0.1 (Nexus's changelog field takes one line per entry):
+1. **Files > Upload**: `build\FAPS-1.0.2.zip` as a **Main file**, version **1.0.2**, with the file description below.
+   Archive the 1.0.1 main file, or keep it under Old versions.
+2. Upload `build\FAPS-SDK-1.0.2.zip` as an **Optional file**, version **1.0.2** (SDK 3: the camera, carried objects and
+   screen effects, and a fourth example). Archive the 1.0.1 SDK file.
+3. Set the mod version to **1.0.2**.
+4. Paste `Nexus Description.bbcode.txt` in place of the whole description. It is the live page as it stood on
+   2026-12-06 (the Nexus-hosted banner, the boxed note, the Discord paragraph, your install wording, the shorter
+   licence ending) with 1.0.2 added: a **New in 1.0.2** list, MMD and Skyrim in the boxed note and in "does NOT
+   include" (the live page still said MMD is not played), the Studio's new lanes, a **No numpad?** section under
+   Keys, a line for when DMM lists F.A.P.S more than once, SDK 3 with four examples, and the known limits (the rare
+   crash included). 13,006 characters, every tag closed.
+5. Replace the **Summary** (below) and add the eight new images (below).
+6. **Changelog** for 1.0.2 (Nexus's changelog field takes one line per entry):
 
-   > Playing as Damiane or Oongka works: the character list was empty (or had Kliff as the player) and scenes waited for someone forever. F.A.P.S now asks the game who is actually being played.
-   > The player in the character list says who you are playing, e.g. Player (Damiane). Kliff, Damiane and Oongka as NPCs are listed by name.
-   > The character lists reach 60 m instead of 25 m, so the whole camp turns up. Settings > List characters within sets how far (10 to 200 m).
-   > While F.A.P.S is open the game gets no keys, mouse or controller, so reaching for a window no longer spins the camera. Settings > Block game input while F.A.P.S is open turns it off.
-   > The Play button under a scene's name in the main window works again (it was quietly pressing a different Play button).
+   > Skyrim animations: import Skyrim SE HKX clips, and SexLab, OStim and SexLab P+ scenes from the packs you already have. Each actor is a character and each stage loops until Next.
+   > MikuMikuDance: VMD dances and VPD poses, with lip sync, blinks and smiles on the face lane, the dance's song kept in time, and its camera on a Camera lane.
+   > Placed camera shots: cameras that stand still, follow someone or keep a face in view, cut or glide in, and give the view back the moment you move.
+   > Carried objects: a sword from the hip to a hand, a shield off the back, or a weapon handed to someone else.
+   > Screen effects: fades, flashes, tints, colour, blur, focus, vignette and film bars, in SDR and HDR (Settings > Screen effects turns them off).
+   > Play window: imports sorted by kind (FBX, GLB, MMD, Skyrim HKX, SexLab...), each list folding away.
+   > Parts know whose they are: a woman's part goes to a woman nearby, and Plays in the Body panel says which parts a character takes.
+   > A partner moved from far off now arrives before the scene starts, and short moves to a mark hold.
+   > A scene that was playing when the game crashed has its changes (outfits included) put back the next time you load in.
+   > Weapons and gear no longer flash on for a moment while a scene hides them.
+   > Children are never cast, whoever is standing nearby.
+   > Show outfit now brings back what Hide outfit took, and an MMD camera keeps filming after its dancer stops.
+   > A fault inside the game's own part switch or AI hold is now written to FAPS.log, and F.A.P.S stops using that call for the session.
+   > Blender Rigify exports import, deform bones only or the full rig.
+   > SDK 3: the camera (rigs of your own, cuts to a pack's shots), carried objects and screen effects for other mods.
 
-6. Reply to the comment that reported the two bugs, once the file is up.
+7. Reply to Lockheart23's no-numpad question with `Nexus reply - no numpad.txt` (it works on 1.0.1 too).
+8. Reply to nsfwseeker77's Mixamo question (06 Dec, 7:59 PM) with `Nexus reply - Mixamo rigs.txt`. Its answers were
+   checked against the importer's own name matching (mixamorig:LeftArm, Arm.L and mixamorig2:LeftArm are read;
+   LeftArm.L, with the side said twice, and mixamorig2_LeftArm are not).
 
 ## Files
 
 | File | Nexus category | Who needs it |
 | --- | --- | --- |
-| `build\FAPS-1.0.1.zip` | **Main files** | Everyone. It is the whole mod: `FAPS.asi`, `FAPS.ini`, README, CHANGELOG, LICENSE, the SDK (`SDK\include\faps.h`, three examples, its README) and every third-party notice |
-| `build\FAPS-SDK-1.0.1.zip` | **Optional files** | Mod authors only. `faps.h`, the three examples, a README and the 0BSD licence. Not a mod: no `mod.json`, nothing to install, and players do not need it |
+| `build\FAPS-1.0.2.zip` | **Main files** | Everyone. It is the whole mod: `FAPS.asi`, `FAPS.ini`, README, CHANGELOG, LICENSE, the SDK (`SDK\include\faps.h`, four examples, its README) and every third-party notice |
+| `build\FAPS-SDK-1.0.2.zip` | **Optional files** | Mod authors only. `faps.h`, the four examples, a README and the 0BSD licence. Not a mod: no `mod.json`, nothing to install, and players do not need it |
 
-Use **1.0.1** as the file version for both, and as the mod version. The dev number (0.6.x) is never shown on Nexus.
-`python package.py --release` (or `build.cmd release`) writes both ZIPs.
+Use **1.0.2** as the file version for both, and as the mod version. The dev number (0.6.x) is never shown on Nexus.
+`build.cmd release` writes both ZIPs.
 
 Suggested file description for the main file:
 
@@ -40,7 +59,7 @@ Suggested file description for the main file:
 
 Suggested file description for the SDK:
 
-> For mod authors: the F.A.P.S SDK 2 (faps.h) and three example mods, plain C with nothing to link. This is NOT a mod
+> For mod authors: the F.A.P.S SDK 3 (faps.h) and four example mods, plain C with nothing to link. This is NOT a mod
 > and players do not need it; it is the same SDK as in the main download's SDK folder. Zero-Clause BSD.
 
 The source does not need a separate download: it is on GitHub (https://github.com/TAS-69/FAPS).
@@ -50,91 +69,52 @@ The source does not need a separate download: it is on GitHub (https://github.co
 - **Name**: F.A.P.S - Framework for Animation and Posing Systems
 - **Summary** (short description, 255 characters at most):
 
-  > A framework and tool for creators: play FBX/GLB/glTF animations on anyone, build multi-character scenes in an in-game
-  > Studio, holds that actually hold, and an SDK for mod authors. Adds no animations by itself.
+  > A framework and tool for creators: play FBX/GLB/glTF, MMD and Skyrim (SexLab/OStim) animations on anyone, build
+  > multi-character scenes with cameras and effects in an in-game Studio, holds that actually hold, and an SDK. Adds no
+  > animations by itself.
 
-- **Description**: paste `Nexus Description.bbcode.txt`. Its banner points at the GitHub copy
-  (`docs/assets/banner.jpg`), which works once the repository is pushed; or upload the banner to the page first and
-  swap in its Nexus image URL.
-- **Category**: Utilities (or Animation, if the game's Nexus has one).
-- **Tags**: animation, framework, tools, modders resource, posing.
-- **Disclosure tags** (as for Hex Appeal): **AI-Generated Content**, since much of the implementation was generated;
-  **AI Media** as well if the banner and logo art were generated. See the current
-  [tagging rules](https://help.nexusmods.com/article/28-file-submission-guidelines).
-- **Adult content**: the banner and the in-game logo show a suggestive, partly nude illustration, so mark the page as
-  adult content. F.A.P.S itself ships no adult animations; packs people share might have them.
+  (249 characters. The 1.0.1 one it replaces: "A framework and tool for creators: play FBX/GLB/glTF animations on
+  anyone, build multi-character scenes in an in-game Studio, holds that actually hold, and an SDK for mod authors. Adds
+  no animations by itself.")
+
+- **Description**: paste `Nexus Description.bbcode.txt`.
+- **Category**, **tags**, **disclosure tags** and **adult content**: as for 1.0.0 (Utilities; animation, framework,
+  tools, modders resource, posing; AI-Generated Content, and AI Media for the generated art; adult content for the
+  banner and logo).
 
 ## Images
 
-Upload in this order (the first is the page's main image):
+Keep the 1.0.0 images (banner first, then `docs\showcase\01` to `11`). Add the 1.0.2 cards after them, in this order:
 
-1. `docs\assets\banner.jpg`
-2. `docs\showcase\01-pose-animate-stage.jpg` - Pose, Animate, Stage Scenes
-3. `docs\showcase\02-cast-anyone.jpg` - Cast Anyone Nearby
-4. `docs\showcase\03-outfits.jpg` - Outfits, Part By Part
-5. `docs\showcase\04-body-fitting.jpg` - Every Body Fits
-6. `docs\showcase\05-studio.jpg` - The Studio
-7. `docs\showcase\06-holds.jpg` - Holds That Actually Hold
-8. `docs\showcase\07-fade-while-playing.jpg` - Out Of The Way
-9. `docs\showcase\08-free-camera.jpg` - Free Camera
-10. `docs\showcase\09-every-setting.jpg` - Every Setting, In Game
-11. `docs\showcase\10-other-mods.jpg` - Plays Nicely With Others
-12. `docs\showcase\11-sdk.jpg` - For Mod Authors
+1. `docs\showcase-1.0.2\01-skyrim-animations.jpg` - Skyrim Animations, Imported
+2. `docs\showcase-1.0.2\02-mmd-dances.jpg` - MikuMikuDance, Camera And All
+3. `docs\showcase-1.0.2\03-mmd-faces.jpg` - Faces That Sing Along
+4. `docs\showcase-1.0.2\04-placed-shots.jpg` - Placed Camera Shots
+5. `docs\showcase-1.0.2\05-carried-objects.jpg` - Swords Drawn, Shields Taken Up
+6. `docs\showcase-1.0.2\06-screen-effects.jpg` - Screen Effects
+7. `docs\showcase-1.0.2\07-sorted-by-kind.jpg` - Every Import, Sorted
+8. `docs\showcase-1.0.2\08-sdk.jpg` - For Mod Authors (SDK 3)
 
-The cards are drawn by `tools\showcase\make_cards.py` from in-game screenshots; run it again after replacing a screenshot.
+They are drawn by `python tools\showcase\make_cards.py --set 1.0.2` from the in-game captures in `docs\screens-1.0.2`
+(kept locally, not in git).
 
 ## Requirements to add on Nexus
 
-**Required**: [Definitive Mod Manager (DMM)](https://www.nexusmods.com/crimsondesert/mods/633), "for its ASI loader".
+Unchanged: **Required**: [Definitive Mod Manager (DMM)](https://www.nexusmods.com/crimsondesert/mods/633), "for its ASI
+loader". Two Reasons, Instant Surgery (and their remakes), Hex Appeal and Dusk and Dawn - Witching Hour stay optional.
 
-Do not mark Two Reasons, Instant Surgery (or their remakes), Hex Appeal or Dusk and Dawn - Witching Hour as
-requirements; they are optional and described as such on the page.
+## Licence, credits and permissions
 
-## Licence and credits text
-
-Only the description takes BBCode; these two are plain text.
-
-- `Nexus License.txt`: the licence, for the permissions / Author notes field. The part above "FULL LICENCE TEXTS" stands
-  on its own; below it are the 0BSD text and every third-party licence in full, read from the package's NOTICE files. If
-  the field is too short for all of it, stop at that line: the full texts are in the package anyway.
-- `Nexus Credits.txt`: the open-source code F.A.P.S uses or repurposes, for the File credits field. Mods visible in
-  screenshots are not credited: none of their assets are in F.A.P.S.
-
-## Permissions
-
-Use custom permissions / Author notes. F.A.P.S ships no game assets and no other creators' files, so the code settings can
-be permissive throughout:
-
-| Field | Setting |
-| --- | --- |
-| Other users' assets | All assets are mine, or openly licensed libraries whose notices are included |
-| Upload permission | Allowed |
-| Modification permission | Allowed |
-| Conversion permission | Allowed |
-| Asset use permission | Allowed |
-| Use in sold files | Allowed (0BSD) |
-| Use in files earning Donation Points | Allowed |
-
-Author notes:
-
-> My original F.A.P.S code, SDK and examples are released under the Zero-Clause BSD licence (0BSD). You may use, copy,
-> modify and redistribute them, including commercially, without asking me. Credit is welcome but is not a condition.
-> Please keep the notices of the included third-party libraries (MinHook, ufbx, cgltf, Dear ImGui, World Builder,
-> Trinity / Master Looter, ModActivator). F.A.P.S includes no game files, animations or other mods; packs people share
-> keep their own rights.
+Unchanged from 1.0.0: `Nexus License.txt` for the permissions / Author notes field, `Nexus Credits.txt` for the File
+credits field, and the same permissive settings (all allowed; 0BSD for my own code, notices kept for the libraries).
 
 ## Before publishing
 
-- [x] `build.cmd release` passed every test.
-- [x] FAPS-1.0.0.zip installed through DMM and checked in game (2026-12-04): the log says `FAPS 1.0.0.`, no frame
-      logging, a scene plays and fades the windows, settings changed in game land in `bin64\FAPS\Settings.ini` and come
-      out again when set back, the game closes cleanly.
-- [x] DMM shows FAPS 1.0.0 by TASx69 (mod.json), and `FAPS.asi`'s file properties say 1.0.0 and TASx69.
-- [x] GitHub repository and wiki pushed (2026-12-04); the description's links and banner load.
-- [x] 1.0.1: `build.cmd release` passed every test (2026-12-05).
-- [x] 1.0.1: FAPS.asi installed through DMM and checked in game (2026-12-05): the log says `FAPS 1.0.1.`; played as
-      Damiane at the camp with Kliff standing a kilometre away, the list said Player (Damiane) and Dancing Twerk played
-      on her; switching between Kliff and Damiane followed straight away; in Hernand the list reached people 59 m off;
-      with F.A.P.S open, sweeping the pointer over the game left the camera where it was.
-- [x] 1.0.1: GitHub repository and wiki pushed (2026-12-05).
-- [ ] After publishing: `python tools\version.py published` moves the release number on to 1.0.2 for next time.
+- [ ] 1.0.2: `build.cmd release` passes every test.
+- [ ] 1.0.2: FAPS.asi installed through DMM and checked in game: the log says `FAPS 1.0.2.` and has none of the
+      developer lines (`[move]`, `[hold]`, `[objects]`, `[outfit]`...); Advanced has no Developer sections; a scene plays,
+      the Studio's object block has no Physics box.
+- [ ] DMM shows FAPS 1.0.2 by TASx69, and `FAPS.asi`'s file properties say 1.0.2.
+- [ ] GitHub: commit, tag v1.0.2 and release (both zips attached), and push the wiki from `docs\wiki`
+      (`python tools\wiki_sync.py <wiki clone>`), so the description's links and the README's new cards load.
+- [ ] After publishing: `python tools\version.py published` moves the release number on to 1.0.3 for next time.

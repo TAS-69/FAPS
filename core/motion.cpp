@@ -1,8 +1,15 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>  // RegGetValueW: where Skyrim Special Edition is installed
+#pragma comment(lib, "advapi32.lib")
 #include "motion.h"
 
+#include "hkx.h"
+#include "mmd.h"
 #include "../vendor/ufbx/ufbx.h"
 #define CGLTF_IMPLEMENTATION
 #include "../vendor/cgltf/cgltf.h"
@@ -100,8 +107,25 @@ bool readBody(const Scene& scene, std::size_t hips, Body& body) {
     body.hips = hips;
     body.joint.fill(none);
     std::vector<bool> below(scene.joints.size());
-    for (const auto i : scene.ordered)
-        below[i] = i == hips || (scene.joints[i].parent != none && below[scene.joints[i].parent]);
+    const auto under = [&](std::size_t top) {
+        for (const auto i : scene.ordered)
+            below[i] = i == top || (scene.joints[i].parent != none && below[scene.joints[i].parent]);
+    };
+    under(hips);
+    // Some skeletons hang the spine beside the pelvis, both under a centre of mass (Skyrim's NPC COM): then the body is
+    // everything under that centre.
+    const auto trunk = [&] {
+        for (std::size_t i = 0; i < scene.joints.size(); ++i)
+            if (below[i] && i != hips) {
+                const int slot = slotOf(scene.joints[i].name);
+                if (slot == sSpine || slot == sSpine1 || slot == sSpine2 || slot == sNeck || slot == sHead) return true;
+            }
+        return false;
+    };
+    if (!trunk() && scene.joints[hips].parent != none) {
+        under(scene.joints[hips].parent);
+        if (!trunk()) under(hips);
+    }
     bool plain = false, third = false;
     for (std::size_t i = 0; i < scene.joints.size(); ++i) {
         if (!below[i]) continue;
@@ -110,17 +134,33 @@ bool readBody(const Scene& scene, std::size_t hips, Body& body) {
         third |= numbered == sSpine2;
     }
     const bool numberedSpine = third && !plain;
-    for (const auto i : scene.ordered) {
-        if (!below[i]) continue;
-        const int slot = i == hips ? int(sPelvis) : slotOf(scene.joints[i].name, numberedSpine);
-        if (slot < 0 || (slot == sPelvis && i != hips)) continue;
-        auto& held = body.joint[slot];
-        // The joint nearest the hips wins among equals: twist and end bones sit below.
-        if (held == none || scene.joints[i].priority > scene.joints[held].priority) held = i;
-    }
+    // A Rigify body: its deform bones alone (its controls are named like body parts too).
+    const bool rigify = rigifyDeform(scene.joints[hips].name);
+    const auto assign = [&] {
+        body.joint.fill(none);
+        for (const auto i : scene.ordered) {
+            if (!below[i] || (rigify && !rigifyDeform(scene.joints[i].name))) continue;
+            const int slot = i == hips ? int(sPelvis) : slotOf(scene.joints[i].name, numberedSpine);
+            if (slot < 0 || (slot == sPelvis && i != hips)) continue;
+            auto& held = body.joint[slot];
+            // The joint nearest the hips wins among equals: twist and end bones sit below.
+            if (held == none || scene.joints[i].priority > scene.joints[held].priority) held = i;
+        }
+    };
     const auto has = [&](int slot) { return body.joint[slot] != none; };
-    const bool legs = has(sLThigh) && has(sLCalf) && has(sRThigh) && has(sRCalf);
-    const bool arms = has(sLUpperArm) && has(sRUpperArm);
+    const auto limbs = [&] {
+        return std::pair{has(sLThigh) && has(sLCalf) && has(sRThigh) && has(sRCalf), has(sLUpperArm) && has(sRUpperArm)};
+    };
+    assign();
+    // Rigify's exports hang the limbs off its helper bones (ORG-, MCH-), beside the hips rather than under them: its
+    // body is as far up its armature as its arms and legs are.
+    if (rigify)
+        for (auto top = scene.joints[hips].parent; top != none; top = scene.joints[top].parent) {
+            if (const auto [l, a] = limbs(); l && a) break;
+            under(top);
+            assign();
+        }
+    const auto [legs, arms] = limbs();
     if (!legs && !arms) return false;
 
     auto left = XMVectorSet(1, 0, 0, 0);
@@ -173,6 +213,9 @@ std::vector<Body> findBodies(const Scene& scene) {
             nested = std::find(hips.begin(), hips.end(), p) != hips.end();
         if (!nested) hips.push_back(i);
     }
+    // In a Rigify export its "hips" control is a hips too: the deform bones are the body.
+    if (std::any_of(hips.begin(), hips.end(), [&](std::size_t i) { return rigifyDeform(scene.joints[i].name); }))
+        hips.erase(std::remove_if(hips.begin(), hips.end(), [&](std::size_t i) { return !rigifyDeform(scene.joints[i].name); }), hips.end());
     std::vector<Body> bodies;
     for (const auto i : hips) {
         Body body;
@@ -748,6 +791,205 @@ MotionFile loadGltf(const std::filesystem::path& path) {
     return file;
 }
 
+// ---- Skyrim (Havok) ---------------------------------------------------------------------
+
+// Skyrim measures in its own units, 1.42875 cm, with z up and characters facing +y; files here are y-up metres with
+// the body's left on +x. Both are right-handed, so the change is a turn: (x, y, z) -> (-x, z, y).
+constexpr float skyrimUnit = .0142875f;
+XMVECTOR skyrimPlace(const Vec3& p) { return XMVectorSet(-p[0] * skyrimUnit, p[2] * skyrimUnit, p[1] * skyrimUnit, 0); }
+XMVECTOR skyrimTurn(const Quat& q) { return XMVectorSet(-q[0], q[2], q[1], q[3]); }
+
+std::vector<unsigned char> readAll(const std::filesystem::path& path) {
+    std::ifstream in(longPath(path), std::ios::binary);
+    std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), {});
+    if (bytes.empty()) throw std::runtime_error("The file could not be opened.");
+    return bytes;
+}
+
+// Skyrim's skeleton for a clip: the one in the clip's own meshes\actors\<race> folder when it lies in one, else Skyrim
+// Special Edition's (XP32 Maximum Skeleton, as SexLab and OStim packs expect, is a loose file there).
+std::filesystem::path skyrimSkeleton(const std::filesystem::path& clip) {
+    std::error_code ignored;
+    const auto found = [&](const std::filesystem::path& candidate) { return std::filesystem::is_regular_file(candidate, ignored); };
+    const std::filesystem::path assets = L"character assets", file = L"skeleton.hkx";
+    for (auto folder = clip.parent_path(); !folder.empty(); folder = folder.parent_path()) {
+        for (const auto& candidate : {folder / assets / file, folder / L"actors" / L"character" / assets / file,
+                                      folder / L"meshes" / L"actors" / L"character" / assets / file})
+            if (found(candidate)) return candidate;
+        if (folder == folder.root_path()) break;
+    }
+    const auto inData = std::filesystem::path(L"Data") / L"meshes" / L"actors" / L"character" / assets / file;
+    for (const auto* key : {L"SOFTWARE\\WOW6432Node\\Bethesda Softworks\\Skyrim Special Edition", L"SOFTWARE\\Bethesda Softworks\\Skyrim Special Edition"}) {
+        wchar_t folder[1024]{};
+        DWORD size = sizeof folder;
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"installed path", RRF_RT_REG_SZ, nullptr, folder, &size) == ERROR_SUCCESS &&
+            found(std::filesystem::path(folder) / inData))
+            return std::filesystem::path(folder) / inData;
+    }
+    const auto steam = std::filesystem::path(L"C:/Program Files (x86)/Steam/steamapps/common/Skyrim Special Edition") / inData;
+    return found(steam) ? steam : std::filesystem::path();
+}
+
+// A Skyrim animation (.hkx) on Skyrim's skeleton, handed over as any file's skeleton: its bones keep their names
+// (NPC L UpperArm [LUar] and so on), in metres, y up.
+MotionFile loadHkx(const std::filesystem::path& path) {
+    // Skyrim keeps each race's animations under meshes\actors\<race>: anything but a character's is a creature's.
+    std::wstring race;
+    for (auto part = path.begin(); part != path.end(); ++part)
+        if (_wcsicmp(part->c_str(), L"actors") == 0 && std::next(part) != path.end()) race = std::next(part)->wstring();
+    if (!race.empty() && _wcsicmp(race.c_str(), L"character") != 0)
+        throw std::runtime_error("This is a creature's animation (" + std::filesystem::path(race).u8string() +
+                                 "). F.A.P.S plays animations made for people.");
+    const auto clip = hkx::readClip(readAll(path));
+    const auto where = skyrimSkeleton(path);
+    if (where.empty())
+        throw std::runtime_error("Skyrim's skeleton was not found. F.A.P.S reads Skyrim animations on Skyrim Special Edition's own "
+                                 "skeleton (character assets\\skeleton.hkx, XP32 Maximum Skeleton for SexLab and OStim packs): install "
+                                 "Skyrim Special Edition, or keep the animation in its pack's meshes\\actors\\character folder beside one.");
+    const auto skeletons = hkx::readSkeletons(readAll(where));
+    const hkx::Skeleton* skeleton = &skeletons.front();
+    for (const auto& s : skeletons)
+        if (!clip.skeleton.empty() && s.name == clip.skeleton) skeleton = &s;
+    // XP32 Maximum Skeleton keeps adding bones after the standard ones (breasts, genitals, belly...): a clip made for a
+    // newer one moves bones this skeleton lacks. Those are left still; the body's bones come first in every version.
+    std::vector<int> trackOf(skeleton->bones.size(), -1);
+    std::size_t driven = 0;
+    for (std::size_t t = 0; t < clip.tracks(); ++t) {
+        const int bone = clip.trackBones[t];
+        if (bone < 0 || std::size_t(bone) >= trackOf.size()) continue;
+        ++driven;
+        trackOf[std::size_t(bone)] = int(t);
+    }
+    if (driven < 40)
+        throw std::runtime_error("The animation moves bones Skyrim's skeleton here does not have: it was made for another skeleton (a creature's?).");
+    Scene scene;
+    for (std::size_t i = 0; i < skeleton->bones.size(); ++i) {
+        const auto& rest = skeleton->rest[i];
+        const int parent = skeleton->parents[i];
+        scene.joints.push_back({skeleton->bones[i], parent < 0 ? none : std::size_t(parent),
+                                XMMatrixRotationQuaternion(skyrimTurn(rest.turn)) * XMMatrixTranslationFromVector(skyrimPlace(rest.place))});
+    }
+    order(scene);
+    const auto bodies = findBodies(scene);
+    MotionFile file;
+    append(file, "", scene, bodies, 0., double(clip.duration), [&](double time) {
+        // The character's travel, kept apart from the bones in Skyrim (a walk's steps, a turn on the spot), carries the
+        // whole skeleton: a turn about Skyrim's up, then the move.
+        auto carried = XMMatrixIdentity();
+        if (!clip.travel.empty()) {
+            const auto f = clip.travelAt(time);
+            const float half = f[3] * .5f;
+            carried = XMMatrixRotationQuaternion(skyrimTurn({0.f, 0.f, std::sin(half), std::cos(half)})) *
+                      XMMatrixTranslationFromVector(skyrimPlace({f[0], f[1], f[2]}));
+        }
+        for (const auto i : scene.ordered) {
+            auto local = scene.joints[i].rest;
+            if (trackOf[i] >= 0) {
+                const auto at = clip.at(std::size_t(trackOf[i]), time);
+                if (clip.additive) {
+                    // A change from the bone's rest: its turn after the rest's, its move on top.
+                    const auto& rest = skeleton->rest[i];
+                    local = XMMatrixRotationQuaternion(XMQuaternionMultiply(skyrimTurn(at.turn), skyrimTurn(rest.turn))) *
+                            XMMatrixTranslationFromVector(skyrimPlace(rest.place) + skyrimPlace(at.place));
+                } else {
+                    local = XMMatrixRotationQuaternion(skyrimTurn(at.turn)) * XMMatrixTranslationFromVector(skyrimPlace(at.place));
+                }
+            }
+            const auto parent = scene.joints[i].parent;
+            scene.world[i] = parent == none ? local * carried : local * scene.world[parent];
+        }
+    });
+    return file;
+}
+
+// ---- MikuMikuDance ---------------------------------------------------------------------
+
+// A VMD or VPD posed on the reference MMD skeleton (core/mmd.h), handed over as any file's skeleton: standard joint
+// names, right-handed metres. MMD units are the common 8 cm; MMD space is left-handed and faces -z, so z flips.
+MotionFile loadMmd(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error("The file could not be opened.");
+    const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), {});
+    if (bytes.empty()) throw std::runtime_error("The file is empty.");
+    const auto mmd = readMmd(bytes, _wcsicmp(path.extension().c_str(), L".vpd") == 0);
+    MotionFile file;
+    file.faces = mmdFaces(mmd);
+    file.camera = !mmd.camera.empty();
+    if (!mmdHasBody(mmd)) {
+        file.error = file.camera ? "This VMD moves a camera, not a body. Add it to a pack in the Studio, where it can direct the free camera."
+            : !file.faces.empty() ? "This VMD only has face keys. Import it together with its dance, or add it to a character in the Studio."
+            : mmdKeysBodyAtRest(mmd) ? (mmd.pose ? "Every bone in this pose is at rest, so it would not move anyone."
+                                                 : "Every bone in this motion stays at rest, so it would not move anyone.")
+            : "The file has no keys for a humanoid's bones.";
+        return file;
+    }
+    const auto rest = mmdRest(mmd);
+    static constexpr float unit = .08f;
+    const auto toFile = [](const std::array<float, 3>& v) { return XMVectorSet(v[0] * unit, v[1] * unit, -v[2] * unit, 0.f); };
+    using J = MmdJoint;
+    constexpr auto hipsMiddle = J::count;  // the middle of the two hips: where other skeletons put theirs
+    struct Bone { std::string name; std::size_t parent; J place, turn; };
+    std::vector<Bone> bones{{"Hips", none, hipsMiddle, J::lowerBody}, {"Spine", 0, J::upperBody, J::upperBody},
+                            {"Spine1", 1, J::upperBody2, J::upperBody2}, {"Spine2", 2, J::upperBody3, J::upperBody3},
+                            {"Neck", 3, J::neck, J::neck}, {"Head", 4, J::head, J::head}};
+    for (std::size_t side = 0; side < 2; ++side) {
+        const std::string name = side ? "Right" : "Left";
+        const auto pick = [side](J left) { return mmdSide(left, side); };
+        const auto add = [&](const std::string& part, std::size_t parent, J place, J turn) {
+            bones.push_back({name + part, parent, place, turn});
+            return bones.size() - 1;
+        };
+        const auto shoulder = add("Shoulder", 3, pick(J::leftShoulder), pick(J::leftShoulder));
+        // The arm takes its twist control's turn, the forearm its wrist twist's: MMD splits each limb's roll in two.
+        const auto arm = add("Arm", shoulder, pick(J::leftArm), pick(J::leftArmTwist));
+        const auto forearm = add("ForeArm", arm, pick(J::leftElbow), pick(J::leftWristTwist));
+        const auto hand = add("Hand", forearm, pick(J::leftWrist), pick(J::leftWrist));
+        static constexpr const char* digits[]{"Thumb", "Index", "Middle", "Ring", "Pinky"};
+        for (unsigned digit = 0; digit < 5; ++digit) {
+            auto parent = hand;
+            for (unsigned joint = 0; joint < 3; ++joint)
+                parent = add(std::string("Hand") + digits[digit] + std::to_string(joint + 1), parent, mmdFinger(side, digit, joint),
+                             mmdFinger(side, digit, joint));
+        }
+        const auto thigh = add("UpLeg", 0, pick(J::leftHip), pick(J::leftHip));
+        const auto shin = add("Leg", thigh, pick(J::leftKnee), pick(J::leftKnee));
+        const auto foot = add("Foot", shin, pick(J::leftAnkle), pick(J::leftAnkle));
+        add("ToeBase", foot, pick(J::leftToe), pick(J::leftToe));
+    }
+    const auto restAt = [&](J joint) {
+        if (joint != hipsMiddle) return toFile(rest.at(joint));
+        return (toFile(rest.at(J::leftHip)) + toFile(rest.at(J::rightHip))) * .5f;
+    };
+    Scene scene;
+    for (const auto& bone : bones) {
+        const auto offset = restAt(bone.place) - (bone.parent == none ? XMVectorZero() : restAt(bones[bone.parent].place));
+        scene.joints.push_back({bone.name, bone.parent, XMMatrixTranslationFromVector(offset), 2});
+    }
+    order(scene);
+    auto bodies = findBodies(scene);
+    // The floor is found from the poses as for any file: many motions dip below MMD's y = 0 (a stage, a lowered root).
+    MmdPose pose;
+    const auto evaluate = [&](double seconds) {
+        poseMmd(mmd, rest, static_cast<float>(seconds * 30.), pose);
+        for (std::size_t i = 0; i < bones.size(); ++i) {
+            const auto& turn = pose.turn[static_cast<std::size_t>(bones[i].turn)];
+            const auto q = XMQuaternionNormalize(XMVectorSet(-turn[0], -turn[1], turn[2], turn[3]));
+            const auto place = bones[i].place == hipsMiddle
+                ? (toFile(pose.place[static_cast<std::size_t>(J::leftHip)]) + toFile(pose.place[static_cast<std::size_t>(J::rightHip)])) * .5f
+                : toFile(pose.place[static_cast<std::size_t>(bones[i].place)]);
+            scene.world[i] = XMMatrixRotationQuaternion(q) * XMMatrixTranslationFromVector(place);
+        }
+    };
+    append(file, "", scene, bodies, 0., mmdLastFrame(mmd) / 30., evaluate);
+    // A hand pose or head turn lays those parts over the character's other animation.
+    const auto parts = mmdOverlayParts(mmd);
+    for (auto& motion : file.motions) {
+        auto& made = const_cast<Motion&>(*motion);
+        for (int slot = 0; slot < sCount; ++slot) made.overlay[static_cast<std::size_t>(slot)] = parts[static_cast<std::size_t>(slot)] && made.has[static_cast<std::size_t>(slot)];
+    }
+    return file;
+}
+
 // ---- The game's clips ------------------------------------------------------------------
 
 template<class T> T number(const Bytes& bytes, std::size_t at) {
@@ -907,24 +1149,38 @@ void sampleMotion(const Motion& motion, float seconds, MotionSample& out) {
 
 bool isMotionFile(const std::filesystem::path& path) {
     const auto type = path.extension().wstring();
-    for (const auto* known : {L".fbx", L".glb", L".gltf"})
+    for (const auto* known : {L".fbx", L".glb", L".gltf", L".vmd", L".vpd", L".hkx"})
         if (_wcsicmp(type.c_str(), known) == 0) return true;
     return false;
 }
 
-MotionFile importMotion(const std::filesystem::path& path) {
+std::filesystem::path longPath(const std::filesystem::path& path) {
+    const auto& text = path.native();
+    if (text.size() < 240 || text.rfind(L"\\\\?\\", 0) == 0 || !path.is_absolute()) return path;
+    return std::filesystem::path(L"\\\\?\\" + path.lexically_normal().make_preferred().native());
+}
+
+MotionFile importMotion(const std::filesystem::path& givenPath) {
     try {
+        const auto path = longPath(givenPath);
         std::error_code error;
         const auto size = std::filesystem::file_size(path, error);
         if (error || !size) return {{}, "The file could not be opened."};
         if (size > fileLimit) return {{}, "The file is larger than 192 MB. Export the skeleton and animation without meshes."};
-        auto file = _wcsicmp(path.extension().c_str(), L".fbx") == 0 ? loadFbx(path) : loadGltf(path);
-        if (file.motions.empty()) return {{}, "The file has no animation on a humanoid skeleton."};
+        const auto type = path.extension().wstring();
+        const bool mmd = _wcsicmp(type.c_str(), L".vmd") == 0 || _wcsicmp(type.c_str(), L".vpd") == 0;
+        auto file = mmd ? loadMmd(path) : _wcsicmp(type.c_str(), L".fbx") == 0 ? loadFbx(path)
+                  : _wcsicmp(type.c_str(), L".hkx") == 0 ? loadHkx(path) : loadGltf(path);
+        if (file.motions.empty()) {
+            // A VMD of faces or a camera alone still has those for a pack; it just has no body.
+            if (file.error.empty()) file.error = "The file has no animation on a humanoid skeleton.";
+            return file;
+        }
         for (auto& motion : file.motions) {
             auto& name = const_cast<Motion&>(*motion).name;
             // Exporters' default take names say nothing; the file's own name does.
             if (name.empty() || name == "Take 001" || name == "mixamo.com" || name == "Take 1" || name == "Unreal Take")
-                name = path.stem().u8string();
+                name = mmdName(path);
         }
         return file;
     } catch (const std::exception& problem) {
@@ -947,16 +1203,30 @@ std::string gameClipRig(const Bytes& bytes) {
     return lower;
 }
 
+// Where a game clip's tracks start. Its header: an optional description (byte 19's top bit; its length at 20), two
+// transforms and a float (84 bytes), the skeleton's path only when flag 0x40 is set (a length byte, then the path),
+// then 13 bytes, or 21. Most of Kliff's clips, and some of everyone's, leave the path out: their folder says whose
+// they are.
+std::size_t gameClipTracks(const Bytes& bytes) {
+    if (bytes.size() < 0x80) return 0;
+    std::size_t at = (bytes[19] & 0x80) ? 22 + number<std::uint16_t>(bytes, 20) : 20;
+    at += 84;
+    if ((bytes[16] & 0x40) && at < bytes.size()) at += 1 + bytes[at];
+    at += bytes[17] ? 21 : 13;
+    return at < bytes.size() ? at : 0;
+}
+
 std::shared_ptr<const Motion> importGameClip(const std::string& name, const Bytes& bytes, const Rig& rig, std::string& error) {
     try {
         if (bytes.size() < 0x80 || number<std::uint32_t>(bytes, 0) != 0x20524150 || number<std::uint16_t>(bytes, 4) != 0x0302)
             throw std::runtime_error("Unsupported game clip.");
         const auto flags = bytes[16] & 0x7f;
-        if ((bytes[17] & ~1u) || (flags != 0x4a && flags != 0x4f) || gameClipRig(bytes) != rig.path)
+        const bool named = flags & 0x40;
+        if ((bytes[17] & ~1u) || ((flags & 0x3f) != 0x0a && (flags & 0x3f) != 0x0f) || (named && gameClipRig(bytes) != rig.path))
             throw std::runtime_error("This game clip's format is not supported.");
-        const std::string_view header(reinterpret_cast<const char*>(bytes.data()), (std::min)(bytes.size(), std::size_t{1024}));
-        const auto start = header.find(".pab", header.find("character/")) + 4;
-        Reader reader(bytes, start + (bytes[17] ? 21 : 13));
+        const auto start = gameClipTracks(bytes);
+        if (!start) throw std::runtime_error("Unsupported game clip.");
+        Reader reader(bytes, start);
         struct Track { std::vector<Key<4>> rotation; std::vector<Key<3>> translation; };
         std::vector<Track> tracks(rig.bones.size());
         std::vector<bool> seen(rig.bones.size());
@@ -1037,7 +1307,7 @@ std::shared_ptr<const FaceClip> importFaceClip(const std::string& name, const By
         const std::string_view header(reinterpret_cast<const char*>(bytes.data()), (std::min)(bytes.size(), std::size_t{1024}));
         const auto start = header.find(".pab", header.find("character/")) + 4;
         Reader reader(bytes, start + (bytes[17] ? 21 : 13));
-        struct Track { std::vector<Key<4>> rotation; std::vector<Key<3>> translation; };
+        struct Track { std::vector<Key<3>> scale; std::vector<Key<4>> rotation; std::vector<Key<3>> translation; };
         std::vector<Track> tracks(rig.bones.size());
         std::vector<bool> seen(rig.bones.size());
         unsigned last = 0;
@@ -1047,11 +1317,12 @@ std::shared_ptr<const FaceClip> importFaceClip(const std::string& name, const By
             const auto found = rig.byHash.find(hash);
             if (found == rig.byHash.end() || seen[found->second]) throw std::runtime_error("Unsupported game clip.");
             seen[found->second] = true;
-            readChannel<3>(reader, 4.f);
             Track track;
+            track.scale = readChannel<3>(reader, 4.f);
             track.rotation = readChannel<4>(reader, 1.1f);
             track.translation = rig.bones[found->second].parent < 0 ? readWideChannel(reader) : readChannel<3>(reader, 64.f);
             if (face[found->second]) {
+                if (!track.scale.empty()) last = (std::max)(last, unsigned(track.scale.back().frame));
                 if (!track.rotation.empty()) last = (std::max)(last, unsigned(track.rotation.back().frame));
                 if (!track.translation.empty()) last = (std::max)(last, unsigned(track.translation.back().frame));
             }
@@ -1061,11 +1332,12 @@ std::shared_ptr<const FaceClip> importFaceClip(const std::string& name, const By
         auto clip = std::make_shared<FaceClip>();
         clip->name = name;
         for (std::size_t i = 0; i < rig.bones.size(); ++i)
-            if (face[i] && (!tracks[i].rotation.empty() || !tracks[i].translation.empty())) clip->bones.push_back(static_cast<int>(i));
+            if (face[i] && (!tracks[i].scale.empty() || !tracks[i].rotation.empty() || !tracks[i].translation.empty())) clip->bones.push_back(static_cast<int>(i));
         if (clip->bones.empty()) throw std::runtime_error("This clip moves no face.");
         clip->frames = last + 1;
         clip->turns.resize(static_cast<std::size_t>(clip->frames) * clip->bones.size());
         clip->shifts.resize(clip->turns.size());
+        clip->scales.resize(clip->turns.size());
         for (unsigned frame = 0; frame < clip->frames; ++frame)
             for (std::size_t b = 0; b < clip->bones.size(); ++b) {
                 const auto i = static_cast<std::size_t>(clip->bones[b]);
@@ -1074,6 +1346,7 @@ std::shared_ptr<const FaceClip> importFaceClip(const std::string& name, const By
                 clip->turns[frame * clip->bones.size() + b] = keyAt(tracks[i].rotation, static_cast<float>(frame), Quat{0, 0, 0, 1});
                 clip->shifts[frame * clip->bones.size() + b] =
                     storeVec(XMVector3Rotate(load(keyAt(tracks[i].translation, static_cast<float>(frame), Vec3{})), load(bone.bind)));
+                clip->scales[frame * clip->bones.size() + b] = keyAt(tracks[i].scale, static_cast<float>(frame), Vec3{1.f, 1.f, 1.f});
             }
         return clip;
     } catch (const std::exception& problem) {
@@ -1104,7 +1377,8 @@ bool writeMotion(const std::filesystem::path& path, const Motion& motion) {
         put(motion.leg);
         put(motion.yaw);
         put(static_cast<std::uint32_t>(motion.travels));
-        for (int slot = 0; slot < sCount; ++slot) put(static_cast<std::uint8_t>(motion.has[slot]));
+        // A slot's byte: 1 present, 3 present and laid over other animation. Older readers take any nonzero as present.
+        for (int slot = 0; slot < sCount; ++slot) put(static_cast<std::uint8_t>(motion.has[slot] ? (motion.overlay[slot] ? 3 : 1) : 0));
         put(motion.rest);
         out.write(reinterpret_cast<const char*>(motion.turns.data()), static_cast<std::streamsize>(motion.turns.size() * sizeof(Quat)));
         out.write(reinterpret_cast<const char*>(motion.places.data()), static_cast<std::streamsize>(motion.places.size() * sizeof(Vec3)));
@@ -1136,6 +1410,7 @@ std::shared_ptr<const Motion> readMotion(const std::filesystem::path& path) {
         std::uint8_t has = 0;
         if (!get(has)) return {};
         motion->has[slot] = has != 0;
+        motion->overlay[slot] = has == 3;
         if (has) motion->column[slot] = motion->columns++;
     }
     if (!get(motion->rest) || !motion->frames || motion->frames > 200000 || !(motion->fps > 0.f) || !std::isfinite(motion->fps) ||

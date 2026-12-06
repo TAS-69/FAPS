@@ -107,7 +107,7 @@
             srvRange.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
             D3D12_ROOT_PARAMETER params[2] = {};
             params[0].ParameterType            = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-            params[0].Constants.Num32BitValues = 12;  // aberration.hlsl's Params
+            params[0].Constants.Num32BitValues = kScreenConstants;  // aberration.hlsl's Params
             params[0].ShaderVisibility         = D3D12_SHADER_VISIBILITY_PIXEL;
             params[1].ParameterType                      = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
             params[1].DescriptorTable.NumDescriptorRanges = 1;

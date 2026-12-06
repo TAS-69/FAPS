@@ -2,8 +2,9 @@
 
 *Simple guide: your first scene in a couple of minutes.*
 
-You will need one animation file: **FBX**, **GLB** or **glTF**. Anything rigged as a humanoid works, for example a
-Mixamo download ("FBX for Unity" or "FBX Binary", with or without skin), or an export from Blender. See
+You will need one animation file: **FBX**, **GLB**, **glTF**, or an MMD **VMD**. Anything rigged as a humanoid
+works, for example a Mixamo download ("FBX for Unity" or "FBX Binary", with or without skin), an export from Blender,
+or an MMD dance. See
 [Importing animations](Importing-Animations) if you want the details.
 
 ## 1. Open F.A.P.S

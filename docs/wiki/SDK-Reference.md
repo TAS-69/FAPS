@@ -1,22 +1,22 @@
 # SDK reference
 
-*Every call, structure and constant in `faps.h` (SDK 2, F.A.P.S 1.0). Start with the [quick start](SDK-Quick-Start) if you
+*Every call, structure and constant in `faps.h` (SDK 3, F.A.P.S 1.1). Start with the [quick start](SDK-Quick-Start) if you
 have not yet.*
 
-Calls marked **SDK 2** need F.A.P.S 1.0: check `api->size > offsetof(FapsApi, the_call)` first. All calls use `__cdecl`
-(`FAPS_CALL`).
+Calls marked **SDK 2** need F.A.P.S 1.0 and **SDK 3** F.A.P.S 1.1: check `api->size > offsetof(FapsApi, the_call)` first.
+All calls use `__cdecl` (`FAPS_CALL`).
 
 Contents: [Getting the table](#getting-the-table) · [Structures](#structures) · [Callbacks](#callbacks) ·
 [Actions](#actions) · [Scenes and triggers](#scenes-and-triggers) · [Listeners](#listeners) ·
 [Library and packs](#library-and-packs) · [Playback](#playback) · [Windows](#windows) · [Characters](#characters) ·
 [Outfits](#outfits) · [Settings](#settings) · [Spots and faces](#spots-and-faces) · [Holds (live)](#holds-live) ·
 [Faces (live)](#faces-live) · [Sections](#sections) · [Simulated bodies](#simulated-bodies) ·
-[Compatibility](#compatibility) · [Plain exports](#plain-exports)
+[Compatibility](#compatibility) · [Camera](#camera) · [Carried objects](#carried-objects) · [Screen effects](#screen-effects) · [Plain exports](#plain-exports)
 
 ## Getting the table
 
 ```c
-#define FAPS_VERSION 2u
+#define FAPS_VERSION 3u
 typedef const FapsApi* (FAPS_CALL *Faps_GetApi_t)(uint32_t version);
 ```
 
@@ -225,8 +225,9 @@ See [Actions](Actions) for each action's value.
 | `int reset_settings(group, save)` | **SDK 2.** Puts a group ("Holds and bodies", "Advanced: rotation limits"...) or, with null or "", every simulation setting back as made |
 
 Keys: `Settings.InterfaceSize` (75 to 200), `Settings.Volume` (0 to 100), `Settings.AudioOffset` (-250 to 250 ms),
-`Settings.Partners`, `Settings.HoldPlayer`, `Settings.FreeCamera`, `Settings.FadeWhilePlaying` (0 or 1),
-`Settings.FadeOpacity` (5 to 100), and `Simulation.<key>` for every key in [Settings](Settings#holds-and-bodies) and
+`Settings.Partners`, `Settings.HoldPlayer`, `Settings.FreeCamera`, `Settings.MmdCamera`, `Settings.PackShots`,
+`Settings.FadeWhilePlaying` (0 or 1), `Settings.FadeOpacity` (5 to 100), `Settings.GameFieldOfView` (20 to 120),
+`Settings.CameraTakeBack` (0 to 30 seconds, 0 never), and `Simulation.<key>` for every key in [Settings](Settings#holds-and-bodies) and
 [Advanced settings](Advanced-Settings). Please use `save` 0 for simulation changes your mod makes for its own scenes,
 and leave the window's own settings to the player, so their choices are kept.
 
@@ -280,6 +281,106 @@ and leave the window's own settings to the player, so their choices are kept.
 **SDK 2.** `uint32_t compatibility(out, capacity)`: the optional mods F.A.P.S works with, as text, one per line ("Two Reasons
 body physics: loaded - it springs from the pose FAPS gives each character, holds and all."). Returns the length it needs
 with its ending zero, and copies it when `capacity` is enough.
+
+## Camera
+
+**SDK 3.** While a scene plays with the free camera (`Settings.FreeCamera`), F.A.P.S has the view and gives it to
+whoever directs it: the player (moving or looking), a mod's rig, a placed shot, or the pack's MMD camera, in that order.
+See [Cameras and shots](Cameras-and-Shots). The player always comes first, so your rig waits while they fly and takes
+the view back once they leave it still (`Settings.CameraTakeBack`).
+
+| Call | |
+| --- | --- |
+| `int camera_state(FapsCameraState*)` | Who has the view and where it is. 1 while a scene plays with the free camera; 0 otherwise (`who` is then `FAPS_CAMERA_GAME`). Set `size` first |
+| `int set_camera(const FapsCameraRig*)` | Directs the view with your rig until `release_camera`, ahead of the pack's shots and MMD camera. Call it again to move it. Set by `size`. 1 when taken. A rig set before a scene opens directs it from its start |
+| `int release_camera(glide)` | Ends your rig and any cut; the view glides back over `glide` seconds |
+| `int cut_to_shot(name_or_number, seconds)` | Shows a placed shot of the pack playing - by name or number from 1, a cue or not - for `seconds` (0 or less: its own length). 1 when there is such a shot |
+| `int add_shot_here(name, at_seconds, length)` | Adds a placed shot to the pack playing, standing where the view is now and looking at whoever is in front of it, as the Studio's + Shot does. Returns its number, 0 if none. It is in the pack from the next time the pack opens |
+
+```c
+enum { FAPS_CAMERA_GAME = 0, FAPS_CAMERA_USER = 1, FAPS_CAMERA_MMD = 2, FAPS_CAMERA_SHOT = 3, FAPS_CAMERA_MOD = 4 };
+typedef struct FapsCameraState {
+    uint32_t size;
+    int32_t live;                 /* a scene plays and F.A.P.S has the view */
+    int32_t who;                  /* FAPS_CAMERA_* */
+    int32_t shot;                 /* the placed shot showing, from 1; 0 for none */
+    int32_t waiting;              /* while the player has it: who takes it back, 0 for no one */
+    float take_back_in;           /* and in how many seconds, if they leave it still */
+    float mmd_frame;              /* the MMD camera's frame while it directs, 30 a second */
+    float eye[3], forward[3], up[3];  /* the view now: the game's world, metres; unit vectors */
+    char shot_name[64], mmd_camera[64];
+} FapsCameraState;
+typedef struct FapsCameraPoint {
+    void* actor;                  /* any character, in the scene or not; null: fixed in the world at `offset` */
+    const char* spot;             /* a body spot (spot_name) or "feet"; null or "" is "feet" */
+    float offset[3];              /* metres to their left, up and back; the world position when fixed */
+} FapsCameraPoint;
+typedef struct FapsCameraRig {
+    uint32_t size;
+    FapsCameraPoint eye, target;  /* where it stands, and what it looks at */
+    float glide;                  /* seconds it glides over from the view before; 0 cuts */
+    float lag;                    /* seconds it trails what it follows; 0 keeps exactly with it */
+} FapsCameraRig;
+```
+
+A point on a character in the scene sits on their body as the scene poses it. A character outside the scene (the
+player when not cast, a passer-by) has their spots taken from where they stand and the way they face, at a person's
+heights. Like every view F.A.P.S gives, a rig keeps about a metre from faces (the game fades characters out nearer than
+0.8 m) and stays above the scene's ground. The events `FAPS_EVENT_CAMERA`, `FAPS_EVENT_SHOT` and `FAPS_EVENT_CAMERA_CUT`
+tell you when the view changes hands, a shot begins and an MMD camera cuts ([SDK events](SDK-Events)).
+
+The [actions](Actions) `camera.shot` and `camera.free` do the same as `cut_to_shot` and `release_camera` from a pack's
+timeline or a stage's trigger.
+
+## Carried objects
+
+**SDK 3.** Whatever the game hangs on a character's carrying bones - a sheathed sword, a shield, what a hand holds - put
+somewhere else while the scene plays. See [Carried objects](Carried-Objects).
+
+| Call | |
+| --- | --- |
+| `uint32_t attach_object(carrier_role, object, holder_role, to, move, turn, blend_in, seconds)` | Role `carrier_role`'s carrying bone `object` (`carry_name`) put on role `holder_role`'s `to` - a carrying bone of theirs (a hand's `"r_grip"` holds it as the game holds a drawn weapon) or a body spot (`spot_name`) - `move` metres and `turn` degrees (yaw, pitch, roll) from it in that part's own axes (null for none), coming in over `blend_in` seconds, for `seconds` (0 or less: till released). Returns its id, 0 when it could not be added |
+| `int release_object(id, blend_out)` | Lets one go back to where it hangs over `blend_out` seconds |
+| `int release_objects(blend_out)` | Every one added; returns how many |
+| `int move_object(id, move, turn, size)` | Puts one added elsewhere on its part: `move` metres and `turn` degrees from it as in `attach_object` (null for none), drawn at `size` (1 as the game draws it, 0.1 to 5) |
+| `uint32_t carry_count(void)`, `int carry_name(index, out, capacity)` | The carrying bones by id: `"r_grip"`, `"l_grip"`, `"back_r"`, `"back_l"`, `"hip_l"`, `"hip_r"`... |
+
+A pack's own carried objects are its `attachments` ([pack.json](Packs#the-packjson-format)).
+
+## Screen effects
+
+**SDK 3.** Fades, flashes, colour, blur and focus over the game's picture while a scene plays, beyond the pack's own.
+See [Screen effects](Screen-Effects). **Settings > Screen effects** off turns them all off.
+
+```c
+typedef struct FapsScreenEffect {
+    uint32_t size;        /* sizeof(FapsScreenEffect) */
+    const char* kind;     /* "fade", "saturation", "hue", "tint", "exposure", "contrast", "warmth", "blur", "focus",
+                             "aberration", "vignette" or "bars" */
+    float amount;         /* as the kind takes it */
+    float colour[3];      /* a fade's or a tint's colour, 0 to 1 */
+    uint32_t role;        /* a focus: on whom */
+    const char* spot;     /* and which part (spot_name); null for the head */
+    float radius;         /* and how many metres around it stay sharp; 0 for 0.3 */
+    float fade_in, fade_out;
+} FapsScreenEffect;
+```
+
+| Call | |
+| --- | --- |
+| `uint32_t add_screen_effect(effect, seconds)` | From now for `seconds` (0 or less: till removed), fading in and out as `effect` says. Amounts are as in [Screen effects](Screen-Effects#the-effects): a fade or tint 0 to 1, saturation and contrast times, hue degrees, exposure stops, warmth -1 to 1, blur and focus percent of the screen, bars a share of its height each. Returns its id, 0 when it could not be added |
+| `int remove_screen_effect(id, fade_out)` | Fades one out over `fade_out` seconds |
+| `int clear_screen_effects(fade_out)` | Every one added; returns how many |
+| `uint32_t screen_effect_count(void)`, `int screen_effect_name(index, out, capacity)` | The kinds by id |
+
+A flash of white from a mod:
+
+```c
+FapsScreenEffect flash = {sizeof flash, "fade", 1.f, {1.f, 1.f, 1.f}, 0, NULL, 0.f, .05f, .35f};
+api->add_screen_effect(&flash, .4f);
+```
+
+A pack's own screen effects are its `effects` ([pack.json](Packs#the-packjson-format)).
 
 ## Plain exports
 

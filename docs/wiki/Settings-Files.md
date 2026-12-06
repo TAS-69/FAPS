@@ -65,6 +65,11 @@ dismissing), so check before moving F.A.P.S onto them.
 | `BlockGameInput` | 1 or 0: the game gets no keys, mouse or controller while F.A.P.S is open | 1 |
 | `HoldPlayer` | 1 or 0 | 1 |
 | `FreeCamera` | 1 or 0 | 1 |
+| `MmdCamera` | 1 or 0: MMD cameras direct the free camera | 0 |
+| `PackShots` | 1 or 0: a pack's placed shots direct the free camera | 1 |
+| `CameraTakeBack` | 0 to 30 seconds; 0 never takes the camera back from you | 3 |
+| `ScreenEffects` | 1 or 0: packs' and other mods' screen effects change the game's picture | 1 |
+| `GameFieldOfView` | 20 to 120 (degrees) | 45 |
 | `FadeWhilePlaying` | 1 or 0 | 1 |
 | `FadeOpacity` | 5 to 100 (%) | 20 |
 | `UseReShadeEvents` | 1 or 0: draw through ReShade's events when ReShade is loaded | 1 |

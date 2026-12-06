@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -13,6 +14,8 @@ struct Role {
     std::string name;
     // Where this character stands in the scene, relative to the first: metres to the left and back, degrees of turn.
     float x = 0.f, z = 0.f, yaw = 0.f;
+    // Whose part it is: "male", "female", or empty for anyone. Default casting puts people in parts made for them.
+    std::string sex;
 };
 
 struct Clip {
@@ -39,6 +42,36 @@ struct Sound {
     bool loop = false;
     bool through = false;  // Plays on across a looping section instead of starting again with it.
     bool clock = false;    // Leads the timeline, so the animation keeps exact time with the music.
+};
+
+// An MMD camera on the timeline. While the user lets it, the free camera follows it: its MMD space is laid over the
+// scene where the character it follows plays, at that character's size.
+struct Camera {
+    std::string file;     // the camera's VMD under cameras/, as it came
+    std::string name;
+    int role = 0;         // the character it frames
+    float start = 0.f, length = 0.f, in = 0.f;
+    float distance = 1.f; // how far it stands from what it looks at: a multiple of MMD's
+};
+
+// A camera placed in the scene, on the Camera lane: it stands at one point and looks at another, each fixed in the
+// scene or on a character's body, so it can follow someone and keep them in view wherever the scene is played. It
+// plays while the timeline is on it; a cue plays only when it is called (an action at a stage's trigger, or another mod).
+struct Shot {
+    struct Point {
+        int role = -1;              // -1: a fixed place in the scene; otherwise on this character
+        std::string spot = "head";  // where on them: a body spot (core/spots.h), or "feet" for where they stand
+        // Metres to the left, up and back (behind): from the first character's place in the scene, facing the way they
+        // face; or from the spot, in the character's own directions.
+        float x = 0.f, y = 0.f, z = 0.f;
+    };
+    std::string name = "Shot";
+    float start = 0.f, length = 4.f;
+    Point eye{-1, "head", 0.f, 1.6f, -3.f};  // in front of the first character, at head height
+    Point target{0, "chest", 0.f, 0.f, 0.f};
+    float glide = 0.f;  // seconds it moves over from the view before it; 0 cuts
+    float lag = .15f;   // seconds the camera trails what it follows; 0 keeps exactly with it
+    bool cue = false;   // plays only when called, never at its place on the timeline
 };
 
 // Something done to a character or by another mod at a moment.
@@ -95,8 +128,99 @@ struct Lock {
     std::string label;
 };
 
+// Something a character carries - whatever the game hangs on one of their carrying bones (core/spots.h, carryInfo): a
+// sheathed sword, a shield on the back, what a hand holds - put on a part of theirs or of someone else for a while: a
+// sword drawn to a hand, a shield onto an arm, a lantern handed over. Where it goes comes from the bodies as they move.
+struct Attachment {
+    int role = 0;                   // who carries it
+    std::string object = "hip_l";  // which carrying bone of theirs (the player's sword)
+    int other = 0;                  // whose part it goes to
+    std::string to = "r_grip";      // a carrying bone of theirs (a hand's grip...) or a body spot (core/spots.h)
+    float start = 0.f, length = 2.f;
+    float blendIn = .3f, blendOut = .3f;
+    // From there, in that part's own axes: metres, and degrees turned about them.
+    float x = 0.f, y = 0.f, z = 0.f;
+    float yaw = 0.f, pitch = 0.f, roll = 0.f;
+    float size = 1.f;  // how big it is drawn: 1 as the game draws it, 0.1 to 5
+    // The game's own sway as it moves. Off, it is fixed to the part it goes to: put there again at the last moment
+    // before each frame is drawn, after the game has moved it, so it stays exactly still against that part.
+    bool physics = true;
+    std::string label;
+    // How far it is put there `time` seconds into the timeline: 0 outside its block, easing in and out.
+    float weightAt(float time) const;
+};
+
+// Moving and turning an object as it is seen, whichever way the part it goes to is turned. `partTurn` is that part's
+// turn in the game's world (x y z w); `move` is metres in the world and `turn` a turn in the world about the object's
+// own place. Its x, y, z and yaw, pitch, roll change so it lands there.
+void nudgeAttachment(Attachment& a, const std::array<float, 4>& partTurn, const std::array<float, 3>& move,
+                     const std::array<float, 4>& turn);
+// The turn that takes the direction `from` toward `to` (any lengths), by `degrees` (x y z w).
+std::array<float, 4> turnTowards(const std::array<float, 3>& from, const std::array<float, 3>& to, float degrees);
+// The yaw, pitch and roll of a turn, in degrees, as an Attachment's are put together: roll, then pitch, then yaw.
+std::array<float, 3> yawPitchRoll(const std::array<float, 4>& turn);
+
+// Something done to the whole picture for a while - a fade to black and back, a white flash, colour drained or
+// heightened, a tint, a blur, the focus held on a part of someone - easing in and out. Effects that overlap add up.
+struct Effect {
+    std::string kind = "fade";              // one of effectInfo's ids
+    float start = 0.f, length = 2.f;
+    float fadeIn = .5f, fadeOut = .5f;      // seconds it takes to come and go, within its length
+    float amount = 1.f;                     // how much, as its kind takes it (effectInfo)
+    std::array<float, 3> colour{0, 0, 0};   // a fade's or a tint's colour: red, green and blue, 0 to 1, as a picker shows them
+    int role = 0;                           // a focus: on whom
+    std::string spot = "head";              // on which part of them (core/spots.h)
+    float radius = .3f;                     // and how many metres around it stay sharp
+    std::string label;
+    // How far it is on `time` seconds into the timeline: 0 outside its block, easing in and out.
+    float weightAt(float time) const;
+};
+
+// The kinds of screen effect: its id, what it is called, what its amount is called, the amount's range, what it starts
+// at and how it is shown, and whether it has a colour.
+struct EffectInfo {
+    const char* id;
+    const char* label;
+    const char* amount;
+    float low, high, fallback;
+    const char* format;
+    bool colour;
+};
+int effectCount();
+const EffectInfo& effectInfo(int index);
+int effectIndex(const std::string& id);  // -1 for no such kind
+// What the Studio calls one: its kind's name, a fade by its colour ("Fade to black", "Flash white").
+std::string effectName(const Effect& effect);
+// Ready-made effects, for the Studio's + Effect: what each is called and the effect it starts as.
+struct EffectPreset {
+    const char* name;
+    Effect effect;
+};
+const std::vector<EffectPreset>& effectPresets();
+
+// The picture this moment, every effect on it put together. As made, it changes nothing.
+struct ScreenLook {
+    std::array<float, 3> fadeColour{0, 0, 0};  // linear light, 1 the game's white
+    float fade = 0.f;                          // how far the picture goes to it, 0 to 1
+    std::array<float, 3> tintColour{1, 1, 1};  // linear light
+    float tint = 0.f;
+    float saturation = 1.f, hue = 0.f, exposure = 0.f, contrast = 1.f, warmth = 0.f;  // hue in degrees, exposure in stops
+    float blur = 0.f;       // the whole picture: a share of its height
+    float focusBlur = 0.f;  // away from the focus
+    int focusRole = -1;     // whose part is in focus, -1 none
+    std::string focusSpot = "head";
+    float focusRadius = .3f;  // metres kept sharp around it
+    std::array<float, 3> focusPlace{};  // where it is in the game's world, when the stage has placed it
+    bool focusPlaced = false;
+    float aberration = 0.f, vignette = 0.f, bars = 0.f;
+    bool any() const;
+};
+// Puts one effect, `weight` of the way on, into the look.
+void addEffect(ScreenLook& look, const Effect& effect, float weight);
+
 // A face put on a character for a while: one of the game's own expressions (happy, anger, eyes closed...) or the mouth
-// open, at a strength from 0 to 1, fading in and out along curves of its own. Expressions that overlap add together.
+// open, at a strength from 0 to 1, fading in and out along curves of its own. Expressions that overlap blend as whole
+// faces: they add up to full strength and share the face past it, and an open mouth has the mouth's bones to itself.
 struct Expression {
     enum class Ease { linear, smooth, easeIn, easeOut, sharp };
     int role = 0;
@@ -119,13 +243,20 @@ float ease(Expression::Ease how, float share);
 
 struct Pack {
     std::string id, name, author, about, version = "1.0";
+    // What it was made from, for the Play window's lists: FBX, GLB, glTF, MMD, Skyrim HKX, SexLab, Studio. Empty for packs
+    // made before F.A.P.S kept it.
+    std::string source;
     std::vector<Role> roles;
     std::vector<Clip> clips;
     std::vector<Sound> sounds;
+    std::vector<Camera> cameras;
+    std::vector<Shot> shots;
     std::vector<Event> events;
     std::vector<Section> sections;
     std::vector<Lock> locks;
     std::vector<Expression> expressions;
+    std::vector<Attachment> attachments;
+    std::vector<Effect> effects;
     // What happens when it ends: characters stay where the animation leaves them, go back to where they started, or it
     // plays again. Loop is `repeat`; the two are kept the same.
     enum class Ending { start, stay, loop };
@@ -146,7 +277,27 @@ struct Pack {
 std::string packText(const Pack& pack);
 bool readPackText(const std::string& text, Pack& pack, std::string& error);
 
-// A pack folder holds pack.json, motions/ and sounds/.
+// "male" or "female" when a name says so in a word of its own (Male 1, him, Woman, girl), else empty.
+std::string sexInName(const std::string& text);
+// Whose part a role is: as the pack says, else as its name says, else as its clips' names agree ("Kiss - her"). Empty
+// for anyone.
+std::string roleSex(const Pack& pack, std::size_t role);
+
+// Someone who could be cast: their sex as far as it is known ("male", "female" or empty), and whether they may be
+// cast without being chosen (the player, or someone close by).
+struct Candidate {
+    std::string sex;
+    bool offered = true;
+};
+// Fills a cast's open parts. `cast` per part: an index into `people`, or -1 when open; `fixed` per part: chosen by hand
+// (or playing), never changed. People come in order, the player first and then the nearest; each offered person not
+// in the cast yet takes the open part that suits them best: one made for their sex, then one made for anyone, then
+// any. Someone who suits no open part waits while someone after them, close by, suits one (the player never waits),
+// and then takes what is left. Then the parts it filled itself swap people when that suits both better, as when a body
+// turns out to be a woman's after all. Nobody is left out of a part for their sex alone.
+void fillParts(const Pack& pack, const std::vector<Candidate>& people, std::vector<int>& cast, const std::vector<bool>& fixed);
+
+// A pack folder holds pack.json, motions/, sounds/ and, when it has cameras, cameras/.
 bool savePack(const std::filesystem::path& folder, const Pack& pack, std::string& error);
 bool loadPack(const std::filesystem::path& folder, Pack& pack, std::string& error);
 // Writes a folder's pack to one file for sharing. Only files the pack uses are included.

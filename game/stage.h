@@ -64,6 +64,44 @@ struct Status {
 };
 Status status();
 
+// The pack playing has an MMD camera on its timeline.
+bool hasCameras();
+// Where the pack's MMD camera puts the view now, in the game's world: each shot laid over the body of the character it
+// frames by their landmarks (core/mmd.h, mmdShotOnBody), and moved along its view so the subject keeps its size through
+// the game's own lens (`gameFieldOfView`, vertical degrees). False when no camera plays now or the scene is not placed yet.
+struct CameraView {
+    std::array<float, 3> eye{}, forward{}, up{};
+    std::array<float, 3> target{};  // the point it looks at
+    // For an MMD camera: its frame (30 a second) and which of its shots that is, counting cuts from 0; its file's name.
+    float frame = 0.f;
+    int shot = -1;
+    std::string name;
+};
+bool cameraView(float gameFieldOfView, CameraView& view);
+
+// Placed camera shots (core/pack.h, Shot) of the pack playing. The one the timeline is on now, cues aside, or -1.
+int shotNow();
+// A shot by its name, or its number from 1, or -1.
+int findShot(const std::string& nameOrNumber);
+// Where a shot puts the view now in the game's world, kept out of the zone where the game fades characters out.
+// False when there is no such shot or the scene is not placed yet.
+bool shotView(int shot, CameraView& view);
+// A copy of a shot of the pack playing.
+bool shotOf(int shot, Shot& out);
+// Another mod's camera rig (the SDK): a point on any character - cast or not, by actor, at a body spot or "feet" - with
+// an offset in their own directions (left, up, back); or, with no actor, fixed in the world at `offset`.
+struct RigPoint {
+    std::uintptr_t actor = 0;
+    std::string spot = "head";
+    std::array<float, 3> offset{};
+};
+bool rigView(const RigPoint& eye, const RigPoint& target, CameraView& view);
+// A new shot from a view (the free camera's, say): it stands there, fixed in the scene, and looks at whoever's head,
+// chest or hips lies nearest its line of sight, or else at a fixed place ahead. False with no scene placed.
+bool shotFromView(const std::array<float, 3>& eye, const std::array<float, 3>& forward, Shot& shot);
+// Tells listeners of something that happened to the scene's camera (an event and its detail; sdk/include/faps.h).
+void note(std::uint32_t event, std::uint32_t detail);
+
 // The simulated skeleton's settings (core/sim.h): what they are, and changing them - at once, for the scene playing -
 // and, with `save`, in FAPS\Settings.ini (game/config.h).
 SimSettings simulation();
@@ -85,6 +123,26 @@ std::uint32_t addHold(int holderRole, const std::string& holderSpot, int heldRol
                       float strength = 1.f);
 bool releaseHold(std::uint32_t id, float blendOut);
 int releaseAddedHolds(float blendOut);
+// Objects carried (core/pack.h, Attachment) added while the scene plays: role `role`'s carrying bone `object` put on
+// role `other`'s `to` (a carrying bone or a body spot), `move` metres and `turn` degrees (yaw, pitch, roll) from it,
+// coming in over `blendIn`, for `seconds` (0 or less: till released). Returns its id, 0 when it could not be added.
+std::uint32_t addAttachment(int role, const std::string& object, int other, const std::string& to, const Vec3& move, const Vec3& turn,
+                            float blendIn, float seconds);
+bool releaseAttachment(std::uint32_t id, float blendOut);
+int releaseAttachments(float blendOut);
+// Puts one added that way elsewhere: `move` and `turn` from its part, as when added, and its `size` (1 as the game
+// draws it).
+bool moveAttachment(std::uint32_t id, const Vec3& move, const Vec3& turn, float size);
+// The part an object goes to, in the game's world this moment (before its own move and turn): its place, and its turn
+// (x y z w). False with no scene placed or no such part on them.
+bool attachmentPart(const Attachment& a, std::array<float, 3>& place, std::array<float, 4>& turn);
+// The screen effects of the scene playing this frame, put together (a neutral look with none): any thread.
+ScreenLook screenLook();
+// Screen effects added while the scene plays (the SDK): from now, for `seconds` (0 or less: till removed), fading in
+// and out as the effect says. Returns its id, 0 when it could not be added. Removing fades it out over `fadeOut`.
+std::uint32_t addScreenEffect(const Effect& effect, float seconds);
+bool removeScreenEffect(std::uint32_t id, float fadeOut);
+int clearScreenEffects(float fadeOut);
 std::uint32_t addExpression(int role, const std::string& face, float strength, float fadeIn, float seconds, float fadeOut, bool play);
 bool removeExpression(std::uint32_t id, float fadeOut);
 int clearExpressions(int role, float fadeOut);  // role below zero: everyone's
@@ -113,6 +171,8 @@ std::vector<std::pair<std::uint32_t, std::uint32_t>> takeEvents();
 std::vector<std::pair<std::uint32_t, std::uint32_t>> takeEndedEvents();
 
 void setPartnerContacts(bool on);
+// Settings > Screen effects: off, no scene's effects are put together at all (screenLook stays neutral).
+void setScreenEffects(bool on);
 void setAudioOffset(float milliseconds);
 
 // Game thread, once a frame.

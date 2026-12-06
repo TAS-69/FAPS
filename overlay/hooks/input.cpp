@@ -142,15 +142,26 @@ namespace ml::input
     static std::atomic<bool> g_numpadEnterTaken{false};
     static HHOOK g_messageHook = nullptr;
     static DWORD g_messageThread = 0;
+    // A numpad Enter key-down, seen by the message hook or by the game window's own procedure (another mod's hook can
+    // keep a message from one of them): counted once per press, by the message's time. Windows marks a key-down a
+    // repeat when it thinks the key never came up (a key-up lost to a reload or another program), so a "repeat" after
+    // a pause is taken as a new press too; held down, the real repeats come every few dozen milliseconds.
+    static std::atomic<DWORD> g_numpadEnterAt{0};
+    static std::atomic<int> g_numpadEnterTold{0};
+    static void CountNumpadEnter(const MSG& message, const char* seenBy)
+    {
+        if (message.message != WM_KEYDOWN || message.wParam != VK_RETURN || !(HIWORD(message.lParam) & KF_EXTENDED)) return;
+        const DWORD at = message.time;
+        const DWORD last = g_numpadEnterAt.exchange(at);
+        if (at == last) return;  // the same press, seen the other way
+        const bool repeat = (HIWORD(message.lParam) & KF_REPEAT) != 0;
+        if (repeat && at - last < 300) return;
+        g_numpadEnters.fetch_add(1);
+        if (g_numpadEnterTold.fetch_add(1) < 3) DEV_LOG("[input] Num Enter seen by the %s%s.", seenBy, repeat ? " (marked as held; taken as a new press)" : "");
+    }
     static LRESULT CALLBACK MessageHook(int code, WPARAM removed, LPARAM data)
     {
-        if (code == HC_ACTION && removed == PM_REMOVE)
-        {
-            const auto& message = *reinterpret_cast<const MSG*>(data);
-            if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN && (HIWORD(message.lParam) & KF_EXTENDED) &&
-                !(HIWORD(message.lParam) & KF_REPEAT))
-                g_numpadEnters.fetch_add(1);
-        }
+        if (code == HC_ACTION && removed == PM_REMOVE) CountNumpadEnter(*reinterpret_cast<const MSG*>(data), "message hook");
         return CallNextHookEx(nullptr, code, removed, data);
     }
     unsigned NumpadEnters()
@@ -596,6 +607,11 @@ namespace ml::input
     {
         // Closing the game (its own exit, Alt+F4, the taskbar) must never wait on a scene holding the keys.
         if (msg == WM_CLOSE || (msg == WM_SYSCOMMAND && (wParam & 0xFFF0) == SC_CLOSE)) State::Get().closeRequested = true;
+        if (msg == WM_KEYDOWN && wParam == VK_RETURN)
+        {
+            MSG message{hwnd, msg, wParam, lParam, static_cast<DWORD>(GetMessageTime()), {}};
+            CountNumpadEnter(message, "game window");
+        }
         if (msg == WM_INPUT)          InterlockedIncrement(&g_dbgInput);
         else if (msg == WM_MOUSEMOVE) InterlockedIncrement(&g_dbgMove);
         else if (IsMouse(msg))        InterlockedIncrement(&g_dbgButton);

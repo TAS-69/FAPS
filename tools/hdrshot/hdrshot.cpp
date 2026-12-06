@@ -1,6 +1,10 @@
 // hdrshot <out.png> [x y w h]           the primary monitor as composed
 // hdrshot --game <out.png> [x y w h]    the game's window alone (Windows.Graphics.Capture): nothing drawn over it by
 //                                       other windows - overlays, notifications - is in the picture
+// hdrshot --video <seconds> <fps> <out width> <out height>
+//                                       the game's window alone, as --game, `fps` frames a second, each mapped as a
+//                                       screenshot is and scaled to the output size, written to stdout as raw 24-bit BGR
+//                                       frames: | ffmpeg -f rawvideo -pixel_format bgr24 ...
 // A screenshot of the primary monitor that looks right from an HDR desktop: the screen is read as it is composed, in
 // linear scRGB half floats (1.0 = 80 nits), scaled so Windows' SDR white level is paper white, highlights above it rolled
 // off smoothly rather than clipped, colours outside sRGB clamped, then sRGB-encoded and saved as an 8-bit PNG. On an SDR
@@ -19,8 +23,13 @@
 #include <winrt/Windows.Graphics.DirectX.h>
 #include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
 
+#include <fcntl.h>
+#include <io.h>
+
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <thread>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -101,6 +110,132 @@ static HWND gameWindow() {
     return f.best;
 }
 
+// Video: frames of the game's window, mapped as screenshots are, to stdout. A frame is sent every 1/fps seconds, the
+// latest the window showed by then (the last again when nothing changed).
+static int video(HWND window, ID3D11Device* device, ID3D11DeviceContext* context, const DXGI_OUTPUT_DESC& desc, double seconds,
+                 double fps, int ow, int oh) {
+    namespace wgc = winrt::Windows::Graphics::Capture;
+    namespace wdx = winrt::Windows::Graphics::DirectX;
+    if (!(seconds > 0) || !(fps > 0) || ow < 16 || oh < 16) return 2;
+    auto interop = winrt::get_activation_factory<wgc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
+    wgc::GraphicsCaptureItem item{nullptr};
+    if (FAILED(interop->CreateForWindow(window, winrt::guid_of<wgc::GraphicsCaptureItem>(), winrt::put_abi(item)))) return 15;
+    Ptr<IDXGIDevice> dxgi;
+    device->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&dxgi));
+    winrt::com_ptr<IInspectable> inspectable;
+    if (FAILED(CreateDirect3D11DeviceFromDXGIDevice(dxgi, inspectable.put()))) return 15;
+    const auto d3d = inspectable.as<wdx::Direct3D11::IDirect3DDevice>();
+    auto pool = wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(d3d, wdx::DirectXPixelFormat::R16G16B16A16Float, 2, item.Size());
+    auto session = pool.CreateCaptureSession(item);
+    session.IsCursorCaptureEnabled(false);
+    try { session.IsBorderRequired(false); } catch (...) {}
+    session.StartCapture();
+    const float scale = 80.f / sdrWhite(desc.DeviceName);
+    std::vector<float> halves(65536);
+    for (int i = 0; i < 65536; ++i) halves[static_cast<std::size_t>(i)] = half(static_cast<uint16_t>(i));
+    std::array<BYTE, 4097> encode{};
+    for (int i = 0; i <= 4096; ++i) encode[static_cast<std::size_t>(i)] = static_cast<BYTE>(std::lround(srgb(i / 4096.f) * 255.f));
+    Ptr<ID3D11Texture2D> staging;
+    int width = 0, height = 0;
+    bool fresh = false;
+    std::vector<BYTE> picture(static_cast<std::size_t>(ow) * oh * 3, 0);
+    _setmode(_fileno(stdout), _O_BINARY);
+    LARGE_INTEGER frequency{}, start{}, now{};
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&start);
+    const auto clock = [&] {
+        QueryPerformanceCounter(&now);
+        return static_cast<double>(now.QuadPart - start.QuadPart) / static_cast<double>(frequency.QuadPart);
+    };
+    const unsigned threads = std::clamp(std::thread::hardware_concurrency(), 1u, 16u);
+    const int total = static_cast<int>(seconds * fps + .5);
+    int result = 0;
+    for (int index = 0; index < total && !result; ++index) {
+        const double due = index / fps;
+        // Every frame that arrives until this one is due; the latest is kept.
+        for (;;) {
+            while (auto frame = pool.TryGetNextFrame()) {
+                auto access = frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
+                Ptr<ID3D11Texture2D> texture;
+                access->GetInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&texture));
+                if (!staging.p) {
+                    D3D11_TEXTURE2D_DESC td{};
+                    texture->GetDesc(&td);
+                    width = static_cast<int>((std::min)(td.Width, static_cast<UINT>(frame.ContentSize().Width)));
+                    height = static_cast<int>((std::min)(td.Height, static_cast<UINT>(frame.ContentSize().Height)));
+                    td.Usage = D3D11_USAGE_STAGING;
+                    td.BindFlags = 0;
+                    td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                    td.MiscFlags = 0;
+                    if (FAILED(device->CreateTexture2D(&td, nullptr, &staging))) {
+                        result = 9;
+                        break;
+                    }
+                }
+                D3D11_TEXTURE2D_DESC arrived{};
+                texture->GetDesc(&arrived);
+                D3D11_TEXTURE2D_DESC kept{};
+                staging->GetDesc(&kept);
+                if (arrived.Width == kept.Width && arrived.Height == kept.Height) {
+                    context->CopyResource(staging, texture);
+                    fresh = true;
+                }
+                frame.Close();
+            }
+            const double at = clock();
+            if (result || (at >= due && (staging.p || at > due + 3.))) break;
+            Sleep(static_cast<DWORD>(std::clamp((due - at) * 1000., 1., 5.)));
+        }
+        if (result) break;
+        if (fresh && staging.p) {
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if (FAILED(context->Map(staging, 0, D3D11_MAP_READ, 0, &mapped))) {
+                result = 10;
+                break;
+            }
+            const auto* base = static_cast<const BYTE*>(mapped.pData);
+            const auto rows = [&](int from, int to) {
+                constexpr float knee = .8f;
+                for (int oy = from; oy < to; ++oy) {
+                    const float sy = (oy + .5f) * height / oh - .5f;
+                    const int ya = std::clamp(static_cast<int>(std::floor(sy)), 0, height - 1), yb = std::min(ya + 1, height - 1);
+                    const auto* a = reinterpret_cast<const uint16_t*>(base + static_cast<std::size_t>(ya) * mapped.RowPitch);
+                    const auto* b = reinterpret_cast<const uint16_t*>(base + static_cast<std::size_t>(yb) * mapped.RowPitch);
+                    BYTE* out = &picture[static_cast<std::size_t>(oy) * ow * 3];
+                    for (int ox = 0; ox < ow; ++ox) {
+                        const float sx = (ox + .5f) * width / ow - .5f;
+                        const int xa = std::clamp(static_cast<int>(std::floor(sx)), 0, width - 1), xb = std::min(xa + 1, width - 1);
+                        float c[3];
+                        for (int k = 0; k < 3; ++k)
+                            c[k] = std::max(0.f, (halves[a[xa * 4 + k]] + halves[a[xb * 4 + k]] + halves[b[xa * 4 + k]] + halves[b[xb * 4 + k]]) *
+                                                     .25f * scale);
+                        const float m = std::max({c[0], c[1], c[2]});
+                        if (m > knee) {
+                            const float rolled = knee + (1.f - knee) * (1.f - std::exp(-(m - knee) / (1.f - knee)));
+                            for (auto& v : c) v *= rolled / m;
+                        }
+                        const auto code = [&](float v) { return encode[static_cast<std::size_t>(std::clamp(static_cast<int>(v * 4096.f + .5f), 0, 4096))]; };
+                        out[ox * 3 + 0] = code(c[2]);
+                        out[ox * 3 + 1] = code(c[1]);
+                        out[ox * 3 + 2] = code(c[0]);
+                    }
+                }
+            };
+            std::vector<std::thread> workers;
+            for (unsigned t = 0; t < threads; ++t)
+                workers.emplace_back(rows, static_cast<int>(oh * t / threads), static_cast<int>(oh * (t + 1) / threads));
+            for (auto& w : workers) w.join();
+            context->Unmap(staging, 0);
+            fresh = false;
+        }
+        if (std::fwrite(picture.data(), 1, picture.size(), stdout) != picture.size()) result = 12;  // the reader went away
+    }
+    std::fflush(stdout);
+    session.Close();
+    pool.Close();
+    return result;
+}
+
 // One frame of a window, in scRGB half floats; false when it cannot be had.
 static bool captureWindow(HWND window, ID3D11Device* device, ID3D11DeviceContext* context, std::vector<uint16_t>& pixels, UINT& width, UINT& height) {
     namespace wgc = winrt::Windows::Graphics::Capture;
@@ -156,6 +291,7 @@ static bool captureWindow(HWND window, ID3D11Device* device, ID3D11DeviceContext
 }
 
 int wmain(int argc, wchar_t** argv) {
+    const bool videoMode = argc >= 6 && wcscmp(argv[1], L"--video") == 0;
     const bool game = argc >= 2 && wcscmp(argv[1], L"--game") == 0;
     if (game) {
         ++argv;
@@ -193,6 +329,14 @@ int wmain(int argc, wchar_t** argv) {
     Ptr<ID3D11Device> device;
     Ptr<ID3D11DeviceContext> context;
     if (FAILED(D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context))) return 5;
+    if (videoMode) {
+        const HWND window = gameWindow();
+        if (!window) {
+            std::fwprintf(stderr, L"the game is not running\n");
+            return 14;
+        }
+        return video(window, device, context, desc, _wtof(argv[2]), _wtof(argv[3]), _wtoi(argv[4]), _wtoi(argv[5]));
+    }
     std::vector<uint16_t> pixels;
     UINT width = 0, height = 0;
     bool hdrDesktop = false;

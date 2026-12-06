@@ -6,7 +6,9 @@
 #include "core/pack.h"
 #include "core/spots.h"
 #include "game/actions.h"
+#include "game/camera.h"
 #include "game/compat.h"
+#include "game/director.h"
 #include "game/library.h"
 #include "game/stage.h"
 #include "game/triggers.h"
@@ -16,6 +18,7 @@
 #include "ui/menu.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -369,6 +372,11 @@ std::vector<AnySetting> allSettings() {
         {"FreeCamera", "Free camera while a scene plays", true, 0., 1., 1.},
         {"FadeWhilePlaying", "Windows fade while a scene plays", true, 0., 1., 1.},
         {"FadeOpacity", "Faded windows show (%)", false, 5., 100., 20.},
+        {"MmdCamera", "MMD cameras direct the free camera", true, 0., 1., 0.},
+        {"GameFieldOfView", "Game's field of view (degrees)", false, 20., 120., 45.},
+        {"PackShots", "Camera shots direct the free camera", true, 0., 1., 1.},
+        {"CameraTakeBack", "Camera comes back after (seconds, 0 never)", false, 0., 30., 3.},
+        {"ScreenEffects", "Screen effects", true, 0., 1., 1.},
     };
     for (const auto& w : window) {
         float now = 0.f;
@@ -526,6 +534,129 @@ std::uint32_t FAPS_CALL compatibility(char* out, std::uint32_t capacity) {
     } catch (...) { return 0; }
 }
 
+// ---- SDK 3: the camera ----
+
+int FAPS_CALL cameraState(FapsCameraState* state) {
+    if (!state || state->size < sizeof(FapsCameraState)) return 0;
+    try {
+        const auto now = director::info();
+        *state = {};
+        state->size = sizeof(FapsCameraState);
+        const bool live = now.live && stage::status().open && camera::active();
+        state->live = live;
+        state->who = live ? static_cast<int32_t>(now.who) : FAPS_CAMERA_GAME;
+        state->shot = live && now.shot >= 0 ? now.shot + 1 : 0;
+        state->waiting = live ? static_cast<int32_t>(now.waiting) : 0;
+        state->take_back_in = live ? now.takeBackIn : 0.f;
+        state->mmd_frame = live ? now.mmdFrame : 0.f;
+        for (int i = 0; i < 3; ++i) {
+            state->eye[i] = now.eye[i];
+            state->forward[i] = now.forward[i];
+            state->up[i] = now.up[i];
+        }
+        put(state->shot_name, live ? now.shotName : std::string());
+        put(state->mmd_camera, live ? now.mmdName : std::string());
+        return live ? 1 : 0;
+    } catch (...) { return 0; }
+}
+stage::RigPoint rigPoint(const FapsCameraPoint& p) {
+    stage::RigPoint out;
+    out.actor = reinterpret_cast<std::uintptr_t>(p.actor);
+    out.spot = text(p.spot).empty() ? "feet" : text(p.spot);
+    if (out.spot != "feet" && spotIndex(out.spot) < 0) out.spot = "head";
+    for (int i = 0; i < 3; ++i) out.offset[i] = std::isfinite(p.offset[i]) ? std::clamp(p.offset[i], -1e6f, 1e6f) : 0.f;
+    return out;
+}
+int FAPS_CALL setCamera(const FapsCameraRig* rig) {
+    if (!rig || rig->size < sizeof(FapsCameraRig)) return 0;
+    try {
+        director::Rig made;
+        made.eye = rigPoint(rig->eye);
+        made.target = rigPoint(rig->target);
+        made.glide = rig->glide;
+        made.lag = rig->lag;
+        director::rig(made);
+        return 1;
+    } catch (...) { return 0; }
+}
+int FAPS_CALL releaseCamera(float glide) { try { director::release(glide); return 1; } catch (...) { return 0; } }
+int FAPS_CALL cutToShot(const char* shot, float seconds) { try { return director::cut(text(shot), seconds) ? 1 : 0; } catch (...) { return 0; } }
+int FAPS_CALL addShotHere(const char* name, float at, float length) {
+    try {
+        const auto status = stage::status();
+        std::array<float, 3> eye{}, forward{}, up{};
+        Shot shot;
+        if (!status.open || !camera::view(eye, forward, up) || !stage::shotFromView(eye, forward, shot)) return 0;
+        const auto item = find(status.packId.c_str());
+        if (!item) return 0;
+        auto pack = item->pack;
+        shot.name = text(name).empty() ? "Shot " + std::to_string(pack.shots.size() + 1) : text(name);
+        shot.start = std::isfinite(at) ? std::clamp(at, 0.f, 7200.f) : 0.f;
+        shot.length = std::isfinite(length) && length > .05f ? (std::min)(length, 7200.f) : 4.f;
+        pack.shots.push_back(shot);
+        pack.tidy();
+        std::string error;
+        if (!savePack(item->folder, pack, error)) return 0;
+        ui::libraryChanged(item->folder);
+        return static_cast<int>(pack.shots.size());
+    } catch (...) { return 0; }
+}
+
+// ---- SDK 3: carried objects ----
+
+std::uint32_t FAPS_CALL attachObject(std::uint32_t carrier, const char* object, std::uint32_t holder, const char* to, const float* move,
+                                     const float* turn, float blendIn, float seconds) {
+    try {
+        Vec3 m{}, t{};
+        for (int i = 0; i < 3; ++i) {
+            if (move) m[static_cast<std::size_t>(i)] = move[i];
+            if (turn) t[static_cast<std::size_t>(i)] = turn[i];
+        }
+        return stage::addAttachment(static_cast<int>(carrier), text(object), static_cast<int>(holder), text(to), m, t,
+                                    std::isfinite(blendIn) ? blendIn : 0.f, std::isfinite(seconds) ? seconds : 0.f);
+    } catch (...) { return 0; }
+}
+int FAPS_CALL releaseObject(std::uint32_t id, float blendOut) { try { return stage::releaseAttachment(id, blendOut) ? 1 : 0; } catch (...) { return 0; } }
+int FAPS_CALL releaseObjects(float blendOut) { try { return stage::releaseAttachments(std::isfinite(blendOut) ? blendOut : 0.f); } catch (...) { return 0; } }
+int FAPS_CALL moveObject(std::uint32_t id, const float* move, const float* turn, float size) {
+    try {
+        Vec3 m{}, t{};
+        for (int i = 0; i < 3; ++i) {
+            if (move) m[static_cast<std::size_t>(i)] = move[i];
+            if (turn) t[static_cast<std::size_t>(i)] = turn[i];
+        }
+        return stage::moveAttachment(id, m, t, size) ? 1 : 0;
+    } catch (...) { return 0; }
+}
+// ---- SDK 3: screen effects ----
+
+std::uint32_t FAPS_CALL addScreenEffect(const FapsScreenEffect* effect, float seconds) {
+    try {
+        if (!effect || effect->size < sizeof(FapsScreenEffect)) return 0;
+        Effect e;
+        e.kind = text(effect->kind);
+        e.amount = effect->amount;
+        e.colour = {effect->colour[0], effect->colour[1], effect->colour[2]};
+        e.role = static_cast<int>((std::min)(effect->role, 64u));
+        e.spot = effect->spot ? text(effect->spot) : std::string("head");
+        e.radius = effect->radius;
+        e.fadeIn = effect->fade_in;
+        e.fadeOut = effect->fade_out;
+        return stage::addScreenEffect(e, seconds);
+    } catch (...) { return 0; }
+}
+int FAPS_CALL removeScreenEffect(std::uint32_t id, float fadeOut) { try { return stage::removeScreenEffect(id, fadeOut) ? 1 : 0; } catch (...) { return 0; } }
+int FAPS_CALL clearScreenEffects(float fadeOut) { try { return stage::clearScreenEffects(fadeOut); } catch (...) { return 0; } }
+std::uint32_t FAPS_CALL screenEffectCount() { return static_cast<std::uint32_t>(faps::effectCount()); }
+int FAPS_CALL screenEffectName(std::uint32_t index, char* out, std::uint32_t capacity) {
+    return index < static_cast<std::uint32_t>(faps::effectCount()) ? copyName(effectInfo(static_cast<int>(index)).id, out, capacity) : 0;
+}
+
+std::uint32_t FAPS_CALL sdkCarryCount() { return static_cast<std::uint32_t>(faps::carryCount()); }
+int FAPS_CALL sdkCarryName(std::uint32_t index, char* out, std::uint32_t capacity) {
+    return index < static_cast<std::uint32_t>(faps::carryCount()) ? copyName(carryInfo(static_cast<int>(index)).id, out, capacity) : 0;
+}
+
 static_assert(FAPS_PART_BODY == static_cast<int>(wardrobe::Group::body) && FAPS_PART_OTHER == static_cast<int>(wardrobe::Group::other));
 
 const FapsApi api{
@@ -546,6 +677,9 @@ const FapsApi api{
     bodyState,
     addEventListener, removeEventListener,
     compatibility,
+    cameraState, setCamera, releaseCamera, cutToShot, addShotHere,
+    attachObject, releaseObject, releaseObjects, sdkCarryCount, sdkCarryName, moveObject,
+    addScreenEffect, removeScreenEffect, clearScreenEffects, screenEffectCount, screenEffectName,
 };
 }
 

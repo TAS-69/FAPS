@@ -1,27 +1,34 @@
-[center][img]https://raw.githubusercontent.com/TAS-69/FAPS/main/docs/assets/banner.jpg[/img]
+[center][img]https://staticdelivery.nexusmods.com/mods/8969/images/4684/4684-1796413125-648699511.png[/img]
 [size=3][color=#FFCD5C]POSE. ANIMATE. STAGE SCENES. Holds that actually hold.[/color][/size][/center]
 
-[size=4][color=#F75C7C][b]Please read first[/b][/color][/size]
-
-[b]F.A.P.S does NOT add any animations to the game by itself.[/b] It is a framework and a tool for creators and mod authors. It plays animations that you import (FBX, GLB or glTF), or packs that other creators have made and shared, and it gives other mods an SDK to build on. Installed on its own, with nothing imported, there is nothing for it to play yet.
-
+[quote][b]F.A.P.S does NOT add any animations to the game by itself.[/b] It is a framework and a tool for creators and mod authors. It plays animations that you import (FBX, GLB, glTF, MMD's VMD, or Skyrim's HKX with SexLab and OStim scenes), or packs that other creators have made and shared, and it gives other mods an SDK to build on. Installed on its own, with nothing imported, there is nothing for it to play yet.[/quote]
 [size=4][color=#F75C7C][b]Description[/b][/color][/size]
-
-I made F.A.P.S (Framework for Animation and Posing Systems) so that any animation you can find or make can be played on the characters of CD. Import a file, pick who plays each part, press Play. On top of that there is a full Studio for putting several characters, sounds, outfit changes, facial expressions and holds on one timeline, and sharing the result as a single pack file that anyone with F.A.P.S can install.
+I made F.A.P.S (Framework for Animation and Posing Systems) so that any animation you can find or make can be played on the characters of CD. Import a file, pick who plays each part, press Play. On top of that there is a full Studio for putting several characters, sounds, outfit changes, facial expressions, holds, camera shots, carried objects and screen effects on one timeline, and sharing the result as a single pack file that anyone with F.A.P.S can install.
 
 Holds are the part that took the most time and effort by far. A hand on a wrist, palms together, a hand on a hip: F.A.P.S solves them on its own simulated skeletons, with real joint limits and gravity, and then puts the game's characters in that pose exactly. So the hand stays on the wrist, whatever the two bodies' sizes are.
 
 The full guide, with simple and advanced pages for every feature and the SDK, is on the [url=https://github.com/TAS-69/FAPS/wiki][b]GitHub wiki[/b][/url].
 
-[size=4][color=#F75C7C][b]Main features[/b][/color][/size]
+Questions, help and pack sharing also happen on the [url=https://discord.gg/fAFPPEDgpQ][b][color=#FFCD5C]Mostly Stable HQ Discord[/color][/b][/url]: [b]#faps-support[/b] for help, [b]#faps-bug-reports[/b] for bugs and [b]#faps-packs[/b] to share what you make. The Posts and Bugs tabs here work too.
 
+[size=4][color=#F75C7C][b]New in 1.0.2[/b][/color][/size]
 [list]
-[*][b]Import and play[/b] - FBX, GLB and glTF, from Mixamo, Blender/Rigify, Unreal, Unity, VRM, 3ds Max and more. A T-pose file lands on the game's skeletons without anyone ending up in a T-pose.[/*]
-[*][b]Cast anyone nearby[/b] - the player or anyone within 60 m, several characters at once, with sound kept in sync.[/*]
+[*][b]Skyrim animations[/b] - Skyrim Special Edition HKX clips, and whole SexLab, OStim and SexLab P+ scenes from the packs you already have: each actor a character, each stage looping until you press Next.[/*]
+[*][b]MMD[/b] - MikuMikuDance motions (VMD) and poses (VPD), with their lip sync, blinks and smiles on the face lane, the dance's own song kept in time, and its camera. An MMD camera can direct the free camera, so a dance films itself. Hand poses lie over a dance as they do in MMD.[/*]
+[*][b]Camera shots[/b] - place cameras in the Studio that stand still, follow someone or keep a face in view, cut or glide in, and hand the view back the moment you move.[/*]
+[*][b]Carried objects[/b] - a sword from the hip to a hand, a shield off the back, or a weapon handed to someone else, for as long as you like.[/*]
+[*][b]Screen effects[/b] - fades, flashes, tints, colour, blur, a focus on someone, a vignette and film bars, in SDR and HDR.[/*]
+[*][b]SDK 3[/b] - the camera, carried objects and screen effects for other mods, and a fourth example.[/*]
+[*]Plus a long round of fixes: imports sorted by kind in Play, parts that know whose they are, partners that arrive on their mark, and a crashed scene's changes put back the next time you load in. The full list is in the changelog.[/*]
+[/list]
+[size=4][color=#F75C7C][b]Main features[/b][/color][/size]
+[list]
+[*][b]Import and play[/b] - FBX, GLB and glTF, from Mixamo, Blender/Rigify, Unreal, Unity, VRM, 3ds Max and more, plus MMD and Skyrim (above). A T-pose file lands on the game's skeletons without anyone ending up in a T-pose.[/*]
+[*][b]Cast anyone nearby[/b] - the player or anyone within 60 m (adjustable from 10 to 200 m), several characters at once, with sound kept in sync.[/*]
 [*][b]Fits every body[/b] - bone lengths and scale come from each character as drawn. Feet stay planted, a lying pose lies on the floor and hands keep touching what they touched in the file.[/*]
 [*][b]Outfit[/b] - hide or show any part someone wears or carries, or the whole outfit, underwear or weapons at once. Scenes put it all back when they end.[/*]
 [*][b]Body[/b] - chest to calves, for replacement bodies that are fuller without changing the skeleton, remembered per character. Bodies reshaped by [url=https://www.nexusmods.com/crimsondesert/mods/3660][b][color=#FFCD5C]Instant Surgery[/color][/b][/url] or its [url=https://www.nexusmods.com/crimsondesert/mods/4678][b][color=#FFCD5C]Remake[/color][/b][/url] are measured for you.[/*]
-[*][b]Studio[/b] - a timeline with a lane for every character: animations, the game's own clips, sounds, actions, expressions, sections and holds. Drag, trim and scrub, with undo and autosave. Resizable, and it scales to any display.[/*]
+[*][b]Studio[/b] - a timeline with a lane for every character: animations, the game's own clips, sounds, actions, expressions, sections, holds, camera shots, carried objects and screen effects. Drag, trim and scrub, with undo and autosave. Resizable, and it scales to any display.[/*]
 [*][b]Sections and triggers[/b] - stages that play once, loop until a button is pressed, or hold until it is, with speed curves and your own button wording.[/*]
 [*][b]Holds[/b] - 32 spots on every body, joint limits, gravity and the holder leading. In testing, held parts stayed within a millimetre or two. [b]Find holds[/b] finds the ones your animations already have.[/*]
 [*][b]Expressions[/b] - 18 of the game's own faces, with strength, fades and easing.[/*]
@@ -29,12 +36,10 @@ The full guide, with simple and advanced pages for every feature and the SDK, is
 [*][b]Out of the way[/b] - while a scene plays, every window but Play and Pause fades, and comes back when the mouse moves over it.[/*]
 [*][b]Every setting in game[/b] - a switch or slider for everything, each group with a Defaults button. Your settings survive updates.[/*]
 [*][b]Share packs[/b] - export one .fapspack file with everything inside; install other people's in one click.[/*]
-[*][b]SDK for mod authors[/b] - plain C, nothing to link: play packs, press triggers, add holds and expressions live, change any setting, add your own timeline actions, listen for events.[/*]
+[*][b]SDK for mod authors[/b] - plain C, nothing to link: play packs, press triggers, add holds and expressions live, change any setting, add your own timeline actions, listen for events, and since SDK 3 direct the camera, carried objects and screen effects.[/*]
 [/list]
-
 [size=4][color=#F75C7C][b]What it does NOT include[/b][/color][/size]
-
-F.A.P.S does NOT include any animations, outfits, bodies or game files. It does not change any game files on disk either; everything happens in memory while the game runs. It also does not play MMD (.vmd) motions.
+F.A.P.S does NOT include any animations, outfits, bodies or game files. It does not change any game files on disk either; everything happens in memory while the game runs. MMD files are read for their motion, faces and camera only: no MMD models, physics or props. Skyrim animations and SexLab/OStim scenes are read from the packs you already have, on Skyrim Special Edition's own skeleton: no Skyrim animations, packs or files are included, and creatures, props and SexLab's sounds are not carried over yet.
 
 [size=4][color=#F75C7C][b]Requirements[/b][/color][/size]
 
@@ -42,7 +47,6 @@ F.A.P.S does NOT include any animations, outfits, bodies or game files. It does 
 [list]
 [*][url=https://www.nexusmods.com/crimsondesert/mods/633][b][color=#FFCD5C]Definitive Mod Manager (DMM)[/color][/b][/url] by [url=https://www.nexusmods.com/profile/AerowynX][color=#FF9E9A]AerowynX[/color][/url] - for its ASI loader.[/*]
 [/list]
-
 [b]Optional[/b] (none are needed, F.A.P.S just works nicely with them):
 [list]
 [*][url=https://www.nexusmods.com/crimsondesert/mods/3636][b][color=#FFCD5C]Two Reasons - Ultimate Full-body Physics[/color][/b][/url] by [url=https://www.nexusmods.com/profile/AlexeySova][color=#FF9E9A]AlexeySova[/color][/url], or its [url=https://www.nexusmods.com/crimsondesert/mods/4679][b][color=#FFCD5C]Remake[/color][/b][/url] by [url=https://www.nexusmods.com/crimsondesert/users/134425253][color=#FF9E9A]Kendoins[/color][/url] - F.A.P.S never writes a spring bone and poses each character before the physics step, so breasts, buttocks and thighs keep moving with F.A.P.S's poses, holds and all.[/*]
@@ -50,22 +54,18 @@ F.A.P.S does NOT include any animations, outfits, bodies or game files. It does 
 [*][url=https://www.nexusmods.com/crimsondesert/mods/4279][b][color=#FFCD5C]Hex Appeal[/color][/b][/url] by [url=https://www.nexusmods.com/profile/TASx69][color=#FF9E9A]TASx69[/color][/url] (mine) - its witches' outfit actions show up in the Studio, and its shaped bodies are measured like Instant Surgery's.[/*]
 [*][url=https://www.nexusmods.com/crimsondesert/mods/4348][b][color=#FFCD5C]Dusk and Dawn - Witching Hour[/color][/b][/url] by [url=https://www.nexusmods.com/profile/Restiuscaesar][color=#FF9E9A]Restius[/color][/url] - its summoned witches can be cast in any role.[/*]
 [/list]
-
 Nothing from these mods is included in F.A.P.S or copied into it. Please install them from their own pages. F.A.P.S was checked in game with the originals (Two Reasons 1.0.7 and Instant Surgery 0.9.6). The remakes are community continuations of the same open-source code and should work the same way, although they have not been tested with F.A.P.S yet.
 
 [size=4][color=#F75C7C][b]Installation[/b][/color][/size]
-
 [list=1]
 [*]Close Crimson Desert.[/*]
-[*]In [url=https://www.nexusmods.com/crimsondesert/mods/633][b][color=#FFCD5C]DMM[/color][/b][/url], go to [b]Mods[/b] and [b]Import[/b] the F.A.P.S ZIP.[/*]
-[*]Under [b]ASI Mods[/b], make sure [b]FAPS[/b] is switched on.[/*]
+[*]Download [b]F.A.P.S[/b] from Nexus for [url=https://www.nexusmods.com/crimsondesert/mods/633][b][color=#FFCD5C]DMM[/color][/b][/url].[/*]
+[*]Under [b]ASI Mods[/b], make sure [b]F.A.P.S[/b] is switched on.[/*]
 [*]Start the game and press [b]numpad Enter[/b].[/*]
 [/list]
-
-To update, import the new ZIP the same way. Your library, bodies and settings live in [b]bin64\FAPS\[/b] and are kept.
+To update, import the new ZIP the same way. Your library, bodies and settings live in [b]bin64\FAPS\[/b] and are kept. If [b]ASI Mods[/b] then lists F.A.P.S more than once, only one of them runs: switch on the newest and switch the others off.
 
 [size=4][color=#F75C7C][b]Keys[/b][/color][/size]
-
 [list]
 [*][b]Numpad Enter[/b] - open F.A.P.S, or put every window away[/*]
 [*][b]Numpad *[/b] - Play[/*]
@@ -73,35 +73,21 @@ To update, import the new ZIP the same way. Your library, bodies and settings li
 [*][b]Numpad +[/b] - press the scene's on-screen button[/*]
 [*][b]Numpad /[/b] - play or pause; hold it to stop[/*]
 [/list]
-
 While F.A.P.S is open the game gets no keys, mouse or controller from you, so reaching for a window never turns the camera; close it with [b]Numpad Enter[/b] to play. Settings can turn that off.
 
-While a scene plays: the mouse looks, [b]WASD[/b] moves the camera, [b]Space[/b] and [b]Ctrl[/b] go up and down, [b]Shift[/b] is faster and [b]Alt[/b] slower. The keys can be changed (see the wiki).
+While a scene plays: the mouse looks, [b]WASD[/b] moves the camera, [b]Space[/b] and [b]Ctrl[/b] go up and down, [b]Shift[/b] is faster and [b]Alt[/b] slower.
+
+[b]No numpad?[/b] Every key can be changed. In DMM, click [b]Config[/b] beside F.A.P.S on the ASI Mods tab and change the numbers under [Keys] (Windows key codes: F5 to F12 are 116 to 123, Insert 45, Home 36). To keep them through updates, put the same [Keys] section in [b]bin64\FAPS\Settings.ini[/b] instead. The [url=https://github.com/TAS-69/FAPS/wiki/Settings-Files]wiki[/url] has the full list.
 
 [size=4][color=#F75C7C][b]Compatibility[/b][/color][/size]
-
 F.A.P.S finds every game address it uses by signature when the game starts, and checks them before touching anything. It was built and tested on [b]Crimson Desert 2.06.01 (Steam)[/b]. On another build, if anything is missing, F.A.P.S changes nothing in the game and tells you; bin64\FAPS.log has the details.
 
-Although not every animation, rig and mod combination has been tested, the [url=https://github.com/TAS-69/FAPS/blob/main/docs/stress-test-0.6.0/NOTES.md]stress test notes[/url] list what has been, with screenshots. Known limits: the floor is taken as flat ground under the first character (slopes and stairs are not followed yet), and please stop a scene before dismissing a summoned character who is in it.
+Although not every animation, rig and mod combination has been tested, the [url=https://github.com/TAS-69/FAPS/blob/main/docs/stress-test-0.6.0/NOTES.md]stress test notes[/url] list what has been, with screenshots. Known limits: the floor is taken as flat ground under the first character (slopes and stairs are not followed yet), and please stop a scene before dismissing a summoned character who is in it. A stage change between very different poses (standing to lying) can still snap for a frame or two. And, very rarely, the game has crashed a little while into a scene with an NPC in it; I am still chasing that one, and if it happens to you, your FAPS.log now has more to tell me. If a scene was playing when the game closed, whatever it changed (outfits included) is put back the next time you load in.
 
 [size=4][color=#F75C7C][b]For mod authors[/b][/color][/size]
-
-Almost everything the windows do, another mod can do through the SDK: faps.h and three examples, in the main download's SDK folder and as a separate [b]F.A.P.S SDK[/b] download under Optional files. It is plain C with nothing to link, and mods built against an older SDK keep working. See the [url=https://github.com/TAS-69/FAPS/wiki/SDK-Quick-Start]SDK quick start[/url] and the [url=https://github.com/TAS-69/FAPS/wiki/SDK-Reference]full reference[/url].
+Almost everything the windows do, another mod can do through the SDK: faps.h and four examples, in the main download's SDK folder and as a separate [b]F.A.P.S SDK[/b] download under Optional files. It is plain C with nothing to link, and mods built against an older SDK keep working. See the [url=https://github.com/TAS-69/FAPS/wiki/SDK-Quick-Start]SDK quick start[/url] and the [url=https://github.com/TAS-69/FAPS/wiki/SDK-Reference]full reference[/url]. Questions about building on it go in [b]#faps-sdk[/b] on the [url=https://discord.gg/fAFPPEDgpQ]Discord[/url].
 
 [size=4][color=#F75C7C][b]Source, licence and credits[/b][/color][/size]
-
 The source is on [url=https://github.com/TAS-69/FAPS]GitHub[/url]. My own F.A.P.S code is released under the Zero-Clause BSD licence: use it, change it, ship it, no need to ask. Credit is welcome but not required.
 
-The third-party code built into F.A.P.S keeps its own licence, and every notice is in the package:
-[list]
-[*][url=https://github.com/TsudaKageyu/minhook][b][color=#FFCD5C]MinHook[/color][/b][/url] by [url=https://github.com/TsudaKageyu][color=#FF9E9A]Tsuda Kageyu[/color][/url] - BSD 2-Clause[/*]
-[*][url=https://github.com/ufbx/ufbx][b][color=#FFCD5C]ufbx[/color][/b][/url] by [url=https://github.com/bqqbarbhg][color=#FF9E9A]Samuli Raivio[/color][/url] - MIT[/*]
-[*][url=https://github.com/jkuhlmann/cgltf][b][color=#FFCD5C]cgltf[/color][/b][/url] by [url=https://github.com/jkuhlmann][color=#FF9E9A]Johannes Kuhlmann[/color][/url] - MIT[/*]
-[*][url=https://github.com/ocornut/imgui][b][color=#FFCD5C]Dear ImGui[/color][/b][/url] by [url=https://github.com/ocornut][color=#FF9E9A]Omar Cornut[/color][/url] - MIT[/*]
-[*][url=https://github.com/Moon-yungg/crimson-desert-world-builder][b][color=#FFCD5C]World Builder[/color][/b][/url] by [url=https://github.com/Moon-yungg][color=#FF9E9A]Moon-yungg[/color][/url] - the camera, scene node and lens layout, MIT[/*]
-[*][url=https://github.com/XeTrinityz/Trinity][b][color=#FFCD5C]Trinity[/color][/b][/url] by [url=https://github.com/XeTrinityz][color=#FF9E9A]XeTrinityz[/color][/url] - the DX12 overlay and controller hooks, carried through [url=https://www.nexusmods.com/crimsondesert/mods/3402][b][color=#FFCD5C]Master Looter[/color][/b][/url] by [url=https://www.nexusmods.com/profile/shin234][color=#FF9E9A]Seth (shin234)[/color][/url], MIT[/*]
-[*][url=https://github.com/Alzucard/ModActivator][b][color=#FFCD5C]ModActivator[/color][/b][/url] by [url=https://github.com/Alzucard][color=#FF9E9A]Alzucard[/color][/url] - the overlay's input layer, MIT-0[/*]
-[/list]
-
-Thank you for trying it, and have a great day
--TASx69
+The third-party code built into F.A.P.S keeps its own licence, and every notice is in the package.

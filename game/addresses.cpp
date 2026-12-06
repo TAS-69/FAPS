@@ -5,6 +5,7 @@
 #include "addresses.h"
 #include "../overlay/core/log.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdio>
@@ -120,6 +121,31 @@ bool countBytes(const unsigned char* begin, std::size_t size, std::uint32_t* fre
     }
 }
 
+// Direct calls (E8 rel32) to `target` in one section, up to `limit`; -1 on a fault, `limit + 1` when there are more.
+int findCalls(const unsigned char* begin, std::uint32_t rva, std::size_t size, std::uint32_t target, std::uint32_t* found, int limit) {
+    __try {
+        int count = 0;
+        if (size < 5) return 0;
+        const unsigned char* cursor = begin;
+        const unsigned char* last = begin + size - 5;
+        while (cursor <= last) {
+            cursor = static_cast<const unsigned char*>(std::memchr(cursor, 0xe8, static_cast<std::size_t>(last - cursor) + 1));
+            if (!cursor) break;
+            std::int32_t offset = 0;
+            std::memcpy(&offset, cursor + 1, 4);
+            const auto at = rva + static_cast<std::uint32_t>(cursor - begin);
+            if (std::int64_t(at) + 5 + offset == std::int64_t(target)) {
+                if (count == limit) return limit + 1;
+                found[count++] = at;
+            }
+            ++cursor;
+        }
+        return count;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
 int findLocator(const unsigned char* begin, std::uint32_t rva, std::size_t size, std::uint32_t descriptor, std::uint32_t* found) {
     __try {
         int count = 0;
@@ -194,6 +220,29 @@ public:
         const auto target = static_cast<std::uint32_t>(std::int64_t(site) + 5 + offset);
         const auto* section = image_.at(target);
         return section && section->code ? target : 0;
+    }
+
+    // The first match of a signature inside [from, from + length) of the game's code.
+    std::uint32_t inside(const char* text, std::uint32_t from, std::uint32_t length) {
+        Pattern p;
+        const auto* section = image_.at(from);
+        if (!prepare(text, p) || !section || !section->code) return 0;
+        length = (std::min)(length, section->rva + section->size - from);
+        std::size_t at = 0;
+        return scan(image_.base + from, length, &p, &at, 1) == 1 ? from + static_cast<std::uint32_t>(at) : 0;
+    }
+
+    // Every direct call to `target` in the game's code: how many, or 0 when there are none, more than `limit` or the
+    // code could not be read.
+    std::uint32_t callers(std::uint32_t target, std::uint32_t* found, int limit) const {
+        int total = 0;
+        for (const auto& s : image_.sections) {
+            if (!s.code) continue;
+            const int n = findCalls(image_.base + s.rva, s.rva, s.size, target, found + total, limit - total);
+            if (n < 0 || n > limit - total) return 0;
+            total += n;
+        }
+        return static_cast<std::uint32_t>(total);
     }
 
     std::uint32_t rtti(const char* name) {
@@ -300,6 +349,20 @@ Addresses resolve(const Image& image) {
     a.partGet = find.one("48 83 EC 28 48 8B 01 4C 8B 40 08 B8 D8 00 00 00");
     a.intern = find.one("48 89 5C 24 20 44 89 44 24 18 48 89 54 24 10 48 89 4C 24 08 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 D9");
     if (!want("outfit parts", {a.partSet, a.partGet, a.intern})) a.partSet = a.partGet = a.intern = 0;
+    if (a.partSet) {
+        // partSet ends by handing its one key to the switch: lea rdx,[rsp+48h]; mov rcx,[rcx]; call; add rsp,68h; ret.
+        const auto handOver = find.inside("48 8D 54 24 48 48 8B 09 E8 ?? ?? ?? ?? 48 83 C4 68 C3", static_cast<std::uint32_t>(a.partSet), 0x100);
+        const auto partSwitch = handOver ? find.call(handOver + 8) : 0;
+        std::uint32_t sites[Addresses::maxSwitchSites]{};
+        const auto count = partSwitch ? find.callers(partSwitch, sites, Addresses::maxSwitchSites) : 0;
+        // partSet's own call has to be among them, or this is not the switch it looks like.
+        const bool sure = count && std::find(sites, sites + count, handOver + 8) != sites + count;
+        if (want("held parts", {sure ? std::uintptr_t(partSwitch) : 0})) {
+            a.partSwitch = partSwitch;
+            a.partSwitchSiteCount = count;
+            for (std::uint32_t i = 0; i < count; ++i) a.partSwitchSites[i] = sites[i];
+        }
+    }
     a.internTable = find.reference("48 83 3D ?? ?? ?? ?? 00 75 11 0F 1F 44 00 00 F3 90 48 83 3D ?? ?? ?? ?? 00 74 F4 49 8B F5", 3, 8);
     if (!want("part names", {a.internTable})) a.internTable = 0;
     a.cameraPose = find.one("48 81 EC 88 00 00 00 C5 FC 10 02 C5 FC 11 41 48 C5 FC 10 4A 20 C5 FA 10 2D ?? ?? ?? ?? 48 8B 84 24 B8 00 00");
@@ -309,25 +372,38 @@ Addresses resolve(const Image& image) {
     a.cameraManager = find.rtti(".?AVCameraManager@pa@@");
     if (!want("free camera", {a.cameraPose, a.cameraScene, a.cameraCurrent, a.worldRoot, a.cameraManager}))
         a.cameraPose = a.cameraScene = a.cameraCurrent = a.worldRoot = a.cameraManager = 0;
+    // Its prologue, its ten saved vector registers and its first three moves: the update keeps the component in r14
+    // and the incoming transform in rsi.
+    a.itemTransform = find.one("48 8B C4 48 89 58 18 48 89 50 10 55 56 57 41 54 41 55 41 56 41 57 48 8D A8 58 FD FF FF 48 81 EC 70 03 00 00 "
+                               "C5 F8 29 70 B8 C5 F8 29 78 A8 C5 78 29 40 98 C5 78 29 48 88 C5 78 29 90 78 FF FF FF C5 78 29 98 68 FF FF FF "
+                               "C5 78 29 A0 58 FF FF FF C5 78 29 A8 48 FF FF FF C5 78 29 B0 38 FF FF FF C5 78 29 B8 28 FF FF FF "
+                               "49 8B F0 4C 8B F1 32 DB 48 8B 41 08");
+    a.nodeWorld = find.one("4C 8B DC 55 41 56 41 57 48 81 EC 90 00 00 00 48 8B 81 80 00 00 00 4C 8B F2 48 8B E9 48 85 C0 74 74 48 8B 40 08 "
+                           "48 85 C0 74 6B 80 78 15 00 75 65");
+    a.nodeWorldCache = find.one("4C 8B DC 49 89 73 10 49 89 7B 18 55 49 8D 6B A1 48 81 EC 90 00 00 00 83 B9 44 02 00 00 00 41 0F B6 F0 48 8B FA");
+    if (!want("carried items", {a.itemTransform, a.nodeWorld, a.nodeWorldCache})) a.itemTransform = a.nodeWorld = a.nodeWorldCache = 0;
 
     // The game registers its AI events by name, and each registration ends by filling that event's 16-byte record:
-    // lea r14,[name] ... lea rcx,[record]; mov r8b,1; call.
-    const auto record = [&](const char* name) -> std::uintptr_t {
-        Pattern p;
-        p.length = std::strlen(name) + 1;
-        std::memcpy(p.bytes, name, p.length);
-        std::uint32_t text = 0;
-        int count = 0;
-        for (const auto& s : image.sections) {
-            if (!s.readOnly) continue;
-            std::size_t at[2];
-            const int n = scan(image.base + s.rva, s.size, &p, at, 2);
-            if (n > 0) {
-                text = s.rva + static_cast<std::uint32_t>(at[0]);
-                count += n;
+    // lea r14,[name] ... lea rcx,[record]; mov r8b,1; call. All the names wanted are looked up in one pass over the code.
+    const auto records = [&](const std::vector<const char*>& names) {
+        std::vector<std::uintptr_t> found(names.size(), 0);
+        std::vector<std::uint32_t> texts(names.size(), 0);
+        for (std::size_t k = 0; k < names.size(); ++k) {
+            Pattern p;
+            p.length = std::strlen(names[k]) + 1;
+            std::memcpy(p.bytes, names[k], p.length);
+            int count = 0;
+            for (const auto& s : image.sections) {
+                if (!s.readOnly) continue;
+                std::size_t at[2];
+                const int n = scan(image.base + s.rva, s.size, &p, at, 2);
+                if (n > 0) {
+                    texts[k] = s.rva + static_cast<std::uint32_t>(at[0]);
+                    count += n;
+                }
             }
+            if (count != 1) texts[k] = 0;
         }
-        if (count != 1) return 0;
         for (const auto& s : image.sections) {
             if (!s.code) continue;
             std::vector<unsigned char> code(s.size);
@@ -336,21 +412,30 @@ Addresses resolve(const Image& image) {
                 if (code[i - 3] != 0x4c || code[i - 2] != 0x8d || code[i - 1] != 0x35) continue;
                 std::int32_t offset = 0;
                 std::memcpy(&offset, code.data() + i, 4);
-                if (std::int64_t(s.rva) + std::int64_t(i) + 4 + offset != text) continue;
+                const auto text = static_cast<std::uint32_t>(std::int64_t(s.rva) + std::int64_t(i) + 4 + offset);
+                const auto which = std::find(texts.begin(), texts.end(), text);
+                if (!text || which == texts.end()) continue;
+                const auto k = static_cast<std::size_t>(which - texts.begin());
+                if (found[k]) continue;
                 for (std::size_t j = i + 4; j + 11 <= code.size() && j < i + 0x140; ++j) {
                     constexpr unsigned char after[]{0x41, 0xb0, 0x01, 0xe8};
                     if (code[j] != 0x48 || code[j + 1] != 0x8d || code[j + 2] != 0x0d || std::memcmp(&code[j + 7], after, 4) != 0) continue;
                     std::memcpy(&offset, code.data() + j + 3, 4);
                     const auto target = static_cast<std::uint32_t>(std::int64_t(s.rva) + std::int64_t(j) + 7 + offset);
                     const auto* section = image.at(target);
-                    return section && section->writable ? target : 0;
+                    found[k] = section && section->writable ? target : 0;
+                    break;
                 }
             }
         }
-        return 0;
+        return found;
     };
-    a.waitStart = record("OnStartWaitForInteraction");
-    a.waitEnd = record("OnEndWaitForInteraction");
+    std::vector<const char*> wanted{"OnStartWaitForInteraction", "OnEndWaitForInteraction"};
+    for (const auto* name : Addresses::aiEventNames) wanted.push_back(name);
+    const auto events = records(wanted);
+    for (std::size_t k = 0; k < Addresses::aiEventCount; ++k) a.aiEvents[k] = events[k + 2];
+    a.waitStart = events[0];
+    a.waitEnd = events[1];
     // Two 16-byte records, one after the other.
     if (!a.buildAiEvent || !a.waitStart || a.waitEnd != a.waitStart + 16) {
         a.buildAiEvent = a.waitStart = a.waitEnd = 0;

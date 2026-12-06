@@ -39,5 +39,9 @@ int wmain(int argc, wchar_t** argv) {
     show("cameraCurrent", a.cameraCurrent);
     show("worldRoot", a.worldRoot);
     show("cameraManager", a.cameraManager);
+    show("partSwitch", a.partSwitch);
+    for (std::uint32_t i = 0; i < a.partSwitchSiteCount; ++i) show("partSwitch site", a.partSwitchSites[i]);
+    show("itemTransform", a.itemTransform);
+    show("nodeWorld", a.nodeWorld);
     return a.ready && a.missing.empty() ? 0 : 1;
 }

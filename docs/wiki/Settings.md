@@ -22,6 +22,11 @@ Hover over any control for a moment to see what it does. The keys in use are lis
 | **Block game input while F.A.P.S is open** | on/off (on) | The game gets no keys, mouse or controller from you while F.A.P.S is open, so reaching for a window never turns the camera. Close F.A.P.S with its key to play. Off, the mouse turns the game's camera away from the windows | `BlockGameInput` |
 | **Hold the player still while a scene plays** | on/off (on) | The game gets no keys or mouse from you until the scene stops, so nobody walks or swings mid-dance | `HoldPlayer` |
 | **Free camera while a scene plays** | on/off (on) | Fly the view anywhere: mouse to look, WASD to move, Space and Ctrl for up and down, Shift faster, Alt slower | `FreeCamera` |
+| **MMD cameras direct the free camera** | on/off (off) | A pack with an MMD camera on its Camera lane films the scene itself. Needs the free camera. See [MMD motions and cameras](MMD-Motions-and-Cameras) | `MmdCamera` |
+| **Camera shots direct the free camera** | on/off (on) | A pack's placed shots film the scene. Needs the free camera. See [Cameras and shots](Cameras-and-Shots) | `PackShots` |
+| **Camera comes back after** | never, 1 to 30 s (3 s) | Moving or looking takes the camera from a shot; it goes back once you leave it still this long | `CameraTakeBack` (0 is never) |
+| **Screen effects** | on/off (on) | A pack's fades, flashes, colour, blur and focus over the game's picture, and other mods'. See [Screen effects](Screen-Effects) | `ScreenEffects` |
+| **Game's field of view** | 20 to 120 degrees (45) | The game's own vertical field of view, so MMD shots keep their framing and a focus effect finds its part. Raise it if MMD shots look too close | `GameFieldOfView` |
 | **Windows fade while a scene plays** | on/off (on) | Every window but its Play/Pause button turns see-through while a scene plays | `FadeWhilePlaying` |
 | **Faded windows show** | 5% to 100% (20%) | How much of a faded window still shows | `FadeOpacity` |
 

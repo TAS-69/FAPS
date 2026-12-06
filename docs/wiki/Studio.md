@@ -24,7 +24,7 @@ The toolbar's rows wrap to the window's width, so nothing is ever hidden off the
 | Pack drop-down | Which pack you are editing. It is also the pack Play shows |
 | **New** | An empty pack |
 | **Duplicate** | A copy of this pack, to try something without losing the original |
-| **Export** | One `.fapspack` file to share, with every animation and sound inside, in `bin64\FAPS\Exports` |
+| **Export** | One `.fapspack` file to share, with every animation, sound and camera inside, in `bin64\FAPS\Exports` |
 
 **Second row: playing and adding**
 
@@ -32,12 +32,15 @@ The toolbar's rows wrap to the window's width, so nothing is ever hidden off the
 | --- | --- |
 | **Play** / **Pause** | Plays the pack on the cast, from the playhead |
 | **\|<** | Back to the start |
-| **+ Animation** | An FBX, GLB or glTF file, at the playhead, on the selected character |
+| **+ Animation** | An FBX, GLB, glTF, VMD or VPD file, at the playhead, on the selected character. An MMD face or camera file adds its faces or its camera. See [MMD motions and cameras](MMD-Motions-and-Cameras) |
 | **+ Game clip** | One of the game's own animations: type at least three letters to search (for example `phw dance`), then click one |
 | **+ Sound** | A WAV, MP3, M4A, AAC, WMA or FLAC file, at the playhead |
 | **+ Action** | An outfit change, a part hidden, or anything another mod offers, at the playhead. See [Actions](Actions) |
 | **+ Expression** | A face for the selected character at the playhead. See [Expressions](Expressions) |
 | **+ Section** | Splits the timeline at the playhead. See [Sections and triggers](Sections-and-Triggers) |
+| **+ Shot** | A camera placed in the scene at the playhead, standing where the free camera is and looking at whoever is in front of it. See [Cameras and shots](Cameras-and-Shots) |
+| **+ Object** | Something the selected character carries (the sword on the hip, the shield on the back, what a hand holds) put in a hand or on any part of anyone, from the playhead. See [Carried objects](Carried-Objects) |
+| **+ Effect** | Something done to the whole picture from the playhead: a fade to black or white and back, a flash, colour drained or heightened, a tint, a blur, the focus on a part of someone, film bars. See [Screen effects](Screen-Effects) |
 | **+ Lock** | Holds two body parts together from the playhead. See [Holds](Holds) |
 | **Find holds** | Looks through the animations for hands and feet resting on a partner and locks each one. Needs two characters |
 | **+ Character** | Another role, up to eight |
@@ -51,10 +54,14 @@ From top to bottom:
 | Lane | Holds |
 | --- | --- |
 | **Stages** | The pack's sections, if it has any. Click a stage's name to rename it; drag its right edge to move the join |
-| *One per character*, named after the role | That character's animations and game clips |
+| *One per character*, named after the role | That character's animations and game clips. An overlay (an MMD hand pose or head turn laid over the animation under it) is a slimmer pale block along the bottom |
 | **face** under each character | That character's expressions |
 | **Sound** | Every sound, one row each |
+| **Camera** | MMD cameras, only when the pack has one. See [MMD motions and cameras](MMD-Motions-and-Cameras) |
+| **Shots** | Placed camera shots, only when the pack has one; a cue in a paler block. See [Cameras and shots](Cameras-and-Shots) |
 | **Actions** | Every action |
+| **Objects** | Every carried object. See [Carried objects](Carried-Objects) |
+| **Effects** | Every screen effect. See [Screen effects](Screen-Effects) |
 | **Locks** | Every hold |
 
 Blocks are coloured by kind. Clicking one selects it and shows its controls; clicking a character's name selects the
@@ -106,6 +113,24 @@ character; clicking empty space shows the pack's own controls.
 | **Keeps the time** | The animation follows this sound exactly. Use it for the music |
 | **Plays through loops** | Goes on when a section loops, instead of starting again with it |
 | **Starts** / **Lasts** / **From** | As for animations |
+| **Offset** | The song against a dance that starts at 0, in MMD's frames (30 a second): 0 starts it with the dance's first frame, above 0 that many frames later, below 0 that far into the song. Sets **Starts** and **From** |
+
+### Camera
+
+An MMD camera. It films the scene while **MMD cameras direct the free camera** is on (in [Settings](Settings), or **MMD
+camera directs the view** in the Play window).
+
+| Control | What it does |
+| --- | --- |
+| **Name** | Shown on the block |
+| **Frames** | The character it films: each shot is laid over their body, so a close-up stays on their face whatever their proportions |
+| **Distance** | 0.25x to 4x: how far it stands from what it looks at, as a multiple of the MMD camera's own distance |
+| **Starts** / **Lasts** / **From** | As for animations. Outside its block you fly the free camera yourself |
+
+### Shot
+
+A placed camera shot: where it stands, what it looks at, how it cuts or glides in and how closely it follows. Its
+controls are described in [Cameras and shots](Cameras-and-Shots#placed-shots).
 
 ### Action
 
@@ -134,6 +159,7 @@ See [Expressions](Expressions): **Who**, the face, **Strength**, **Play its moti
 | Control | What it does |
 | --- | --- |
 | **Name** | The role's name, shown in Play and on the lanes |
+| **Part for** | Whose part this is: **anyone**, **a man** or **a woman**. The cast gives people parts made for them first; nobody is left out for it. Unset, a part named "Male 1" or "Her", or whose clips are named for him or her, is taken as theirs (hover to see) |
 | **Left** / **Back** / **Turn** | Where they stand, from the first character: metres and degrees |
 
 ### The pack (nothing selected)

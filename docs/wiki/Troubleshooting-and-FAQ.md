@@ -10,8 +10,8 @@ import, or packs that other creators make and share. Installed on its own, with 
 play yet.
 
 **Where do I get animations?**
-Anywhere that gives you FBX, GLB or glTF files of a humanoid: Mixamo, Blender, motion capture tools, or packs other
-players share. See [Importing animations](Importing-Animations).
+Anywhere that gives you FBX, GLB or glTF files of a humanoid: Mixamo, Blender, motion capture tools, MMD dance
+motions (`.vmd`), or packs other players share. See [Importing animations](Importing-Animations).
 
 **Does it change my game files or saves?**
 No. Everything happens in memory while the game runs. Switch F.A.P.S off and the game is exactly as before.
@@ -33,7 +33,8 @@ Yes. Through the [SDK](SDK-Quick-Start) without asking, and its code under the Z
 Yes, as `.fapspack` files. Please only share animations and sounds you are allowed to share.
 
 **MMD?**
-No, F.A.P.S does not play `.vmd` motions.
+Yes: `.vmd` motions and `.vpd` poses, with their lip sync, blinks and cameras. MMD models, physics and props are not
+used. See [MMD motions and cameras](MMD-Motions-and-Cameras).
 
 ## Problems
 

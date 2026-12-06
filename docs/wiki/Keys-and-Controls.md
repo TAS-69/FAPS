@@ -33,6 +33,8 @@ By default the player is held still and the camera is free. Both can be turned o
 | **Alt** | Slower |
 
 The game gets no keys or mouse from you while the player is held, so pressing W moves the camera, not your character.
+While a pack's shot or MMD camera films the scene, moving or looking takes the camera from it; leave it still for three
+seconds and the shot takes it back (see [Cameras and shots](Cameras-and-Shots)).
 Stopping the scene gives the game its camera and your character back.
 
 ## In the windows

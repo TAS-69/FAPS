@@ -39,6 +39,7 @@ Version covered: **F.A.P.S 1.0.0** on Crimson Desert 2.06.01 (Steam).
 | [Sections and triggers](Sections-and-Triggers) | Stages that loop or wait for a button, speed curves, button wording |
 | [Holds](Holds) | Every hold setting, the 32 body spots, who leads, Find holds |
 | [Expressions](Expressions) | The 18 faces, strength, fades and easing |
+| [MMD motions and cameras](MMD-Motions-and-Cameras) | VMD and VPD files, their faces, and MMD cameras directing the free camera |
 | [Actions](Actions) | Outfit and part changes on the timeline, and other mods' actions |
 | [The simulated skeleton](Simulated-Skeleton) | How holds, joint limits, gravity and the floor are solved |
 | [Settings](Settings) | The Settings window and Holds and bodies, every setting explained |

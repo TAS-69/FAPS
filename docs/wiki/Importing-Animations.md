@@ -9,14 +9,19 @@
 | **FBX** (`.fbx`) | Binary or ASCII. The animation must be baked into the file (most exporters do this by default) |
 | **GLB** (`.glb`) | Binary glTF 2.0 |
 | **glTF** (`.gltf`) | glTF 2.0 with its `.bin` beside it |
+| **VMD** (`.vmd`) | MikuMikuDance motions, with their face keys, cameras and the dance's song. See [MMD motions and cameras](MMD-Motions-and-Cameras) |
+| **VPD** (`.vpd`) | MikuMikuDance poses |
+| **HKX** (`.hkx`) | Skyrim Special Edition animations. See [Skyrim animations](#skyrim-animations) |
+| **SexLab scene lists** (`.json`) | A SexLab Animation Loader pack's `SLAnims\json\*.json`: every scene in it becomes a pack. See [Skyrim animations](#skyrim-animations) |
 
 The file needs a humanoid skeleton and at least one animation. A mesh is not needed; F.A.P.S only reads the skeleton and
-its motion. F.A.P.S does not play MMD (`.vmd`) motions.
+its motion. MMD files carry no skeleton, so F.A.P.S poses a standard MMD skeleton of its own for them. Skyrim's clips
+carry none either; F.A.P.S reads Skyrim's own.
 
 ## Where animations come from
 
 Anything that exports one of the formats above: Mixamo, Blender, Cascadeur, motion capture tools, Unreal and Unity
-exports, VRM tools, 3ds Max, and so on. Please respect the licence of whatever you download, especially before you
+exports, VRM tools, 3ds Max, MikuMikuDance and its many dance motions, and so on. Please respect the licence of whatever you download, especially before you
 share a pack made from it.
 
 ## Importing
@@ -80,12 +85,54 @@ between them. A single animation can be up to 30 minutes long.
 - **Root motion**: if the hips travel in the file, the character travels in the scene. To walk on the spot, tick
   **Stay in place** on the clip in the Studio.
 - **Mixamo**: "Without Skin" is fine and smaller. "In Place" keeps a walk on the spot.
-- **Blender**: Rigify exports work as they are (the `DEF-` bones are recognised). Apply scale on the armature before
-  exporting, and use FBX's "Bake animation" or glTF's default export.
+- **Blender**: any armature with recognisable bone names works; Rigify is not needed. A Rigify rig exports as it is:
+  F.A.P.S reads its deform (`DEF-`) bones and leaves its controls, mechanism bones and widgets alone, so "Only Deform
+  Bones" is tidier but not required. Apply scale on the armature before exporting, turn "Add Leaf Bones" off, and use
+  FBX's "Bake Animation" or glTF's default export.
 - **Floors**: F.A.P.S takes the floor as the flat ground under the first character. Slopes and stairs are not followed
   yet, so play lying and kneeling scenes on flat ground.
 - **Hands through bodies?** If the character's replacement body is fuller than their skeleton suggests, set
   [Body](Bodies).
+
+## Skyrim animations
+
+F.A.P.S reads Skyrim Special Edition's animation files itself, with no converter in between.
+
+- **A clip** (`.hkx`): import it like any other animation. Spline-compressed and uncompressed clips both read, fingers
+  included, and the clip is fitted to each Crimson Desert body as any animation is.
+- **A SexLab pack**: import its scene list, `SLAnims\json\<name>.json`, from the pack's own folder (or from Skyrim's
+  `Data` folder once installed). Every scene becomes a pack:
+  - its actors are the characters (Female 1, Male 1...), standing where their clips put them, so partners stay together;
+  - its stages are sections that loop until **Next stage**;
+  - each actor's offsets for a stage (forward, side, up, turn) move their clip;
+  - an open mouth in a stage is the **mouth open** face.
+
+  The import's note names what is not carried over yet: creatures, props (animated objects), strap-ons, the schlong's
+  bend (SOS) and SexLab's sound sets.
+- **An OStim NG scene**: import a scene file from the pack's `SKSE\Plugins\OStim\scenes` (pick as many as you like).
+  Each becomes a pack: its actors are the characters, each of its speeds is a stage that loops until **Next stage** (a
+  transition plays once), and an actor whose feet are off the ground, or a scene on furniture, is not pulled down to
+  the floor. OStim's actions (kissing, holding hands...), furniture and the schlong's bend are named in the note.
+- **A SexLab P+ scene file** (`SKSE\SexLab\Registry\Source\*.slsb.json`): every scene for people becomes a pack, its
+  stages from the first along each stage's first way on (a branching scene keeps that one way through), each
+  position's offset moving its clip, and a stage of fixed length playing once. A P+ patch holds only the scenes, so
+  import it from Skyrim's `Data` folder with the SexLab pack it patches installed. The pack's own SexLab scene list
+  imports from there too, P+ or not.
+
+Clips may be in Havok's binary form or its XML form (as Leito's and some of BakaFactory's are). Clips made for a newer
+XP32 Maximum Skeleton than yours move a few bones yours lacks (breasts, genitals and the like): the body is read as
+usual and those bones are left still. Creatures' clips (under `meshes\actors\<creature>`) are refused: F.A.P.S plays
+animations made for people. Packs' deep folders are fine, past Windows' old 260-character limit.
+
+**Skyrim's skeleton.** Skyrim's clips name no bones; they drive Skyrim's skeleton in order. F.A.P.S takes the skeleton from
+`meshes\actors\character\character assets\skeleton.hkx`: the one beside the clip when the clip lies in such a folder, or
+else Skyrim Special Edition's own. SexLab and OStim packs are made for XP32 Maximum Skeleton, so have it installed in
+Skyrim. Without Skyrim on the computer, keep the skeleton in the pack's folder at that path.
+
+**Skyrim LE** files (32-bit) are refused: convert them for Special Edition first, as Skyrim mod tools do.
+
+**Cleaning up in Blender**, as Cyberpunk's animation ports do: export the clip from Blender (FBX or GLB, with Skyrim's
+bone names kept) and import that instead. Clips ported to Cyberpunk's skeletons import too.
 
 ## When an import fails
 
@@ -99,6 +146,13 @@ The window says why. The common ones:
 | "...too many nodes or takes" | Over 32,768 nodes or 64 takes: split the file |
 | "An animation is longer than 30 minutes or has invalid times." | Trim it, or split it into several takes |
 | "No humanoid skeleton was found. Export the deform bones with recognisable names." | The joint names are not recognised: export the deform bones, named in a common convention (Mixamo or Unity names work well) |
+| "This VMD moves a camera, not a body..." / "This VMD only has face keys..." / "The file has no keys for a humanoid's bones." | See [MMD motions and cameras](MMD-Motions-and-Cameras#when-an-import-fails) |
+| "Skyrim's skeleton was not found..." | Install Skyrim Special Edition (with XP32 Maximum Skeleton), or put `skeleton.hkx` in the pack at `meshes\actors\character\character assets` |
+| "This Havok file has 32-bit pointers, as Skyrim LE's do..." | A Skyrim LE file: convert it for Special Edition |
+| "This is a behaviour file, not an animation." / "This is a skeleton, not an animation." | Pick the clip itself (under `animations`) |
+| "The animation turns its bones in a compressed form F.A.P.S does not read yet..." | A rare compression; please report the file |
+| "The SexLab scene list's clips were not found..." | Import the scene list from inside its pack, with the pack's `meshes` folder beside `SLAnims` |
+| "No scene could be imported... a P+ patch holds only the scenes..." | Install the SexLab pack the P+ file patches, then import the P+ file from Skyrim's `Data` folder (or put both in one folder, the patch over the pack) |
 
 Not every rig and exporter out there has been tested, so if a file does not come out right, the log (`bin64\FAPS.log`)
 says what was recognised, and an issue on GitHub with the file's source is welcome.

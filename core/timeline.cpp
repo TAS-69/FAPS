@@ -14,7 +14,8 @@ void Timeline::load(std::shared_ptr<const Pack> pack) {
     pack_ = std::move(pack);
     duration_ = pack_ ? pack_->duration() : 0.;
     playing_ = finished_ = pending_ = started_ = false;
-    time_ = done_ = 0.;
+    time_ = done_ = looped_ = 0.;
+    lapped_ = false;
     queued_.clear();
     section_ = sectionAt(0.);
 }
@@ -31,6 +32,7 @@ void Timeline::seek(double seconds) {
     section_ = sectionAt(time_);
     pending_ = finished_ = false;
     started_ = false;
+    lapped_ = false;
     queued_.clear();
 }
 
@@ -41,6 +43,13 @@ const Section* Timeline::waitingFor() const {
 }
 
 bool Timeline::waiting() const { return waitingFor() && !pending_; }
+
+Lap Timeline::lap() const {
+    if (!pack_ || section_ < 0 || finished_) return {};
+    const auto& section = pack_->sections[static_cast<std::size_t>(section_)];
+    if (section.mode != Section::Mode::loop) return {};
+    return {section.start, section.end, lapped_, !pending_};
+}
 
 double Timeline::rate() const {
     if (!pack_ || section_ < 0) return 1.;
@@ -101,6 +110,8 @@ Timeline::Step Timeline::advance(double seconds) {
                 time_ = to;
                 if (time_ < section.end) break;
                 if (stays && section.mode == Section::Mode::loop) {
+                    looped_ += time_ - section.start;
+                    lapped_ = true;
                     time_ = done_ = section.start;
                     step.wrapped = true;
                     if (left <= 0.) break;
@@ -114,6 +125,7 @@ Timeline::Step Timeline::advance(double seconds) {
             }
             if (section_ + 1 < static_cast<int>(pack_->sections.size())) {
                 ++section_;
+                lapped_ = false;
                 if (left <= 0.) break;
                 continue;
             }
@@ -127,6 +139,7 @@ Timeline::Step Timeline::advance(double seconds) {
         if (pack_->repeat) {
             time_ = done_ = 0.;
             section_ = sectionAt(0.);
+            lapped_ = false;
             pending_ = false;
             step.wrapped = true;
             if (left <= 0.) break;
@@ -175,7 +188,7 @@ float ease(float t) {
 }
 
 std::vector<RoleLayer> roleAt(const Pack& pack, int role, double seconds,
-                              const std::function<const Motion*(const std::string&)>& motion) {
+                              const std::function<const Motion*(const std::string&)>& motion, const Lap* lap) {
     std::vector<RoleLayer> layers;
     const float now = static_cast<float>(seconds), finish = pack.duration();
     const auto at = [&](const Clip& clip, float moment) {
@@ -185,20 +198,43 @@ std::vector<RoleLayer> roleAt(const Pack& pack, int role, double seconds,
         return clip.loop && length > 1e-3f ? std::fmod(t, length) : (std::min)(t, length);
     };
     const auto end = [](const Clip& clip) { return clip.start + clip.length; };
-    // The clip this one follows or leads without a gap, if any.
+    const auto overlays = [&](const Clip& clip) {
+        const auto* source = motion(clip.motion);
+        return source && source->overlays();
+    };
+    // Overlays (a hand pose, a head turn) lie over the clips under them, which play as if they were not there; with
+    // nothing under them at this moment they play as whole bodies, as any clip.
+    std::vector<RoleLayer> over;
+    for (const auto& clip : pack.clips) {
+        if (clip.role != role || now < clip.start || now > end(clip) || (now == end(clip) && now < finish)) continue;
+        if (!motion(clip.motion)) continue;
+        (overlays(clip) ? over : layers).push_back({&clip, at(clip, now), 1.f, overlays(clip)});
+    }
+    if (layers.empty()) {
+        layers.swap(over);
+        for (auto& layer : layers) layer.overlay = false;
+    }
+    if (layers.empty()) return layers;
+    const bool underOverlay = overlays(*layers[0].clip);
+    // The clip this one follows or leads without a gap, if any, of its own kind.
     const auto neighbour = [&](const Clip& clip, bool before) -> const Clip* {
         for (const auto& other : pack.clips)
-            if (&other != &clip && other.role == role && motion(other.motion) &&
+            if (&other != &clip && other.role == role && motion(other.motion) && overlays(other) == underOverlay &&
                 (before ? other.start < clip.start && end(other) >= clip.start - .02f
                         : other.start > clip.start && other.start <= end(clip) + .02f)) return &other;
         return nullptr;
     };
-    for (const auto& clip : pack.clips) {
-        if (clip.role != role || now < clip.start || now > end(clip) || (now == end(clip) && now < finish)) continue;
-        if (!motion(clip.motion)) continue;
-        layers.push_back({&clip, at(clip, now), 1.f});
-    }
-    if (layers.empty()) return layers;
+    // Each overlay fades in and out over its own blends.
+    const auto withOverlays = [&]() {
+        for (auto& layer : over) {
+            const auto& clip = *layer.clip;
+            if (clip.blendIn > 0.f) layer.weight = (std::min)(layer.weight, ease((now - clip.start) / clip.blendIn));
+            if (clip.blendOut > 0.f && !(pack.repeat && end(clip) >= finish))
+                layer.weight = (std::min)(layer.weight, ease((end(clip) - now) / clip.blendOut));
+            if (layer.weight > 0.f) layers.push_back(layer);
+        }
+        return layers;
+    };
     std::stable_sort(layers.begin(), layers.end(), [](const RoleLayer& a, const RoleLayer& b) { return a.clip->start < b.clip->start; });
     if (layers.size() > 2) layers.erase(layers.begin(), layers.end() - 2);
     if (layers.size() == 2) {
@@ -207,23 +243,93 @@ std::vector<RoleLayer> roleAt(const Pack& pack, int role, double seconds,
         const float share = overlap > 1e-3f ? ease((now - layers[1].clip->start) / overlap) : 1.f;
         layers[0].weight = 1.f - share;
         layers[1].weight = share;
-        return layers;
+        return withOverlays();
     }
     auto& only = layers[0];
     const auto& clip = *only.clip;
     const auto* previous = neighbour(clip, true);
     const auto* next = neighbour(clip, false);
+    // A stage that has gone round carries on from its own end at its start, and one that goes round again keeps hold
+    // of the body at its end: no easing to the game's pose, or from the stage before, at every lap.
+    const bool fromItself = lap && lap->lapped && std::abs(clip.start - lap->start) < .02f;
+    const bool intoItself = lap && lap->wraps && std::abs(end(clip) - lap->end) < .02f;
     // The body eases in from the game and back to it, but never between clips that meet.
-    if (!previous && clip.blendIn > 0.f) only.weight = (std::min)(only.weight, ease((now - clip.start) / clip.blendIn));
-    if (!next && clip.blendOut > 0.f && !(pack.repeat && end(clip) >= finish))
+    if (!previous && !fromItself && clip.blendIn > 0.f) only.weight = (std::min)(only.weight, ease((now - clip.start) / clip.blendIn));
+    if (!next && !intoItself && clip.blendOut > 0.f && !(pack.repeat && end(clip) >= finish))
         only.weight = (std::min)(only.weight, ease((end(clip) - now) / clip.blendOut));
-    if (previous && now - clip.start < clip.blendIn) {
+    if (previous && !fromItself && now - clip.start < clip.blendIn) {
         // Clips placed end to end: the first carries on under the second while it takes over.
         const float share = ease((now - clip.start) / clip.blendIn);
         only.weight = share;
         layers.insert(layers.begin(), {previous, at(*previous, now), 1.f - share});
     }
-    return layers;
+    return withOverlays();
+}
+
+namespace {
+// The slot a slot hangs from in the body, or -1 for the hips.
+int parentSlot(int slot) {
+    if (slot >= sFingers) {
+        const int k = slot - sFingers, side = k / 15, joint = k % 3;
+        return joint ? slot - 1 : (side ? sRHand : sLHand);
+    }
+    switch (slot) {
+    case sPelvis: return -1;
+    case sLClavicle: case sRClavicle: case sNeck: return sSpine2;
+    case sLThigh: case sRThigh: return sPelvis;
+    default: return slot - 1;
+    }
+}
+// The nearest slot above `slot` the sample has, or -1.
+int presentParent(const std::array<bool, sCount>& has, int slot) {
+    int parent = parentSlot(slot);
+    while (parent >= 0 && !has[static_cast<std::size_t>(parent)]) parent = parentSlot(parent);
+    return parent;
+}
+
+// Lays an overlay's parts over a sample, by `weight`: each part takes the overlay's bend at its joint - its turn against
+// the part it hangs from - so a hand pose made with MMD's resting arm curls the fingers of a hand held anywhere. What
+// hangs below a part moves with it, positions too, so contacts follow a raised arm.
+void layOver(RoleSample& out, const Motion& source, const MotionSample& overlay, float weight) {
+    std::array<XMVECTOR, sCount> before{}, after{};
+    for (int slot = 0; slot < sCount; ++slot) before[slot] = after[slot] = XMVectorSet(out.sample.turn[slot][0], out.sample.turn[slot][1], out.sample.turn[slot][2], out.sample.turn[slot][3]);
+    std::array<XMVECTOR, sFingers> placeBefore{}, placeAfter{};
+    for (int slot = 0; slot < sFingers; ++slot) placeBefore[slot] = placeAfter[slot] = XMVectorSet(out.sample.place[slot][0], out.sample.place[slot][1], out.sample.place[slot][2], 0.f);
+    const auto load = [](const Quat& q) { return XMVectorSet(q[0], q[1], q[2], q[3]); };
+    for (int slot = 0; slot < sCount; ++slot) {
+        const int parent = presentParent(out.sample.has, slot);
+        if (!out.sample.has[slot] || parent < 0) continue;
+        auto bend = XMQuaternionMultiply(before[slot], XMQuaternionInverse(before[parent]));
+        const int theirs = presentParent(overlay.has, slot);
+        if (source.overlay[slot] && overlay.has[slot] && theirs >= 0) {
+            auto wanted = XMQuaternionMultiply(load(overlay.turn[slot]), XMQuaternionInverse(load(overlay.turn[theirs])));
+            if (XMVectorGetX(XMVector4Dot(wanted, bend)) < 0.f) wanted = -wanted;
+            bend = XMQuaternionSlerp(bend, wanted, weight);
+        }
+        after[slot] = XMQuaternionNormalize(XMQuaternionMultiply(bend, after[parent]));
+        if (slot < sFingers && parent < sFingers) {
+            const auto change = XMQuaternionMultiply(XMQuaternionInverse(before[parent]), after[parent]);
+            placeAfter[slot] = placeAfter[parent] + XMVector3Rotate(placeBefore[slot] - placeBefore[parent], change);
+        }
+    }
+    // Places of joints the sample lacks go along with the nearest one it has.
+    for (int slot = 0; slot < sFingers; ++slot) {
+        if (out.sample.has[slot]) continue;
+        const int parent = presentParent(out.sample.has, slot);
+        if (parent >= 0) placeAfter[slot] = placeBefore[slot] + (placeAfter[parent] - placeBefore[parent]);
+    }
+    for (int slot = 0; slot < sCount; ++slot) {
+        if (!out.sample.has[slot]) continue;
+        XMFLOAT4 q;
+        XMStoreFloat4(&q, after[slot]);
+        out.sample.turn[slot] = {q.x, q.y, q.z, q.w};
+    }
+    for (int slot = 0; slot < sFingers; ++slot) {
+        XMFLOAT3 p;
+        XMStoreFloat3(&p, placeAfter[slot]);
+        out.sample.place[slot] = {p.x, p.y, p.z};
+    }
+}
 }
 
 bool sampleRole(const Pack& pack, int role, const std::vector<RoleLayer>& layers, float sharedScale,
@@ -242,7 +348,7 @@ bool sampleRole(const Pack& pack, int role, const std::vector<RoleLayer>& layers
     for (auto& r : rests) r = XMVectorZero();
     for (const auto& layer : layers) {
         const auto* source = motion(layer.clip->motion);
-        if (!source || layer.weight <= 0.f) continue;
+        if (!source || layer.weight <= 0.f || layer.overlay) continue;
         MotionSample sample;
         sampleMotion(*source, layer.seconds, sample);
         const float unit = 1.f / source->leg, w = layer.weight;
@@ -317,6 +423,13 @@ bool sampleRole(const Pack& pack, int role, const std::vector<RoleLayer>& layers
     out.leg *= share;
     out.yaw = std::atan2(XMVectorGetX(facing), XMVectorGetZ(facing));
     out.weight = (std::min)(1.f, total);
+    for (const auto& layer : layers) {
+        const auto* source = motion(layer.clip->motion);
+        if (!source || !layer.overlay || layer.weight <= 0.f) continue;
+        MotionSample sample;
+        sampleMotion(*source, layer.seconds, sample);
+        layOver(out, *source, sample, (std::min)(1.f, layer.weight));
+    }
     return true;
 }
 

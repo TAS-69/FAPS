@@ -10,7 +10,7 @@
 > build on. Installed on its own, with nothing imported, it has nothing to play.
 
 I made F.A.P.S so that any animation you can find or make can be played on the characters of CD: import an FBX, GLB or
-glTF file, pick who plays each part, and press Play. On top of that there is a full Studio for putting several
+glTF file (or an MMD dance, or a Skyrim SexLab or OStim scene), pick who plays each part, and press Play. On top of that there is a full Studio for putting several
 characters, sounds, outfit changes, facial expressions and holds on one timeline, and sharing the result as a single
 pack file that other players can install.
 
@@ -39,13 +39,35 @@ The full guide, with simple and advanced pages for every feature and the SDK, is
 
 ![For mod authors](docs/showcase/11-sdk.jpg)
 
+### New in 1.0.2
+
+| | |
+| --- | --- |
+| ![Skyrim animations, imported](docs/showcase-1.0.2/01-skyrim-animations.jpg) | ![MikuMikuDance, camera and all](docs/showcase-1.0.2/02-mmd-dances.jpg) |
+| **Skyrim** - SexLab, OStim and SexLab P+ scenes, their stages looping until Next. | **MMD** - dances, poses, faces, the song and the dance's own camera. |
+| ![Faces that sing along](docs/showcase-1.0.2/03-mmd-faces.jpg) | ![Placed camera shots](docs/showcase-1.0.2/04-placed-shots.jpg) |
+| **Faces** - MMD lip sync and blinks on the face lane, each on its own curve. | **Shots** - cameras that stand still or follow someone, and give the view back when you move. |
+| ![Swords drawn, shields taken up](docs/showcase-1.0.2/05-carried-objects.jpg) | ![Screen effects](docs/showcase-1.0.2/06-screen-effects.jpg) |
+| **Objects** - a sword from the hip to a hand, a shield off the back, or handed to someone. | **Effects** - fades, flashes, tints, blur, focus and film bars, in SDR and HDR. |
+| ![Every import, sorted](docs/showcase-1.0.2/07-sorted-by-kind.jpg) | ![For mod authors, SDK 3](docs/showcase-1.0.2/08-sdk.jpg) |
+| **Play** - your imports sorted by kind, each list folding away. | **SDK 3** - cameras, carried objects and screen effects for other mods. |
+
 ## What it does NOT include
 
 F.A.P.S does not include any animations, outfits, bodies or game files. It plays the animations you import or the packs you
 install, on the characters already in your game. It does not change any game files on disk either; everything happens
 in memory while the game runs and stops when you close it.
 
-It also does not play MMD motions (`.vmd`); FBX, GLB and glTF only.
+MMD motions (`.vmd`) and poses (`.vpd`) are read for the motion, its face keys and its camera, with the dance's own
+song beside it: no MMD models, physics or props are used or included. Hand poses lie over a dance as they do in MMD.
+
+Skyrim animations (`.hkx`) and SexLab, OStim and SexLab P+ scene files are read from the packs you already have, on
+Skyrim Special Edition's own skeleton (from your Skyrim install, or beside the clips). No Skyrim animations, packs or
+files are included; creatures, props, strap-ons and SexLab's sounds are not carried over yet.
+
+Packs can film themselves too: placed camera shots that stand still or follow someone, cut in or glide, and hand the
+camera back to you the moment you move. They can fade to black and back, flash, tint, blur or keep the focus on a
+face (screen effects), and hand a sword from the hip to a hand or from one character to another (carried objects).
 
 ## Requirements
 
@@ -75,7 +97,7 @@ should work the same way, although they have not been tested with F.A.P.S yet.
 ## Install
 
 1. Close Crimson Desert.
-2. In DMM, **Mods > Import** the `FAPS-1.0.1.zip` file.
+2. In DMM, **Mods > Import** the `FAPS-1.0.2.zip` file.
 3. Under **ASI Mods**, make sure **FAPS** is switched on.
 4. Start the game and press **numpad Enter**.
 
@@ -95,8 +117,12 @@ While F.A.P.S is open the game gets no keys, mouse or controller from you, so re
 camera; close it with **Enter** to play. **Block game input while F.A.P.S is open** in Settings turns that off.
 
 While a scene plays: the mouse looks around, **WASD** moves the camera, **Space** and **Ctrl** go up and down,
-**Shift** is faster and **Alt** slower. With a window open, hold the right mouse button to look. The keys can be
-changed, see [Settings files](https://github.com/TAS-69/FAPS/wiki/Settings-Files).
+**Shift** is faster and **Alt** slower. With a window open, hold the right mouse button to look.
+
+**No numpad?** Every key can be changed. In DMM, click **Config** beside FAPS on the ASI Mods tab and change the numbers
+under `[Keys]` (Windows key codes: F5 to F12 are 116 to 123, Insert 45, Home 36). To keep them through updates, put the
+same `[Keys]` section in `bin64\FAPS\Settings.ini` instead. See
+[Settings files](https://github.com/TAS-69/FAPS/wiki/Settings-Files).
 
 ## Is it safe for my game?
 
@@ -110,7 +136,8 @@ mod combination has been tested, the
 
 Almost everything the windows do, another mod can do through the SDK in `SDK\faps.h`: play packs, press triggers,
 cast characters, add holds and facial expressions while a scene plays, read and change every setting by name, register
-your own timeline actions and listen for events. It is plain C with nothing to link. See the
+your own timeline actions and listen for events. SDK 3 (1.0.2) adds the camera (rigs of your own, cuts to a pack's
+shots), carried objects and screen effects. It is plain C with nothing to link. See the
 [SDK quick start](https://github.com/TAS-69/FAPS/wiki/SDK-Quick-Start) and the
 [full reference](https://github.com/TAS-69/FAPS/wiki/SDK-Reference).
 

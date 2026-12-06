@@ -7,20 +7,24 @@
 #include "studio.h"
 
 #include "../game/actions.h"
+#include "../game/camera.h"
+#include "../game/director.h"
 #include "../game/sound.h"
 #include "../game/wardrobe.h"
 #include "../core/holds.h"
+#include "../core/mmd.h"
 
 #include <algorithm>
 #include <cmath>
 #include <future>
+#include <map>
 
 // The Studio: a timeline with a lane for each character, the sounds, the actions and the sections. Everything
 // can be dragged, trimmed at its ends and scrubbed, and the characters show it at once.
 namespace faps::ui {
 namespace {
 
-enum class Kind { none, clip, sound, event, section, role, lock, face };
+enum class Kind { none, clip, sound, event, section, role, lock, face, camera, shot, object, effect };
 struct Selection {
     Kind kind = Kind::none;
     std::size_t index = 0;
@@ -39,7 +43,7 @@ constexpr ImVec4 roleColours[]{skin::rgb(250, 118, 138), skin::rgb(200, 162, 226
                                skin::rgb(255, 170, 130), skin::rgb(164, 146, 232), skin::rgb(226, 196, 130), skin::rgb(222, 110, 168)};
 constexpr ImVec4 soundTone = skin::rgb(244, 214, 226), onceTone = skin::rgb(196, 160, 204), loopTone = skin::rgb(255, 205, 92), holdTone = skin::rgb(250, 140, 170),
                  eventTone = skin::rgb(255, 176, 150), lockTone = skin::rgb(214, 170, 255), lockReachTone = skin::rgb(160, 214, 255),
-                 faceTone = skin::rgb(255, 224, 168);
+                 faceTone = skin::rgb(255, 224, 168), cameraTone = skin::rgb(170, 220, 236);
 
 std::size_t pickedRole() {
     const auto& draft = studio().draft;
@@ -174,11 +178,11 @@ void addMenu(Flow& flow) {
     flow.place(skin::buttonWidth("+ Animation"));
     if (skin::button("+ Animation")) {
         const int role = static_cast<int>(pickedRole());
-        pickFiles(L"Add an animation", L"Animations (FBX, GLB, glTF)", L"*.fbx;*.glb;*.gltf", false, [=](auto files) {
+        pickFiles(L"Add an animation", L"Animations (FBX, GLB, glTF, VMD, VPD, Skyrim HKX)", L"*.fbx;*.glb;*.gltf;*.vmd;*.vpd;*.hkx", false, [=](auto files) {
             if (files.empty() || studio().chosen.empty()) return;
             auto& now = studio();
             now.save();
-            now.start("Importing " + files[0].filename().u8string(),
+            now.start("Importing " + mmdName(files[0], true),
                 [item = library::Item{now.chosen, now.draft}, file = files[0], role, at] { return library::addAnimation(item, file, role, at); });
         });
     }
@@ -262,6 +266,54 @@ void addMenu(Flow& flow) {
         s.changed();
     }
     tip("Splits the timeline at the playhead. A section can loop or hold until its button is pressed.");
+    flow.place(skin::buttonWidth("+ Shot"));
+    if (skin::button("+ Shot")) {
+        s.remember();
+        Shot shot;
+        std::array<float, 3> eye{}, forward{}, up{};
+        const bool here = s.scene.open && camera::view(eye, forward, up) && stage::shotFromView(eye, forward, shot);
+        shot.name = "Shot " + std::to_string(s.draft.shots.size() + 1);
+        shot.start = at;
+        shot.length = 4.f;
+        s.draft.shots.push_back(shot);
+        chosen = {Kind::shot, s.draft.shots.size() - 1};
+        s.changed();
+        s.say(here ? "The shot stands where the camera is, looking at who is in front of it."
+                   : "The shot stands in front of the first character. Play the scene, fly the camera, and press Stand here to move it.");
+    }
+    tip("A camera placed in the scene at the playhead, standing where the free camera is now and looking at whoever is in front "
+        "of it. It can stand still, or follow someone and keep them in view, and cut or glide in.");
+    flow.place(skin::buttonWidth("+ Object"));
+    if (skin::button("+ Object")) {
+        s.remember();
+        Attachment a;
+        a.role = a.other = static_cast<int>(pickedRole());
+        a.start = at;
+        a.length = 3.f;
+        s.draft.attachments.push_back(a);
+        chosen = {Kind::object, s.draft.attachments.size() - 1};
+        s.changed();
+    }
+    tip("Something the character carries - the sword on the hip, the shield on the back, what a hand holds - put in a hand or "
+        "on any part of them or of someone else, from the playhead: a sword drawn, a shield taken up, a weapon handed over. "
+        "It starts as the sword on their left hip going to their right hand.");
+    flow.place(skin::buttonWidth("+ Effect"));
+    if (skin::button("+ Effect")) ImGui::OpenPopup("effects");
+    tip("Something done to the whole picture from the playhead: a fade to black or white and back, a flash, colour drained or "
+        "heightened, a tint, a blur, the focus held on a part of someone, film bars. F.A.P.S's own windows stay as they are.");
+    if (ImGui::BeginPopup("effects")) {
+        for (const auto& preset : effectPresets())
+            if (ImGui::Selectable(preset.name)) {
+                s.remember();
+                Effect e = preset.effect;
+                e.start = at;
+                e.role = static_cast<int>(pickedRole());
+                s.draft.effects.push_back(e);
+                chosen = {Kind::effect, s.draft.effects.size() - 1};
+                s.changed();
+            }
+        ImGui::EndPopup();
+    }
     flow.place(skin::buttonWidth("+ Lock"));
     if (skin::button("+ Lock")) {
         s.remember();
@@ -310,6 +362,35 @@ void addMenu(Flow& flow) {
     ImGui::EndDisabled();
 }
 
+// Whether a clip lies over the character's other animation (an MMD hand pose or head turn): read once per motion of the
+// pack shown.
+bool overlayClip(const Clip& clip) {
+    static std::filesystem::path folder;
+    static std::map<std::string, bool> known;
+    auto& s = studio();
+    if (folder != s.chosen) {
+        folder = s.chosen;
+        known.clear();
+    }
+    const auto found = known.find(clip.motion);
+    if (found != known.end()) return found->second;
+    stage::Motions motions;
+    motions.folder(folder);
+    const auto* motion = motions.get(clip.motion);
+    return known[clip.motion] = motion && motion->overlays();
+}
+
+// What a carrying bone or spot is called, as a place on someone.
+std::string partLabel(const std::string& id) {
+    if (const int carry = carryIndex(id); carry >= 0) return carryInfo(carry).label;
+    if (const int spot = spotIndex(id); spot >= 0) return spotInfo(spot).label;
+    return id;
+}
+std::string describeAttachment(const Pack& d, const Attachment& a) {
+    const auto name = [&](int role) { return role >= 0 && role < static_cast<int>(d.roles.size()) ? d.roles[static_cast<std::size_t>(role)].name : std::string("?"); };
+    return name(a.role) + ": " + partLabel(a.object) + " to " + (a.other == a.role ? std::string("their") : name(a.other) + "'s") + " " + partLabel(a.to);
+}
+
 void removeChosen() {
     auto& s = studio();
     auto& d = s.draft;
@@ -336,6 +417,25 @@ void removeChosen() {
             for (auto& c : d.clips) if (c.role > gone) --c.role;
             for (auto& e : d.events) if (e.role > gone) --e.role;
             for (auto& e : d.expressions) if (e.role > gone) --e.role;
+            for (auto& c : d.cameras) if (c.role >= gone && c.role > 0) --c.role;
+            d.attachments.erase(std::remove_if(d.attachments.begin(), d.attachments.end(),
+                                               [&](const Attachment& a) { return a.role == gone || a.other == gone; }),
+                                d.attachments.end());
+            for (auto& a : d.attachments) {
+                if (a.role > gone) --a.role;
+                if (a.other > gone) --a.other;
+            }
+            // A focus on the character who went falls on the first.
+            for (auto& e : d.effects) {
+                if (e.role == gone) e.role = 0;
+                else if (e.role > gone) --e.role;
+            }
+            // A shot on the character who went stands where it was in the scene's own terms: fixed, at the first's place.
+            for (auto& shot : d.shots)
+                for (auto* point : {&shot.eye, &shot.target}) {
+                    if (point->role == gone) point->role = -1;
+                    else if (point->role > gone) --point->role;
+                }
             if (chosen.index < s.cast.size()) s.cast.erase(s.cast.begin() + gone);
         }
         chosen = {};
@@ -344,6 +444,10 @@ void removeChosen() {
     switch (chosen.kind) {
     case Kind::clip: erase(d.clips); break;
     case Kind::sound: erase(d.sounds); break;
+    case Kind::camera: erase(d.cameras); break;
+    case Kind::shot: erase(d.shots); break;
+    case Kind::object: erase(d.attachments); break;
+    case Kind::effect: erase(d.effects); break;
     case Kind::event: erase(d.events); break;
     case Kind::lock: erase(d.locks); break;
     case Kind::face: erase(d.expressions); break;
@@ -401,6 +505,63 @@ struct Edit {
     // The fields after this start a new row.
     void row() { flow.line(); }
 };
+
+// Moving and turning a carried object as the camera sees it, by these steps a press (held, a button repeats). They need
+// the scene playing or paused with the free camera, which says which way is left and the part's turn this moment.
+float nudgeMove = .02f, nudgeTurn = 15.f;
+void nudgePad(Edit& e, Attachment& x) {
+    auto& s = studio();
+    std::array<float, 3> eye{}, forward{}, up{}, right{}, place{};
+    std::array<float, 4> part{};
+    const bool live = s.scene.open && camera::view(eye, forward, up, right) && stage::attachmentPart(x, place, part);
+    const auto scaled = [](std::array<float, 3> v, float k) {
+        for (auto& f : v) f *= k;
+        return v;
+    };
+    const auto press = [&](const char* label, const char* help) {
+        e.flow.place(skin::buttonWidth(label));
+        ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat, true);
+        const bool pressed = skin::button(label);
+        ImGui::PopItemFlag();
+        if (live && ImGui::IsItemActivated()) s.remember();
+        tip(help);
+        if (pressed && !live) s.say("Play or pause the scene with the free camera on to move it as you see it.", true);
+        return pressed && live;
+    };
+    const auto move = [&](const std::array<float, 3>& way) {
+        nudgeAttachment(x, part, scaled(way, nudgeMove), {0, 0, 0, 1});
+        e.changed = true;
+    };
+    const auto turn = [&](const std::array<float, 3>& from, const std::array<float, 3>& to) {
+        nudgeAttachment(x, part, {0, 0, 0}, turnTowards(from, to, nudgeTurn));
+        e.changed = true;
+    };
+    const auto back = scaled(forward, -1.f), left = scaled(right, -1.f), down = scaled(up, -1.f);
+    e.note(skin::quiet, "Move as you see it:");
+    if (press("Left", "Moves it left as the camera sees it. Hold to keep moving.")) move(left);
+    if (press("Right", "Moves it right as the camera sees it. Hold to keep moving.")) move(right);
+    if (press("Up", "Moves it up the screen. Hold to keep moving.")) move(up);
+    if (press("Down", "Moves it down the screen. Hold to keep moving.")) move(down);
+    if (press("Nearer", "Moves it toward the camera. Hold to keep moving.")) move(back);
+    if (press("Farther", "Moves it away from the camera. Hold to keep moving.")) move(forward);
+    {
+        const auto id = e.lead("by", 70.f);
+        ImGui::DragFloat(id.c_str(), &nudgeMove, .001f, .001f, .5f, "%.3f m", ImGuiSliderFlags_AlwaysClamp);
+    }
+    e.row();
+    e.note(skin::quiet, "Turn as you see it:");
+    if (press("Turn left", "Turns its side facing the camera to the left, about its own place.")) turn(back, left);
+    if (press("Turn right", "Turns its side facing the camera to the right, about its own place.")) turn(back, right);
+    if (press("Tip toward", "Tips its top toward the camera.")) turn(up, back);
+    if (press("Tip away", "Tips its top away from the camera.")) turn(up, forward);
+    if (press("Roll left", "Rolls it anticlockwise as you see it.")) turn(up, left);
+    if (press("Roll right", "Rolls it clockwise as you see it.")) turn(up, right);
+    {
+        const auto id = e.lead("by ", 70.f);
+        ImGui::DragFloat(id.c_str(), &nudgeTurn, .5f, 1.f, 180.f, "%.0f deg", ImGuiSliderFlags_AlwaysClamp);
+    }
+    e.row();
+}
 
 // How long a stage takes to play at its speed, in real seconds.
 float playedLength(const Section& x) {
@@ -515,6 +676,11 @@ void properties() {
         auto& c = d.clips[chosen.index];
         e.text("Name", c.name);
         roleBox("Character", c.role, 150.f);
+        if (overlayClip(c)) {
+            e.row();
+            e.note(skin::quiet, "Lies over the character's other animation and moves only the parts it keys: fingers, hands, arms or head.");
+            e.row();
+        }
         e.check("Loop", c.loop);
         e.check("Stay in place", c.inPlace, "Takes steady travel out, so a walk walks on the spot.");
         e.check("Shared space", c.shared, "Stands where the file puts them, so characters animated together stay together.");
@@ -544,6 +710,274 @@ void properties() {
         e.drag("Starts", x.start, .01f, 0, 7200, "%.2f s");
         e.drag("Lasts", x.length, .01f, .02f, 7200, "%.2f s");
         e.drag("From", x.in, .01f, 0, 7200, "%.2f s");
+        // MMD's music offset: the song against a dance that starts at 0, in MMD's frames. Later is above 0; below 0
+        // the song starts that far in.
+        float frames = std::round((x.start - x.in) * 30.f);
+        const bool before = e.changed;
+        e.changed = false;
+        e.drag("Offset", frames, .25f, -216000, 216000, "%+.0f frames");
+        if (e.changed) {
+            x.start = (std::max)(0.f, frames) / 30.f;
+            x.in = (std::max)(0.f, -frames) / 30.f;
+        }
+        e.changed |= before;
+        tip("The music against the dance in MMD's frames, 30 a second: 0 starts the song with the dance's first frame, as MMD "
+            "does; above 0 starts it that many frames later; below 0 starts that far into the song.");
+    } else if (chosen.kind == Kind::object && chosen.index < d.attachments.size()) {
+        auto& x = d.attachments[chosen.index];
+        roleBox("Carried by", x.role, 150.f);
+        {
+            const auto id = e.lead("Object", 210.f);
+            if (ImGui::BeginCombo(id.c_str(), partLabel(x.object).c_str())) {
+                for (int i = 0; i < carryCount(); ++i)
+                    if (ImGui::Selectable(carryInfo(i).label, x.object == carryInfo(i).id)) {
+                        s.remember();
+                        x.object = carryInfo(i).id;
+                        e.changed = true;
+                    }
+                ImGui::EndCombo();
+            }
+            tip("The bone the game hangs it on. The player's sword hangs on the left hip and his shield on the upper back; what "
+                "a hand holds is on its grip. What each character has where depends on what they carry: an empty bone moves nothing.");
+        }
+        e.row();
+        roleBox("Goes to", x.other, 150.f);
+        {
+            const auto id = e.lead("on", 210.f);
+            if (ImGui::BeginCombo(id.c_str(), partLabel(x.to).c_str())) {
+                ImGui::TextDisabled("Where things are carried");
+                for (int i = 0; i < carryCount(); ++i)
+                    if (ImGui::Selectable(carryInfo(i).label, x.to == carryInfo(i).id)) {
+                        s.remember();
+                        x.to = carryInfo(i).id;
+                        e.changed = true;
+                    }
+                ImGui::Separator();
+                ImGui::TextDisabled("Parts of the body");
+                for (int i = 0; i < spCount; ++i)
+                    if (ImGui::Selectable((std::string(spotInfo(i).label) + "##spot").c_str(), x.to == spotInfo(i).id)) {
+                        s.remember();
+                        x.to = spotInfo(i).id;
+                        e.changed = true;
+                    }
+                ImGui::EndCombo();
+            }
+            tip("A hand's grip holds it as the game holds a drawn weapon. A carrying bone hangs it there as it would hang its own; "
+                "a part of the body puts it on that part, turned with it.");
+        }
+        e.row();
+        e.drag("Move X", x.x, .005f, -5, 5, "%.3f m");
+        e.drag("Y", x.y, .005f, -5, 5, "%.3f m");
+        e.drag("Z", x.z, .005f, -5, 5, "%.3f m");
+        e.drag("Turn yaw", x.yaw, .5f, -360, 360, "%.0f deg");
+        e.drag("pitch", x.pitch, .5f, -360, 360, "%.0f deg");
+        e.drag("roll", x.roll, .5f, -360, 360, "%.0f deg");
+        e.drag("Size", x.size, .005f, .1f, 5.f, "%.2fx");
+        tip("How big it is drawn: 1 as the game draws it.");
+        flow.place(skin::buttonWidth("Reset"));
+        if (skin::button("Reset")) {
+            s.remember();
+            x.x = x.y = x.z = 0.f;
+            x.yaw = x.pitch = x.roll = 0.f;
+            x.size = 1.f;
+            e.changed = true;
+        }
+        tip("Back to where the part holds it, unturned, at its own size.");
+#ifndef FAPS_RELEASE
+        // Dev builds: physics off pins the item (game/objects.h), which release builds leave out (the World objects work).
+        e.check("Physics", x.physics,
+                "On: it sways and swings with the game's own physics as it moves. Off: fixed to the part it goes to, "
+                "exactly still against it - a held weapon, a pin, a clip.");
+#endif
+        e.row();
+        nudgePad(e, x);
+        e.drag("Starts", x.start, .01f, 0, 7200, "%.2f s");
+        e.drag("Lasts", x.length, .01f, .05f, 7200, "%.2f s");
+        e.drag("Blend in", x.blendIn, .01f, 0, 10, "%.2f s");
+        e.drag("out", x.blendOut, .01f, 0, 10, "%.2f s");
+        e.text("Label", x.label, 170.f, describeAttachment(d, x).c_str());
+        e.row();
+        e.note(skin::quiet, "Move X, Y, Z and the turns are in that part's own axes. Pause where it shows and move it as you see it; "
+                            "another block of the same object later on carries it on from there.");
+    } else if (chosen.kind == Kind::effect && chosen.index < d.effects.size()) {
+        auto& x = d.effects[chosen.index];
+        {
+            const auto id = e.lead("Effect", 200.f);
+            const int kind = (std::max)(0, effectIndex(x.kind));
+            if (ImGui::BeginCombo(id.c_str(), effectInfo(kind).label)) {
+                for (int i = 0; i < effectCount(); ++i)
+                    if (ImGui::Selectable(effectInfo(i).label, i == kind) && i != kind) {
+                        s.remember();
+                        x.kind = effectInfo(i).id;
+                        x.amount = effectInfo(i).fallback;
+                        e.changed = true;
+                    }
+                ImGui::EndCombo();
+            }
+        }
+        const auto& info = effectInfo((std::max)(0, effectIndex(x.kind)));
+        e.slider(info.amount, x.amount, info.low, info.high, info.format);
+        if (info.colour) {
+            const auto id = e.lead("Colour", ImGui::GetFrameHeight() / studio().scale);
+            if (ImGui::ColorEdit3(id.c_str(), x.colour.data(), ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel)) e.changed = true;
+            e.watch();
+            for (const auto& [name, value] : {std::pair<const char*, float>{"Black", 0.f}, {"White", 1.f}}) {
+                flow.place(skin::buttonWidth(name));
+                if (skin::button(name)) {
+                    s.remember();
+                    x.colour = {value, value, value};
+                    e.changed = true;
+                }
+            }
+        }
+        if (x.kind == "focus") {
+            e.row();
+            roleBox("On", x.role, 150.f);
+            {
+                const auto id = e.lead("part", 170.f);
+                const int spot = spotIndex(x.spot);
+                if (ImGui::BeginCombo(id.c_str(), spot >= 0 ? spotInfo(spot).label : "Head")) {
+                    for (int i = 0; i < spCount; ++i)
+                        if (ImGui::Selectable(spotInfo(i).label, i == spot)) {
+                            s.remember();
+                            x.spot = spotInfo(i).id;
+                            e.changed = true;
+                        }
+                    ImGui::EndCombo();
+                }
+            }
+            e.drag("Sharp within", x.radius, .005f, .02f, 5.f, "%.2f m");
+            tip("How far around that part stays sharp, in metres: the picture blurs beyond it, more toward the edges.");
+        }
+        e.row();
+        e.drag("Starts", x.start, .01f, 0, 7200, "%.2f s");
+        e.drag("Lasts", x.length, .01f, .05f, 7200, "%.2f s");
+        e.drag("Fade in", x.fadeIn, .01f, 0, 60, "%.2f s");
+        e.drag("out", x.fadeOut, .01f, 0, 60, "%.2f s");
+        e.text("Label", x.label, 170.f, effectName(x).c_str());
+        e.row();
+        e.note(skin::quiet, x.kind == "focus"
+            ? "The focus is where that part shows through the free camera; F.A.P.S cannot see the game's depth, so it blurs by distance on the screen."
+            : "Over the game's picture, under F.A.P.S's windows. Effects that overlap add up. Settings > Screen effects turns them all off.");
+    } else if (chosen.kind == Kind::shot && chosen.index < d.shots.size()) {
+        auto& x = d.shots[chosen.index];
+        e.text("Name", x.name);
+        e.check("Cue", x.cue, "Plays only when called - a \"Cut to a camera shot\" action (at a stage's trigger, say) or another mod - "
+                              "for its length. Off, it plays at its place on the timeline.");
+        e.row();
+        e.drag("Starts", x.start, .01f, 0, 7200, "%.2f s");
+        e.drag("Lasts", x.length, .01f, .05f, 7200, "%.2f s");
+        e.drag("Glide in", x.glide, .01f, 0, 30, "%.2f s");
+        tip("Seconds it moves over from the view before it, as a crane or a dolly would; 0 cuts straight to it.");
+        e.drag("Lag", x.lag, .005f, 0, 5, "%.2f s");
+        tip("Seconds it trails what it follows, as a person holding a camera would; 0 keeps exactly with it.");
+        // Where it stands and what it looks at: fixed in the scene, or on someone.
+        const auto point = [&](const char* label, Shot::Point& p, bool stands) {
+            e.row();
+            ImGui::PushID(label);
+            const auto id = e.lead(label, 150.f);
+            const auto who = p.role < 0 ? std::string("A place in the scene") : d.roles[static_cast<std::size_t>(p.role)].name;
+            // Offsets mean something else on a character than in the scene: a switch between the two starts from a
+            // sensible place - in front of the face, or level with the first character's chest.
+            const auto choose = [&](int role) {
+                if (role == p.role) return;
+                s.remember();
+                if ((role < 0) != (p.role < 0)) {
+                    if (role >= 0) {
+                        p.spot = stands ? "head" : p.spot;
+                        p.x = 0.f;
+                        p.y = stands ? .1f : 0.f;
+                        p.z = stands ? -1.4f : 0.f;
+                    } else {
+                        p.x = 0.f;
+                        p.y = stands ? 1.6f : 1.3f;
+                        p.z = stands ? -3.f : 0.f;
+                    }
+                }
+                p.role = role;
+                e.changed = true;
+            };
+            if (ImGui::BeginCombo(id.c_str(), who.c_str())) {
+                if (ImGui::Selectable("A place in the scene", p.role < 0)) choose(-1);
+                for (std::size_t i = 0; i < d.roles.size(); ++i)
+                    if (ImGui::Selectable((d.roles[i].name + "##" + std::to_string(i)).c_str(), static_cast<int>(i) == p.role)) choose(static_cast<int>(i));
+                ImGui::EndCombo();
+            }
+            if (p.role >= 0) {
+                const auto spotId = e.lead("at", 120.f);
+                const int now = spotIndex(p.spot);
+                if (ImGui::BeginCombo(spotId.c_str(), p.spot == "feet" ? "Feet" : now >= 0 ? spotInfo(now).label : "Head")) {
+                    if (ImGui::Selectable("Feet", p.spot == "feet")) {
+                        s.remember();
+                        p.spot = "feet";
+                        e.changed = true;
+                    }
+                    for (int i = 0; i < spCount; ++i)
+                        if (ImGui::Selectable(spotInfo(i).label, i == now)) {
+                            s.remember();
+                            p.spot = spotInfo(i).id;
+                            e.changed = true;
+                        }
+                    ImGui::EndCombo();
+                }
+            }
+            e.drag("Left", p.x, .01f, -200, 200, "%.2f m");
+            e.drag("Up", p.y, .01f, -200, 200, "%.2f m");
+            e.drag("Back", p.z, .01f, -200, 200, "%.2f m");
+            ImGui::PopID();
+        };
+        point("Stands", x.eye, true);
+        tip("Where the camera stands: a fixed place, from the first character's spot (left, up and behind them), or on someone, "
+            "from a part of them in their own directions, so it follows them.");
+        point("Looks at", x.target, false);
+        tip("What it keeps in view: a fixed place, or a part of someone, wherever they go.");
+        e.row();
+        const auto fromView = [&](Shot& made) {
+            std::array<float, 3> eye{}, forward{}, up{};
+            if (s.scene.open && camera::view(eye, forward, up) && stage::shotFromView(eye, forward, made)) return true;
+            s.say("Play the scene and fly the camera to where you want it first.", true);
+            return false;
+        };
+        flow.place(skin::buttonWidth("Stand here"));
+        if (skin::button("Stand here")) {
+            Shot made;
+            if (fromView(made)) {
+                s.remember();
+                x.eye = made.eye;
+                e.changed = true;
+            }
+        }
+        tip("Puts the camera where the free camera is now, fixed in the scene.");
+        flow.place(skin::buttonWidth("Look where I look"));
+        if (skin::button("Look where I look")) {
+            Shot made;
+            if (fromView(made)) {
+                s.remember();
+                x.target = made.target;
+                e.changed = true;
+            }
+        }
+        tip("Makes it look at whoever the free camera looks at now (their head, chest or hips), or at the place ahead.");
+        flow.place(skin::buttonWidth("Look through it"));
+        if (skin::button("Look through it")) {
+            if (!s.scene.open) s.openScene();
+            if (!director::cut(std::to_string(chosen.index + 1), x.length)) s.say("Save and play the scene to look through its shots.", true);
+        }
+        tip("Shows the scene through this shot now, for its length, wherever the timeline is.");
+        e.row();
+        e.note(skin::quiet, "Films the scene when Settings > Camera shots direct the free camera is on. Moving or looking takes the camera.");
+    } else if (chosen.kind == Kind::camera && chosen.index < d.cameras.size()) {
+        auto& x = d.cameras[chosen.index];
+        e.text("Name", x.name);
+        roleBox("Frames", x.role, 150.f);
+        tip("The character this MMD camera films: each shot is laid over their body, so a close-up stays on their face whatever their proportions.");
+        e.slider("Distance", x.distance, .25f, 4.f, "%.2fx");
+        tip("How far the camera stands from what it looks at, as a multiple of the MMD camera's own distance.");
+        e.row();
+        e.drag("Starts", x.start, .01f, 0, 7200, "%.2f s");
+        e.drag("Lasts", x.length, .01f, .05f, 7200, "%.2f s");
+        e.drag("From", x.in, .01f, 0, 7200, "%.2f s");
+        e.note(skin::quiet, "Plays when Settings > MMD cameras direct the free camera is on.");
     } else if (chosen.kind == Kind::event && chosen.index < d.events.size()) {
         auto& x = d.events[chosen.index];
         const auto list = actions::list();
@@ -782,6 +1216,22 @@ void properties() {
     } else if (chosen.kind == Kind::role && chosen.index < d.roles.size()) {
         auto& x = d.roles[chosen.index];
         e.text("Name", x.name);
+        {
+            static const char* const kinds[]{"anyone", "a man", "a woman"};
+            int kind = x.sex == "male" ? 1 : x.sex == "female" ? 2 : 0;
+            const auto id = e.lead("Part for", 110.f);
+            if (ImGui::Combo(id.c_str(), &kind, kinds, 3)) {
+                s.remember();
+                x.sex = kind == 1 ? "male" : kind == 2 ? "female" : "";
+                e.changed = true;
+                s.fillCast();
+            }
+            const auto guessed = roleSex(d, chosen.index);
+            tip(x.sex.empty() && !guessed.empty()
+                    ? (guessed == "male" ? "Whose part this is, for the cast. Its name or clips say a man's, so men are cast in it first."
+                                         : "Whose part this is, for the cast. Its name or clips say a woman's, so women are cast in it first.")
+                    : "Whose part this is, for the cast: the player and the people nearby are given parts made for them first.");
+        }
         e.drag("Left", x.x, .005f, -50, 50, "%.2f m");
         e.drag("Back", x.z, .005f, -50, 50, "%.2f m");
         e.drag("Turn", x.yaw, .5f, -360, 360, "%.0f deg");
@@ -865,7 +1315,8 @@ Rows rowsOf(const Pack& d) {
     }
     float faceHeight = 0.f;
     for (const auto rows : r.faceRows) faceHeight += r.thin * static_cast<float>(rows);
-    r.height = r.thin * 2 + r.lane * static_cast<float>(d.roles.size()) + faceHeight + r.lane * static_cast<float>(r.soundLanes) + r.thin * 2;
+    r.height = r.thin * 4 + r.lane * static_cast<float>(d.roles.size()) + faceHeight + r.lane * static_cast<float>(r.soundLanes) + r.thin * 2 +
+        (d.cameras.empty() ? 0.f : r.thin) + (d.shots.empty() ? 0.f : r.thin);
     return r;
 }
 
@@ -1032,16 +1483,20 @@ void timeline() {
         if (chosen.kind == Kind::role && chosen.index == role) draw->AddRectFilled({origin.x + 4, y + 2}, {c.left - 4, y + lane - 2}, IM_COL32(170, 52, 100, 255), 9.f * s.scale);
         const bool shown = s.scene.open && role < s.scene.shown.size() && s.scene.shown[role];
         label(d.roles[role].name.c_str(), y, lane, shown ? IM_COL32(255, 214, 120, 255) : labelColour);
-        for (std::size_t i = 0; i < d.clips.size(); ++i) {
-            auto& x = d.clips[i];
-            if (x.role != static_cast<int>(role)) continue;
-            bool clicked = false;
-            ImGui::PushID(static_cast<int>(2000 + i));
-            changed |= box(c, "clip", y, lane, x.start, x.length, roleColours[role % std::size(roleColours)], x.name.c_str(),
-                chosen.kind == Kind::clip && chosen.index == i, clicked, &x, true, &x.in, x.speed);
-            ImGui::PopID();
-            if (clicked) chosen = {Kind::clip, i};
-        }
+        // Whole clips first; overlays (a hand pose over a dance) as slimmer blocks along the bottom, on top.
+        for (const bool overlays : {false, true})
+            for (std::size_t i = 0; i < d.clips.size(); ++i) {
+                auto& x = d.clips[i];
+                if (x.role != static_cast<int>(role) || overlayClip(x) != overlays) continue;
+                bool clicked = false;
+                ImGui::PushID(static_cast<int>(2000 + i));
+                const float top = overlays ? y + lane * .42f : y, tall = overlays ? lane * .58f : lane;
+                const auto tone = overlays ? skin::rgb(252, 214, 140) : roleColours[role % std::size(roleColours)];
+                changed |= box(c, "clip", top, tall, x.start, x.length, tone, x.name.c_str(), chosen.kind == Kind::clip && chosen.index == i,
+                               clicked, &x, true, &x.in, x.speed);
+                ImGui::PopID();
+                if (clicked) chosen = {Kind::clip, i};
+            }
         y += lane;
         // Its face: each expression with its strength drawn over it.
         const float faceTop = y;
@@ -1115,6 +1570,37 @@ void timeline() {
         draw->PopClipRect();
     }
 
+    // MMD cameras, then placed shots on a row of their own (a cue in a paler block: it plays only when called).
+    if (!d.cameras.empty()) {
+        laneBack(thin);
+        label("Camera", y, thin, quietColour);
+        for (std::size_t i = 0; i < d.cameras.size(); ++i) {
+            auto& x = d.cameras[i];
+            bool clicked = false;
+            ImGui::PushID(static_cast<int>(7000 + i));
+            changed |= box(c, "camera", y, thin, x.start, x.length, cameraTone, x.name.c_str(), chosen.kind == Kind::camera && chosen.index == i,
+                           clicked, &x, true, &x.in);
+            ImGui::PopID();
+            if (clicked) chosen = {Kind::camera, i};
+        }
+        y += thin;
+    }
+    if (!d.shots.empty()) {
+        laneBack(thin);
+        label("Shots", y, thin, quietColour);
+        for (std::size_t i = 0; i < d.shots.size(); ++i) {
+            auto& x = d.shots[i];
+            bool clicked = false;
+            ImGui::PushID(static_cast<int>(7500 + i));
+            const auto text = x.cue ? x.name + "  (cue)" : x.name;
+            changed |= box(c, "shot", y, thin, x.start, x.length, x.cue ? skin::rgb(214, 226, 236) : skin::rgb(132, 214, 196), text.c_str(),
+                           chosen.kind == Kind::shot && chosen.index == i, clicked, &x);
+            ImGui::PopID();
+            if (clicked) chosen = {Kind::shot, i};
+        }
+        y += thin;
+    }
+
     // Actions.
     laneBack(thin);
     label("Actions", y, thin, quietColour);
@@ -1134,6 +1620,36 @@ void timeline() {
             x.time = start;
             changed = true;
         }
+    }
+    y += thin;
+
+    // Objects carried.
+    laneBack(thin);
+    label("Objects", y, thin, quietColour);
+    for (std::size_t i = 0; i < d.attachments.size(); ++i) {
+        auto& x = d.attachments[i];
+        bool clicked = false;
+        ImGui::PushID(static_cast<int>(9000 + i));
+        const auto text = x.label.empty() ? describeAttachment(d, x) : x.label;
+        changed |= box(c, "object", y, thin, x.start, x.length, skin::rgb(236, 196, 120), text.c_str(),
+                       chosen.kind == Kind::object && chosen.index == i, clicked, &x);
+        ImGui::PopID();
+        if (clicked) chosen = {Kind::object, i};
+    }
+    y += thin;
+
+    // Screen effects.
+    laneBack(thin);
+    label("Effects", y, thin, quietColour);
+    for (std::size_t i = 0; i < d.effects.size(); ++i) {
+        auto& x = d.effects[i];
+        bool clicked = false;
+        ImGui::PushID(static_cast<int>(9500 + i));
+        const auto text = x.label.empty() ? effectName(x) : x.label;
+        changed |= box(c, "effect", y, thin, x.start, x.length, skin::rgb(168, 150, 236), text.c_str(),
+                       chosen.kind == Kind::effect && chosen.index == i, clicked, &x);
+        ImGui::PopID();
+        if (clicked) chosen = {Kind::effect, i};
     }
     y += thin;
 
@@ -1158,12 +1674,13 @@ void timeline() {
         draw->AddTriangleFilled({px - 5, origin.y}, {px + 5, origin.y}, {px, origin.y + 8}, playColour);
     }
 
-    // A click on empty timeline, inside a stage, brings up that stage's own controls.
+    // A click on empty timeline, inside a stage, brings up that stage's own controls; outside any, the pack's.
     {
         const auto mouse = ImGui::GetIO().MousePos;
         if (ImGui::IsMouseClicked(0) && !ImGui::IsAnyItemHovered() && ImGui::IsWindowHovered() && mouse.x > c.left && mouse.x < c.left + c.width &&
             mouse.y > origin.y + thin && mouse.y < corner.y) {
             const float at = c.seconds(mouse.x);
+            chosen = {};
             for (std::size_t i = 0; i < d.sections.size(); ++i)
                 if (at >= d.sections[i].start && at < d.sections[i].end) chosen = {Kind::section, i};
         }

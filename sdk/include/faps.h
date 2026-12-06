@@ -1,4 +1,4 @@
-/* FAPS SDK 2 - Framework for Animation and Posing Systems. Zero-Clause BSD.
+/* FAPS SDK 3 - Framework for Animation and Posing Systems. Zero-Clause BSD.
  *
  * Plays packs, presses their triggers and adds actions to their timelines, from another mod in the same Crimson Desert
  * process. Resolve Faps_GetApi from the loaded FAPS.asi; there is nothing to link.
@@ -8,7 +8,13 @@
  * SDK 2 (FAPS 1.0) adds, at the end of the table: every setting by name, holds and face expressions added to the scene
  * while it plays, the scene's holds, sections and simulated bodies, body spots and faces by name, listeners that choose
  * their events and hear holds begin and end. Faps_GetApi(1) still answers with the same table: a mod built against SDK 1
- * reads only its first part. Check `size` before using a call of a later SDK. */
+ * reads only its first part. Check `size` before using a call of a later SDK.
+ *
+ * SDK 3 (FAPS 1.0.2) adds the camera: who has the view and where it is, cuts to a pack's placed shots, rigs of your own
+ * that stand anywhere and follow or look at anyone, a shot made from the view now, and events when the view changes
+ * hands, a shot begins and an MMD camera cuts. And carried objects: whatever the game hangs on a character's carrying
+ * bones (a sheathed sword, a shield, what a hand holds) put on a hand or any part of them or of someone else.
+ * Faps_GetApi(1) and (2) answer with the same table. */
 #ifndef FAPS_H
 #define FAPS_H
 
@@ -18,7 +24,7 @@
 extern "C" {
 #endif
 
-#define FAPS_VERSION 2u
+#define FAPS_VERSION 3u
 #define FAPS_CALL __cdecl
 
 /* Called on the game's thread. `actor` is the character (null if they have left), `undo` is 0 to do it and 1 to put it
@@ -49,7 +55,11 @@ enum {
     FAPS_EVENT_HOLD_BEGAN = 7,  /* a hold took hold; detail: the hold's number (its pack's from 1) or added id */
     FAPS_EVENT_HOLD_ENDED = 8,  /* a hold let go; detail as above */
     FAPS_EVENT_CUT = 9,         /* a role's animation cut away and its body started again from it; detail: role from 1 */
-    FAPS_EVENT_STUCK = 10       /* a role's holds could not close and its body started again; detail: role from 1 */
+    FAPS_EVENT_STUCK = 10,      /* a role's holds could not close and its body started again; detail: role from 1 */
+    /* SDK 3, likewise. */
+    FAPS_EVENT_CAMERA = 11,     /* the view changed hands; detail: who has it now (FAPS_CAMERA_*) */
+    FAPS_EVENT_SHOT = 12,       /* a placed shot began (the timeline's, or a cut to one); detail: the shot from 1 */
+    FAPS_EVENT_CAMERA_CUT = 13  /* the pack's MMD camera cut to another of its shots; detail: the MMD frame (30 a second) */
 };
 /* Called on the game's thread, with nothing of FAPS held: any function here may be called from it. */
 typedef void (FAPS_CALL *FapsListener)(void* user, uint32_t event, const FapsState* state);
@@ -89,8 +99,8 @@ enum { FAPS_WINDOW_MAIN, FAPS_WINDOW_PLAY, FAPS_WINDOW_STUDIO, FAPS_WINDOW_SETTI
 /* SDK 2 */
 enum { FAPS_SETTING_SWITCH = 0, FAPS_SETTING_NUMBER = 1 };
 /* One setting. Keys: "Settings.<key>" for the window's own (InterfaceSize, Volume, AudioOffset, Partners, HoldPlayer,
- * FreeCamera, FadeWhilePlaying, FadeOpacity) and "Simulation.<key>" for holds, bodies and everything under Advanced
- * ([Simulation] in bin64\FAPS\Settings.ini, over the shipped FAPS.ini). */
+ * FreeCamera, FadeWhilePlaying, FadeOpacity, MmdCamera, GameFieldOfView) and "Simulation.<key>" for holds, bodies and
+ * everything under Advanced ([Simulation] in bin64\FAPS\Settings.ini, over the shipped FAPS.ini). */
 typedef struct FapsSettingInfo {
     uint32_t size;
     char key[64], label[64], group[48];
@@ -117,6 +127,56 @@ typedef struct FapsBodyState {
     float drift;                  /* metres its furthest joint is from its animation */
     float hips_offset;            /* metres its hips are from its animation's */
 } FapsBodyState;
+
+/* SDK 3: who has the view while a scene plays with the free camera. */
+enum {
+    FAPS_CAMERA_GAME = 0,   /* the game's own camera: no scene, or the free camera is off */
+    FAPS_CAMERA_USER = 1,   /* the player flies it (mouse, WASD); a director takes it back once it is left still */
+    FAPS_CAMERA_MMD = 2,    /* the pack's MMD camera */
+    FAPS_CAMERA_SHOT = 3,   /* a placed shot of the pack */
+    FAPS_CAMERA_MOD = 4     /* a mod's rig (set_camera) */
+};
+typedef struct FapsCameraState {
+    uint32_t size;
+    int32_t live;                 /* a scene plays and FAPS has the view */
+    int32_t who;                  /* FAPS_CAMERA_* */
+    int32_t shot;                 /* the placed shot showing, from 1; 0 for none */
+    int32_t waiting;              /* while the player has it: who takes it back (FAPS_CAMERA_*), 0 for no one */
+    float take_back_in;           /* and in how many seconds, if they leave it still */
+    float mmd_frame;              /* the MMD camera's frame while it directs, 30 a second */
+    float eye[3], forward[3], up[3];  /* the view now: the game's world, metres; unit vectors */
+    char shot_name[64], mmd_camera[64];
+} FapsCameraState;
+
+/* A point a rig stands at or looks at: on a character - any actor, in the scene or not - at a body spot (spot_name,
+ * or "feet" for where they stand), `offset` metres to their left, up and back; or, with a null actor, fixed in the
+ * world at `offset`. Spots of characters outside the scene are taken from where they stand, at a person's heights. */
+typedef struct FapsCameraPoint {
+    void* actor;
+    const char* spot;
+    float offset[3];
+} FapsCameraPoint;
+/* SDK 3: a screen effect over the game's picture (add_screen_effect). Set size to sizeof(FapsScreenEffect). */
+typedef struct FapsScreenEffect {
+    uint32_t size;
+    const char* kind;     /* "fade", "saturation", "hue", "tint", "exposure", "contrast", "warmth", "blur", "focus",
+                             "aberration", "vignette" or "bars" (screen_effect_name) */
+    float amount;         /* as the kind takes it: a fade or tint 0 to 1, saturation and contrast times, hue degrees,
+                             exposure stops, warmth -1 to 1, blur and focus a share of the screen in percent, bars a share
+                             of the screen's height each */
+    float colour[3];      /* a fade's or a tint's colour: red, green, blue, 0 to 1 */
+    uint32_t role;        /* a focus: on whom */
+    const char* spot;     /* and on which part (spot_name); null for the head */
+    float radius;         /* and how many metres around it stay sharp; 0 for 0.3 */
+    float fade_in, fade_out;
+} FapsScreenEffect;
+
+typedef struct FapsCameraRig {
+    uint32_t size;
+    FapsCameraPoint eye, target;
+    float glide;                  /* seconds it glides over from the view before; 0 cuts */
+    float lag;                    /* seconds it trails what it follows; 0 keeps exactly with it */
+} FapsCameraRig;
 
 /* Your way of doing an outfit action; see register_handler. Called on the game's thread. */
 typedef int (FAPS_CALL *FapsHandler)(void* user, void* actor, const char* action, const char* value, const char* extra, int undo);
@@ -263,6 +323,50 @@ typedef struct FapsApi {
     /* Optional mods FAPS works with, as text, one per line ("Two Reasons body physics: loaded, follows FAPS's poses").
      * Returns the length it needs with its ending zero; copies it when `capacity` is enough. */
     uint32_t (FAPS_CALL *compatibility)(char* out, uint32_t capacity);
+
+    /* ---- SDK 3 (FAPS 1.0.2). Check size first. ---- */
+
+    /* The camera: who has the view and where it is. Set state->size first. 1 while a scene plays with the free camera
+     * (Settings.FreeCamera), 0 otherwise (the state still says FAPS_CAMERA_GAME). */
+    int (FAPS_CALL *camera_state)(FapsCameraState* state);
+    /* Directs the view with your rig until release_camera, ahead of the pack's own shots and MMD camera. The player
+     * moving or looking still takes it, and it comes back once they leave it still (Settings.CameraTakeBack). Call it
+     * again to move the rig; set rig->size first. 1 when taken. */
+    int (FAPS_CALL *set_camera)(const FapsCameraRig* rig);
+    /* Ends your rig and any cut; the view glides back to the pack's camera, or stays for the player, over `glide`. */
+    int (FAPS_CALL *release_camera)(float glide);
+    /* Cuts to a placed shot of the pack playing - by its name or its number from 1, a cue or not - for `seconds` (0 or
+     * less: its own length), whatever the timeline shows. 1 when there is such a shot. */
+    int (FAPS_CALL *cut_to_shot)(const char* name_or_number, float seconds);
+    /* Adds a placed shot to the pack playing, standing where the view is now and looking at whoever is in front of it,
+     * at `at_seconds` on its timeline for `length` seconds (as Studio's + Shot). Returns the shot's number, 0 if none. */
+    int (FAPS_CALL *add_shot_here)(const char* name, float at_seconds, float length);
+
+    /* Objects carried, in the scene playing: whatever the game hangs on role `carrier_role`'s carrying bone `object`
+     * (carry_name: "back_r", "hip_l", "r_grip"...) put on role `holder_role`'s `to` - a carrying bone of theirs (a hand's
+     * "r_grip" holds it as the game holds a drawn weapon) or a body spot (spot_name) - `move` metres and `turn` degrees
+     * (yaw, pitch, roll) from it in that part's own axes (null for none), coming in over `blend_in` seconds, for `seconds`
+     * (0 or less: till released). Returns its id, 0 when it could not be added. */
+    uint32_t (FAPS_CALL *attach_object)(uint32_t carrier_role, const char* object, uint32_t holder_role, const char* to,
+                                        const float* move, const float* turn, float blend_in, float seconds);
+    int (FAPS_CALL *release_object)(uint32_t id, float blend_out);
+    int (FAPS_CALL *release_objects)(float blend_out);                        /* every one added; returns how many */
+    /* The carrying bones by id ("r_grip", "back_r"...). Copies the id into `out` and returns 1; 0 past the end. */
+    uint32_t (FAPS_CALL *carry_count)(void);
+    int (FAPS_CALL *carry_name)(uint32_t index, char* out, uint32_t capacity);
+    /* Puts an object added with attach_object elsewhere on its part: `move` metres and `turn` degrees (yaw, pitch, roll)
+     * from it in the part's own axes (null for none), drawn at `size` (1 as the game draws it, 0.1 to 5). 1 when moved. */
+    int (FAPS_CALL *move_object)(uint32_t id, const float* move, const float* turn, float size);
+
+    /* Screen effects over the game's picture while a scene plays, beyond its pack's (Settings.ScreenEffects turns them
+     * all off): from now for `seconds` (0 or less: till removed), fading in and out as the effect says. Returns its
+     * id, 0 when it could not be added. */
+    uint32_t (FAPS_CALL *add_screen_effect)(const FapsScreenEffect* effect, float seconds);
+    int (FAPS_CALL *remove_screen_effect)(uint32_t id, float fade_out);
+    int (FAPS_CALL *clear_screen_effects)(float fade_out);               /* every one added; returns how many */
+    /* The kinds by id ("fade", "saturation"...). Copies the id into `out` and returns 1; 0 past the end. */
+    uint32_t (FAPS_CALL *screen_effect_count)(void);
+    int (FAPS_CALL *screen_effect_name)(uint32_t index, char* out, uint32_t capacity);
 } FapsApi;
 
 typedef const FapsApi* (FAPS_CALL *Faps_GetApi_t)(uint32_t version);

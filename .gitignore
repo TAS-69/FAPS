@@ -9,6 +9,8 @@ __pycache__/
 
 # Full-size screenshots stay local; the repository keeps half-size JPG copies beside them
 docs/stress-test-0.6.0/*.png
+# Raw showcase captures (several MB each); the cards made from them are kept
+docs/screens-*/
 
 # Not part of this project
 original-FAPS-0.0.55-settings.ini

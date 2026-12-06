@@ -230,13 +230,12 @@
         const D3D12_VIEWPORT viewport = { 0.0f, 0.0f, static_cast<float>(g_scWidth), static_cast<float>(g_scHeight), 0.0f, 1.0f };
         const D3D12_RECT     scissor  = { 0, 0, static_cast<LONG>(g_scWidth), static_cast<LONG>(g_scHeight) };
 
-        // Kliffhanger's chromatic aberration: the game's frame is copied and
-        // drawn back over itself with red and blue pulled apart, before the
-        // overlay goes on top, so the dialogue stays sharp.
-        const float aberration = gui::AberrationStrength();
-        const auto grade = gui::CurrentGrade();
-        const bool aberrate = (aberration > 0.0f || grade.on) && EnsureFrameCopy(frame.renderTarget) &&
-                              EnsureAberrationPipeline(g_scFormat);
+        // The screen effects: the game's frame is copied and drawn back over
+        // itself - blurred, its colours pulled apart, graded, faded - before
+        // the overlay goes on top, so F.A.P.S's windows stay as they are.
+        const float aspect = g_scHeight ? static_cast<float>(g_scWidth) / static_cast<float>(g_scHeight) : 1.0f;
+        const auto screen = gui::CurrentScreen(aspect);
+        const bool aberrate = screen.on && EnsureFrameCopy(frame.renderTarget) && EnsureAberrationPipeline(g_scFormat);
         if (aberrate)
         {
             D3D12_RESOURCE_BARRIER copyBarriers[2] = {};
@@ -262,13 +261,17 @@
             g_commandList->SetGraphicsRootSignature(g_aberrationRootSig);
             g_commandList->SetPipelineState(g_aberrationPSO);
             g_commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            // Aberration, then the grade in linear light (aberration.hlsl's Params).
-            const float constants[12] = {
-                aberration * kAberrationMax, static_cast<float>(CompositeModeForColorSpace(g_colorSpace)),
-                kPaperWhiteNits, grade.saturation,
-                grade.gain[0], grade.gain[1], grade.gain[2], grade.exposure,
-                grade.on ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
-            g_commandList->SetGraphicsRoot32BitConstants(0, 12, constants, 0);
+            // Aberration and blur, then the grade in linear light (aberration.hlsl's Params).
+            const float constants[kScreenConstants] = {
+                screen.aberration * kAberrationMax, static_cast<float>(CompositeModeForColorSpace(g_colorSpace)),
+                kPaperWhiteNits, screen.saturation,
+                screen.gain[0], screen.gain[1], screen.gain[2], screen.exposure,
+                screen.contrast, screen.hue, screen.vignette, screen.bars,
+                screen.fade[0], screen.fade[1], screen.fade[2], screen.fade[3],
+                screen.tint[0], screen.tint[1], screen.tint[2], screen.tint[3],
+                screen.blur, screen.focusBlur, screen.focus[0], screen.focus[1],
+                screen.focusRadius, screen.focusFeather, aspect, screen.grading ? 1.0f : 0.0f };
+            g_commandList->SetGraphicsRoot32BitConstants(0, kScreenConstants, constants, 0);
             D3D12_GPU_DESCRIPTOR_HANDLE copySrv = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
             copySrv.ptr += static_cast<UINT64>(kFrameCopySrvSlot) *
                 g_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);

@@ -23,13 +23,17 @@ namespace ml::gui
 
     void Render();
 
-    // Kliffhanger's chromatic aberration this frame, from 0 (none) to 1.
-    float AberrationStrength();
-    // The screen grade this frame (Kliffhanger's effect saturation, exposure
-    // and temperature), applied with the aberration pass.
-    struct ScreenGrade {
+    // The screen effects this frame (a pack's Effects row and other mods'), as
+    // the screen pass takes them (aberration.hlsl's Params). Off: the pass
+    // is not drawn at all.
+    struct ScreenPass {
+        bool on = false, grading = false;
+        float aberration = 0.f;  // 0 to 1
         float saturation = 1.f, exposure = 1.f, gain[3] = {1.f, 1.f, 1.f};
-        bool on = false;
+        float contrast = 1.f, hue = 0.f, vignette = 0.f, bars = 0.f;
+        float fade[4] = {0.f, 0.f, 0.f, 0.f};  // colour (linear, 1 the game's white) and how far
+        float tint[4] = {1.f, 1.f, 1.f, 0.f};  // colour and how far
+        float blur = 0.f, focusBlur = 0.f, focus[2] = {.5f, .5f}, focusRadius = 0.f, focusFeather = 0.f;
     };
-    ScreenGrade CurrentGrade();
+    ScreenPass CurrentScreen(float aspect);
 }

@@ -5,7 +5,7 @@
 ## What a pack is
 
 Everything in F.A.P.S's library is a **pack**: one or more characters' animations, plus whatever the Studio added - sounds,
-actions, sections, holds and expressions. A single imported animation is a pack too, just a small one.
+actions, sections, holds, expressions and MMD cameras. A single imported animation is a pack too, just a small one.
 
 ## Sharing packs
 
@@ -13,8 +13,8 @@ actions, sections, holds and expressions. A single imported animation is a pack 
   `bin64\FAPS\Exports`.
 - **Install pack** (in the Play window) adds a `.fapspack` to the library.
 
-A `.fapspack` only holds F.A.P.S's own converted motions and the pack's sounds, never game files. When you share one,
-please make sure you are allowed to share the animations and sounds inside it.
+A `.fapspack` only holds F.A.P.S's own converted motions, the pack's sounds and its MMD camera files, never game
+files. When you share one, please make sure you are allowed to share the animations, sounds and cameras inside it.
 
 Installing checks the file thoroughly first: damaged or hostile files (paths that try to leave the pack's folder,
 oversized entries and so on) are refused, and nothing is written.
@@ -32,6 +32,7 @@ bin64\FAPS\Packs\
         pack.json          the pack: roles, clips, sounds, actions, sections, holds, expressions
         motions\           converted animations (.motion)
         sounds\            the pack's sound files
+        cameras\           MMD camera motions (.vmd), kept as they came; only when the pack has any
 ```
 
 ## The pack.json format
@@ -63,6 +64,14 @@ All times are seconds from the start of the timeline, places are metres, turns d
   "sounds": [
     { "file": "clicks.wav", "name": "Clicks", "start": 0, "length": 10, "in": 0, "volume": 0.6,
       "loop": false, "through": false, "clock": true }
+  ],
+  "cameras": [
+    { "file": "camera.vmd", "name": "Camera", "role": 0, "start": 0, "length": 10.13, "in": 0, "distance": 1 }
+  ],
+  "shots": [
+    { "name": "Close-up", "start": 4, "length": 3, "cue": false, "glide": 0.8, "lag": 0.2,
+      "eye": { "role": 0, "spot": "head", "x": 0, "y": 0.1, "z": -1.4 },
+      "target": { "role": 0, "spot": "head", "x": 0, "y": 0, "z": 0 } }
   ],
   "events": [
     { "role": 0, "time": 1, "section": -1, "action": "part.hide", "value": "Cloak", "extra": "",
@@ -104,6 +113,28 @@ All times are seconds from the start of the timeline, places are metres, turns d
 
 **sounds**: `file` (in `sounds`); `name`; `start`, `length`, `in`; `volume` (0 to 2); `loop`; `through` (plays through
 loops); `clock` (keeps the time).
+
+**cameras** (MMD cameras, see [MMD motions and cameras](MMD-Motions-and-Cameras)): `file` (a `.vmd` in `cameras`);
+`name`; `role` (the character it films: MMD's space is laid over theirs); `start`, `length`, `in` (where in the camera
+motion it starts); `distance` (0.25 to 4: how far it stands from what it looks at, as a multiple of the MMD camera's
+own). Up to 64.
+
+**attachments** (carried objects, see [Carried objects](Carried-Objects)): `role` (who carries it); `object` (a carrying
+bone: `r_grip`, `l_grip`, `back_r`, `back_l`, `hip_l`, `hip_r`, `back_upper`, `back_middle`, `back_lower`, `waist`, `chest`,
+`side`); `other` (whose part it goes to); `to` (one of those, or a [body spot](Holds#the-32-spots)); `start`, `length`,
+`blendIn`, `blendOut`; `x`, `y`, `z` (metres) and `yaw`, `pitch`, `roll` (degrees) from there, in that part's own axes;
+`size` (1 as the game draws it, 0.1 to 5); `label`. Up to 512.
+
+**effects** (screen effects, see [Screen effects](Screen-Effects)): `kind` (`fade`, `saturation`, `hue`, `tint`,
+`exposure`, `contrast`, `warmth`, `blur`, `focus`, `aberration`, `vignette` or `bars`); `start`, `length`; `fadeIn`,
+`fadeOut`; `amount` (as the kind takes it); `red`, `green`, `blue` (a fade's or a tint's colour, 0 to 1); for a focus,
+`role`, `spot` (a [body spot](Holds#the-32-spots)) and `radius` (metres kept sharp); `label`. Up to 512.
+
+**shots** (placed camera shots, see [Cameras and shots](Cameras-and-Shots)): `name`; `start`, `length`; `cue` (plays only
+when called); `glide`, `lag` (seconds); `eye` (where it stands) and `target` (what it looks at), each a point: `role` (-1
+for a place in the scene, or the character it is on), `spot` (a [body spot](Holds#the-32-spots) or `"feet"`), and `x`,
+`y`, `z` (metres to the left, up and behind: from the first character's spot for a place in the scene, from the spot in
+the character's own directions otherwise). Up to 256. Older F.A.P.S versions leave shots out.
 
 **events** (actions): `role`; `time`, or `section` (the index of the section whose button fires it; -1 for a time);
 `action` (its id, such as `part.hide`, `outfit.hide`, `hexappeal.outfit`, or another mod's); `value`, `extra`; `label`;

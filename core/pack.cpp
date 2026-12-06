@@ -6,11 +6,13 @@
 #include "json.h"
 
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <DirectXMath.h>
 #include <fstream>
 #include <iterator>
 #include <set>
@@ -203,10 +205,10 @@ bool writeZip(const std::filesystem::path& file, const std::vector<std::pair<std
     return !failed;
 }
 
-// Where a name inside a pack may land: pack.json, motions/<file> or sounds/<file>.
+// Where a name inside a pack may land: pack.json, motions/<file>, sounds/<file> or cameras/<file>.
 bool packPath(const std::string& name) {
     if (name == "pack.json") return true;
-    for (const std::string prefix : {"motions/", "sounds/"})
+    for (const std::string prefix : {"motions/", "sounds/", "cameras/"})
         if (name.compare(0, prefix.size(), prefix) == 0) return safeFile(name.substr(prefix.size()));
     return false;
 }
@@ -238,7 +240,7 @@ bool safeFile(const std::string& name) {
     if (dot == name.npos || dot == 0) return false;
     auto type = name.substr(dot);
     for (auto& c : type) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-    for (const auto* allowed : {".motion", ".wav", ".mp3", ".m4a", ".aac", ".wma", ".flac", ".ogg"})
+    for (const auto* allowed : {".motion", ".wav", ".mp3", ".m4a", ".aac", ".wma", ".flac", ".ogg", ".vmd"})
         if (type == allowed) {
             // Device names are reserved whatever follows the dot.
             auto stem = name.substr(0, name.find('.'));
@@ -344,6 +346,205 @@ float Expression::weightAt(float time) const {
     return strength * share;
 }
 
+std::array<float, 3> yawPitchRoll(const std::array<float, 4>& turn) {
+    using namespace DirectX;
+    XMFLOAT4X4 m;
+    XMStoreFloat4x4(&m, XMMatrixRotationQuaternion(XMQuaternionNormalize(XMVectorSet(turn[0], turn[1], turn[2], turn[3]))));
+    // XMQuaternionRotationRollPitchYaw's matrix is roll (z), then pitch (x), then yaw (y): its third row is
+    // (cos pitch sin yaw, -sin pitch, cos pitch cos yaw) and its second column holds the roll.
+    const float pitch = std::asin(std::clamp(-m._32, -1.f, 1.f));
+    float yaw = 0.f, roll = 0.f;
+    if (std::abs(m._32) < .99999f) {
+        yaw = std::atan2(m._31, m._33);
+        roll = std::atan2(m._12, m._22);
+    } else {
+        yaw = std::atan2(-m._13, m._11);  // straight up or down: yaw and roll turn about one line, so it is all yaw
+    }
+    return {XMConvertToDegrees(yaw), XMConvertToDegrees(pitch), XMConvertToDegrees(roll)};
+}
+
+std::array<float, 4> turnTowards(const std::array<float, 3>& from, const std::array<float, 3>& to, float degrees) {
+    using namespace DirectX;
+    const auto axis = XMVector3Cross(XMVectorSet(from[0], from[1], from[2], 0), XMVectorSet(to[0], to[1], to[2], 0));
+    if (XMVectorGetX(XMVector3LengthSq(axis)) < 1e-12f) return {0, 0, 0, 1};
+    XMFLOAT4 q;
+    XMStoreFloat4(&q, XMQuaternionRotationNormal(XMVector3Normalize(axis), XMConvertToRadians(degrees)));
+    return {q.x, q.y, q.z, q.w};
+}
+
+void nudgeAttachment(Attachment& a, const std::array<float, 4>& partTurn, const std::array<float, 3>& move,
+                     const std::array<float, 4>& turn) {
+    using namespace DirectX;
+    const auto part = XMQuaternionNormalize(XMVectorSet(partTurn[0], partTurn[1], partTurn[2], partTurn[3]));
+    if (XMVector4IsNaN(part)) return;
+    // The move, in the part's own axes.
+    XMFLOAT3 m;
+    XMStoreFloat3(&m, XMVector3InverseRotate(XMVectorSet(move[0], move[1], move[2], 0), part));
+    if (std::isfinite(m.x) && std::isfinite(m.y) && std::isfinite(m.z)) {
+        a.x = std::clamp(a.x + m.x, -5.f, 5.f);
+        a.y = std::clamp(a.y + m.y, -5.f, 5.f);
+        a.z = std::clamp(a.z + m.z, -5.f, 5.f);
+    }
+    // Its turn in the world, turned on, and back into the part's axes.
+    const auto by = XMQuaternionNormalize(XMVectorSet(turn[0], turn[1], turn[2], turn[3]));
+    if (XMVector4IsNaN(by)) return;
+    const auto own = XMQuaternionRotationRollPitchYaw(XMConvertToRadians(a.pitch), XMConvertToRadians(a.yaw), XMConvertToRadians(a.roll));
+    const auto world = XMQuaternionMultiply(XMQuaternionMultiply(own, part), by);
+    XMFLOAT4 local;
+    XMStoreFloat4(&local, XMQuaternionNormalize(XMQuaternionMultiply(world, XMQuaternionInverse(part))));
+    const auto angles = yawPitchRoll({local.x, local.y, local.z, local.w});
+    if (!std::isfinite(angles[0]) || !std::isfinite(angles[1]) || !std::isfinite(angles[2])) return;
+    a.yaw = angles[0];
+    a.pitch = angles[1];
+    a.roll = angles[2];
+}
+
+namespace {
+const EffectInfo effectTable[] = {
+    {"fade", "Fade to a colour", "How far", 0.f, 1.f, 1.f, "%.2f", true},
+    {"saturation", "Colour strength", "Times", 0.f, 3.f, 1.6f, "%.2fx", false},
+    {"hue", "Hue shift", "Turn", -180.f, 180.f, 60.f, "%.0f deg", false},
+    {"tint", "Tint", "How far", 0.f, 1.f, .5f, "%.2f", true},
+    {"exposure", "Brightness", "Stops", -5.f, 5.f, 1.f, "%.1f stops", false},
+    {"contrast", "Contrast", "Times", .2f, 3.f, 1.4f, "%.2fx", false},
+    {"warmth", "Warmth", "Warm or cool", -1.f, 1.f, .5f, "%.2f", false},
+    {"blur", "Blur", "Spread", 0.f, 5.f, 1.f, "%.1f%%", false},
+    {"focus", "Focus on a part", "Blur around it", 0.f, 5.f, 1.5f, "%.1f%%", false},
+    {"aberration", "Chromatic aberration", "Strength", 0.f, 1.f, .5f, "%.2f", false},
+    {"vignette", "Vignette", "Strength", 0.f, 1.f, .6f, "%.2f", false},
+    {"bars", "Film bars", "Each covers", 0.f, .3f, .12f, "%.2f", false},
+};
+
+float linearOf(float c) {
+    c = std::clamp(c, 0.f, 1.f);
+    return c <= .04045f ? c / 12.92f : std::pow((c + .055f) / 1.055f, 2.4f);
+}
+}  // namespace
+
+int effectCount() { return static_cast<int>(std::size(effectTable)); }
+const EffectInfo& effectInfo(int index) { return effectTable[std::clamp(index, 0, effectCount() - 1)]; }
+int effectIndex(const std::string& id) {
+    for (int i = 0; i < effectCount(); ++i)
+        if (id == effectTable[i].id) return i;
+    return -1;
+}
+
+std::string effectName(const Effect& e) {
+    const int kind = effectIndex(e.kind);
+    if (kind < 0) return "Effect";
+    if (e.kind == "fade") {
+        const float lightest = (std::max)({e.colour[0], e.colour[1], e.colour[2]}), darkest = (std::min)({e.colour[0], e.colour[1], e.colour[2]});
+        const std::string to = lightest < .05f ? "black" : darkest > .95f ? "white" : "a colour";
+        return (e.length <= .8f ? "Flash " : "Fade to ") + to;
+    }
+    if (e.kind == "saturation") return e.amount < .05f ? "Black and white" : e.amount < 1.f ? "Less colour" : "More colour";
+    if (e.kind == "exposure") return e.amount < 0.f ? "Darker" : "Brighter";
+    if (e.kind == "warmth") return e.amount < 0.f ? "Cooler" : "Warmer";
+    return effectTable[kind].label;
+}
+
+const std::vector<EffectPreset>& effectPresets() {
+    static const std::vector<EffectPreset> presets = [] {
+        const auto made = [](const char* kind, float amount, float length, float in, float out, std::array<float, 3> colour = {0, 0, 0}) {
+            Effect e;
+            e.kind = kind;
+            e.amount = amount;
+            e.length = length;
+            e.fadeIn = in;
+            e.fadeOut = out;
+            e.colour = colour;
+            return e;
+        };
+        return std::vector<EffectPreset>{
+            {"Fade to black and back", made("fade", 1.f, 3.f, 1.f, 1.f)},
+            {"Fade to white and back", made("fade", 1.f, 3.f, 1.f, 1.f, {1, 1, 1})},
+            {"Flash white", made("fade", 1.f, .4f, .05f, .35f, {1, 1, 1})},
+            {"Flash black", made("fade", 1.f, .4f, .05f, .35f)},
+            {"More colour", made("saturation", 1.6f, 4.f, .5f, .5f)},
+            {"Less colour", made("saturation", .4f, 4.f, .5f, .5f)},
+            {"Black and white", made("saturation", 0.f, 4.f, .5f, .5f)},
+            {"Hue shift", made("hue", 60.f, 4.f, .5f, .5f)},
+            {"Tint: sepia", made("tint", .6f, 4.f, .5f, .5f, {.94f, .75f, .5f})},
+            {"Tint: cold blue", made("tint", .4f, 4.f, .5f, .5f, {.55f, .7f, 1.f})},
+            {"Brighter", made("exposure", 1.f, 4.f, .5f, .5f)},
+            {"Darker", made("exposure", -1.f, 4.f, .5f, .5f)},
+            {"More contrast", made("contrast", 1.4f, 4.f, .5f, .5f)},
+            {"Warmer", made("warmth", .5f, 4.f, .5f, .5f)},
+            {"Cooler", made("warmth", -.5f, 4.f, .5f, .5f)},
+            {"Blur", made("blur", 1.f, 3.f, .5f, .5f)},
+            {"Focus on someone", made("focus", 1.5f, 4.f, .5f, .5f)},
+            {"Chromatic aberration", made("aberration", .5f, 3.f, .3f, .3f)},
+            {"Vignette", made("vignette", .6f, 4.f, .5f, .5f)},
+            {"Film bars", made("bars", .12f, 6.f, .8f, .8f)},
+        };
+    }();
+    return presets;
+}
+
+float Effect::weightAt(float time) const {
+    if (!(time >= start) || time > start + length) return 0.f;
+    const auto smooth = [](float t) {
+        t = std::clamp(t, 0.f, 1.f);
+        return t * t * (3.f - 2.f * t);
+    };
+    float w = 1.f;
+    if (fadeIn > 1e-3f) w = (std::min)(w, smooth((time - start) / fadeIn));
+    if (fadeOut > 1e-3f) w = (std::min)(w, smooth((start + length - time) / fadeOut));
+    return w;
+}
+
+bool ScreenLook::any() const {
+    const auto off = [](float v, float base) { return std::abs(v - base) > 1e-4f; };
+    return fade > 1e-4f || tint > 1e-4f || off(saturation, 1.f) || off(hue, 0.f) || off(exposure, 0.f) || off(contrast, 1.f) ||
+           off(warmth, 0.f) || blur > 1e-5f || focusBlur > 1e-5f || aberration > 1e-4f || vignette > 1e-4f || bars > 1e-4f;
+}
+
+void addEffect(ScreenLook& look, const Effect& e, float weight) {
+    if (!(weight > 0.f) || effectIndex(e.kind) < 0 || !std::isfinite(e.amount)) return;
+    const float w = (std::min)(weight, 1.f), a = e.amount;
+    // A colour laid over what is there: the earlier ones show through what this one leaves.
+    const auto over = [&](std::array<float, 3>& colour, float& amount) {
+        const float add = std::clamp(a, 0.f, 1.f) * w;
+        if (add <= 0.f) return;
+        const float total = 1.f - (1.f - amount) * (1.f - add);
+        for (std::size_t i = 0; i < 3; ++i) colour[i] = (colour[i] * amount * (1.f - add) + linearOf(e.colour[i]) * add) / total;
+        amount = total;
+    };
+    if (e.kind == "fade") over(look.fadeColour, look.fade);
+    else if (e.kind == "tint") {
+        if (look.tint <= 0.f) look.tintColour = {0, 0, 0};
+        over(look.tintColour, look.tint);
+    } else if (e.kind == "saturation") look.saturation *= 1.f + (a - 1.f) * w;
+    else if (e.kind == "hue") look.hue += a * w;
+    else if (e.kind == "exposure") look.exposure += a * w;
+    else if (e.kind == "contrast") look.contrast *= 1.f + (a - 1.f) * w;
+    else if (e.kind == "warmth") look.warmth += a * w;
+    else if (e.kind == "blur") look.blur += a / 100.f * w;
+    else if (e.kind == "focus") {
+        // The strongest focus holds it.
+        if (a / 100.f * w > look.focusBlur) {
+            look.focusBlur = a / 100.f * w;
+            look.focusRole = e.role;
+            look.focusSpot = e.spot;
+            look.focusRadius = e.radius;
+        }
+    } else if (e.kind == "aberration") look.aberration += a * w;
+    else if (e.kind == "vignette") look.vignette += a * w;
+    else if (e.kind == "bars") look.bars = (std::max)(look.bars, a * w);
+}
+
+float Attachment::weightAt(float time) const {
+    if (!(time >= start) || time > start + length) return 0.f;
+    const auto smooth = [](float t) {
+        t = std::clamp(t, 0.f, 1.f);
+        return t * t * (3.f - 2.f * t);
+    };
+    float w = 1.f;
+    if (blendIn > 1e-3f) w = (std::min)(w, smooth((time - start) / blendIn));
+    if (blendOut > 1e-3f) w = (std::min)(w, smooth((start + length - time) / blendOut));
+    return w;
+}
+
 float Pack::duration() const {
     float end = 0.f;
     for (const auto& clip : clips) end = (std::max)(end, clip.start + clip.length);
@@ -351,6 +552,9 @@ float Pack::duration() const {
     for (const auto& event : events) if (event.section < 0) end = (std::max)(end, event.time);
     for (const auto& section : sections) end = (std::max)(end, section.end);
     for (const auto& expression : expressions) end = (std::max)(end, expression.start + expression.length);
+    for (const auto& camera : cameras) end = (std::max)(end, camera.start + camera.length);
+    for (const auto& shot : shots) if (!shot.cue) end = (std::max)(end, shot.start + shot.length);
+    for (const auto& effect : effects) end = (std::max)(end, effect.start + effect.length);
     return end;
 }
 
@@ -368,6 +572,30 @@ void Pack::tidy() {
     }
     clips.erase(std::remove_if(clips.begin(), clips.end(), [](const Clip& c) { return !safeFile(c.motion); }), clips.end());
     sounds.erase(std::remove_if(sounds.begin(), sounds.end(), [](const Sound& s) { return !safeFile(s.file); }), sounds.end());
+    cameras.erase(std::remove_if(cameras.begin(), cameras.end(), [](const Camera& c) { return !safeFile(c.file); }), cameras.end());
+    if (cameras.size() > 64) cameras.resize(64);
+    for (auto& camera : cameras) {
+        camera.role = std::clamp(camera.role, 0, lastRole);
+        keep(camera.start, 0.f, 7200.f);
+        keep(camera.length, .05f, 7200.f);
+        keep(camera.in, 0.f, 7200.f);
+        keep(camera.distance, .25f, 4.f);
+    }
+    if (shots.size() > 256) shots.resize(256);
+    for (auto& shot : shots) {
+        if (shot.name.empty()) shot.name = "Shot";
+        keep(shot.start, 0.f, 7200.f);
+        keep(shot.length, .05f, 7200.f);
+        keep(shot.glide, 0.f, 30.f);
+        keep(shot.lag, 0.f, 5.f);
+        for (auto* point : {&shot.eye, &shot.target}) {
+            point->role = std::clamp(point->role, -1, lastRole);
+            if (point->spot != "feet" && spotIndex(point->spot) < 0) point->spot = "head";
+            keep(point->x, -200.f, 200.f);
+            keep(point->y, -200.f, 200.f);
+            keep(point->z, -200.f, 200.f);
+        }
+    }
     for (auto& clip : clips) {
         clip.role = std::clamp(clip.role, 0, lastRole);
         keep(clip.start, 0.f, 7200.f);
@@ -422,6 +650,38 @@ void Pack::tidy() {
         if (static_cast<int>(e.easeOut) < 0 || static_cast<int>(e.easeOut) > 4) e.easeOut = Expression::Ease::smooth;
     }
     if (expressions.size() > 2048) expressions.resize(2048);
+    if (attachments.size() > 512) attachments.resize(512);
+    for (auto& a : attachments) {
+        a.role = std::clamp(a.role, 0, lastRole);
+        a.other = std::clamp(a.other, 0, lastRole);
+        if (carryIndex(a.object) < 0) a.object = "hip_l";
+        if (carryIndex(a.to) < 0 && spotIndex(a.to) < 0) a.to = "r_grip";
+        keep(a.start, 0.f, 7200.f);
+        keep(a.length, .05f, 7200.f);
+        keep(a.blendIn, 0.f, 10.f);
+        keep(a.blendOut, 0.f, 10.f);
+        keep(a.x, -5.f, 5.f);
+        keep(a.y, -5.f, 5.f);
+        keep(a.z, -5.f, 5.f);
+        keep(a.yaw, -360.f, 360.f);
+        keep(a.pitch, -360.f, 360.f);
+        keep(a.roll, -360.f, 360.f);
+        a.size = std::isfinite(a.size) ? std::clamp(a.size, .1f, 5.f) : 1.f;
+    }
+    if (effects.size() > 512) effects.resize(512);
+    for (auto& e : effects) {
+        if (effectIndex(e.kind) < 0) e.kind = "fade";
+        const auto& info = effectInfo(effectIndex(e.kind));
+        e.amount = std::isfinite(e.amount) ? std::clamp(e.amount, info.low, info.high) : info.fallback;
+        keep(e.start, 0.f, 7200.f);
+        keep(e.length, .05f, 7200.f);
+        keep(e.fadeIn, 0.f, 60.f);
+        keep(e.fadeOut, 0.f, 60.f);
+        for (auto& c : e.colour) c = std::isfinite(c) ? std::clamp(c, 0.f, 1.f) : 0.f;
+        e.role = std::clamp(e.role, 0, lastRole);
+        if (spotIndex(e.spot) < 0) e.spot = "head";
+        e.radius = std::isfinite(e.radius) ? std::clamp(e.radius, .02f, 5.f) : .3f;
+    }
     // Sections follow one another from the start; a gap belongs to the one before it.
     for (auto& section : sections) {
         keep(section.start, 0.f, 7200.f);
@@ -444,14 +704,19 @@ void Pack::tidy() {
 }
 
 std::string packText(const Pack& pack) {
-    std::vector<std::string> roles, clips, sounds, events, sections, locks, expressions;
+    std::vector<std::string> roles, clips, sounds, cameras, shots, events, sections, locks, expressions, attachments, effects;
     static const char* const eases[]{"linear", "smooth", "easeIn", "easeOut", "sharp"};
     for (const auto& e : pack.expressions)
         expressions.push_back(Row().put("role", e.role).put("face", e.face).put("start", e.start).put("length", e.length)
             .put("strength", e.strength).put("fadeIn", e.fadeIn).put("fadeOut", e.fadeOut)
             .put("easeIn", std::string(eases[static_cast<int>(e.easeIn)])).put("easeOut", std::string(eases[static_cast<int>(e.easeOut)]))
             .put("play", e.play).put("label", e.label).text());
-    for (const auto& r : pack.roles) roles.push_back(Row().put("name", r.name).put("x", r.x).put("z", r.z).put("yaw", r.yaw).text());
+    for (const auto& r : pack.roles) {
+        Row row;
+        row.put("name", r.name).put("x", r.x).put("z", r.z).put("yaw", r.yaw);
+        if (!r.sex.empty()) row.put("sex", r.sex);
+        roles.push_back(row.text());
+    }
     for (const auto& c : pack.clips)
         clips.push_back(Row().put("role", c.role).put("motion", c.motion).put("name", c.name).put("start", c.start).put("length", c.length)
             .put("in", c.in).put("speed", c.speed).put("blendIn", c.blendIn).put("blendOut", c.blendOut).put("loop", c.loop)
@@ -460,6 +725,15 @@ std::string packText(const Pack& pack) {
     for (const auto& s : pack.sounds)
         sounds.push_back(Row().put("file", s.file).put("name", s.name).put("start", s.start).put("length", s.length).put("in", s.in)
             .put("volume", s.volume).put("loop", s.loop).put("through", s.through).put("clock", s.clock).text());
+    for (const auto& c : pack.cameras)
+        cameras.push_back(Row().put("file", c.file).put("name", c.name).put("role", c.role).put("start", c.start)
+            .put("length", c.length).put("in", c.in).put("distance", c.distance).text());
+    const auto point = [](const Shot::Point& p) {
+        return Row().put("role", p.role).put("spot", p.spot).put("x", p.x).put("y", p.y).put("z", p.z).text();
+    };
+    for (const auto& s : pack.shots)
+        shots.push_back(Row().put("name", s.name).put("start", s.start).put("length", s.length).put("cue", s.cue)
+            .put("glide", s.glide).put("lag", s.lag).raw("eye", point(s.eye)).raw("target", point(s.target)).text());
     for (const auto& e : pack.events)
         events.push_back(Row().put("role", e.role).put("time", e.time).put("section", e.section).put("action", e.action)
             .put("value", e.value).put("extra", e.extra).put("label", e.label).put("restore", e.restore).text());
@@ -478,12 +752,22 @@ std::string packText(const Pack& pack) {
             .put("start", l.start).put("length", l.length).put("blendIn", l.blendIn).put("blendOut", l.blendOut)
             .put("mover", std::string(movers[static_cast<int>(l.mover)])).put("gap", l.gap).put("spacing", l.spacing)
             .put("strength", l.strength).put("give", l.give).put("x", l.x).put("y", l.y).put("z", l.z).put("label", l.label).text());
+    for (const auto& a : pack.attachments)
+        attachments.push_back(Row().put("role", a.role).put("object", a.object).put("other", a.other).put("to", a.to)
+            .put("start", a.start).put("length", a.length).put("blendIn", a.blendIn).put("blendOut", a.blendOut)
+            .put("x", a.x).put("y", a.y).put("z", a.z).put("yaw", a.yaw).put("pitch", a.pitch).put("roll", a.roll)
+            .put("size", a.size).put("physics", a.physics).put("label", a.label).text());
+    for (const auto& e : pack.effects)
+        effects.push_back(Row().put("kind", e.kind).put("start", e.start).put("length", e.length).put("fadeIn", e.fadeIn)
+            .put("fadeOut", e.fadeOut).put("amount", e.amount).put("red", e.colour[0]).put("green", e.colour[1])
+            .put("blue", e.colour[2]).put("role", e.role).put("spot", e.spot).put("radius", e.radius).put("label", e.label).text());
     std::string out = "{\n  \"format\": 1,\n";
     const auto field = [&](const char* key, const std::string& value) { out += "  " + quoted(key) + ": " + value + ",\n"; };
     field("id", quoted(pack.id));
     field("name", quoted(pack.name));
     field("author", quoted(pack.author));
     field("about", quoted(pack.about));
+    if (!pack.source.empty()) field("source", quoted(pack.source));
     field("version", quoted(pack.version));
     field("repeat", pack.repeat ? "true" : "false");
     field("ending", quoted(pack.ending == Pack::Ending::stay ? "stay" : pack.ending == Pack::Ending::loop ? "loop" : "start"));
@@ -491,9 +775,13 @@ std::string packText(const Pack& pack) {
     field("roles", list(roles));
     field("clips", list(clips));
     field("sounds", list(sounds));
+    field("cameras", list(cameras));
+    field("shots", list(shots));
     field("events", list(events));
     field("sections", list(sections));
     field("locks", list(locks));
+    field("attachments", list(attachments));
+    field("effects", list(effects));
     out += "  \"expressions\": " + list(expressions) + "\n}\n";
     return out;
 }
@@ -508,13 +796,17 @@ bool readPackText(const std::string& text, Pack& pack, std::string& error) {
     made.name = getText(root, "name", "Untitled");
     made.author = getText(root, "author");
     made.about = getText(root, "about");
+    made.source = getText(root, "source");
     made.version = getText(root, "version", "1.0");
     made.repeat = getBool(root, "repeat", false);
     const auto ending = getText(root, "ending", made.repeat ? "loop" : "start");
     made.ending = ending == "stay" ? Pack::Ending::stay : ending == "loop" ? Pack::Ending::loop : Pack::Ending::start;
     made.button = getText(root, "button", "Next stage");
     each(root, "roles", 8, [&](const Value& v) {
-        made.roles.push_back({getText(v, "name", "Character"), get(v, "x", 0), get(v, "z", 0), get(v, "yaw", 0)});
+        Role role{getText(v, "name", "Character"), get(v, "x", 0), get(v, "z", 0), get(v, "yaw", 0)};
+        const auto sex = getText(v, "sex");
+        if (sex == "male" || sex == "female") role.sex = sex;
+        made.roles.push_back(std::move(role));
     });
     each(root, "clips", 4096, [&](const Value& v) {
         Clip c;
@@ -542,6 +834,31 @@ bool readPackText(const std::string& text, Pack& pack, std::string& error) {
     each(root, "sounds", 4096, [&](const Value& v) {
         made.sounds.push_back({getText(v, "file"), getText(v, "name"), get(v, "start", 0), get(v, "length", 1), get(v, "in", 0),
             get(v, "volume", 1), getBool(v, "loop", false), getBool(v, "through", false), getBool(v, "clock", false)});
+    });
+    each(root, "cameras", 64, [&](const Value& v) {
+        made.cameras.push_back({getText(v, "file"), getText(v, "name"), getInt(v, "role", 0), get(v, "start", 0),
+            get(v, "length", 1), get(v, "in", 0), get(v, "distance", 1)});
+    });
+    each(root, "shots", 256, [&](const Value& v) {
+        Shot s;
+        s.name = getText(v, "name", "Shot");
+        s.start = get(v, "start", 0);
+        s.length = get(v, "length", 4);
+        s.cue = getBool(v, "cue", false);
+        s.glide = get(v, "glide", 0);
+        s.lag = get(v, "lag", .15f);
+        const auto point = [&](const char* key, Shot::Point& p) {
+            const auto* found = v.find(key);
+            if (!found || !found->isObject()) return;
+            p.role = getInt(*found, "role", p.role);
+            p.spot = getText(*found, "spot", p.spot);
+            p.x = get(*found, "x", p.x);
+            p.y = get(*found, "y", p.y);
+            p.z = get(*found, "z", p.z);
+        };
+        point("eye", s.eye);
+        point("target", s.target);
+        made.shots.push_back(std::move(s));
     });
     each(root, "events", 4096, [&](const Value& v) {
         made.events.push_back({getInt(v, "role", 0), get(v, "time", 0), getInt(v, "section", -1), getText(v, "action"),
@@ -583,6 +900,42 @@ bool readPackText(const std::string& text, Pack& pack, std::string& error) {
         l.label = getText(v, "label");
         made.locks.push_back(std::move(l));
     });
+    each(root, "attachments", 512, [&](const Value& v) {
+        Attachment a;
+        a.role = getInt(v, "role", 0);
+        a.object = getText(v, "object", "hip_l");
+        a.other = getInt(v, "other", 0);
+        a.to = getText(v, "to", "r_grip");
+        a.start = get(v, "start", 0);
+        a.length = get(v, "length", 2);
+        a.blendIn = get(v, "blendIn", .3f);
+        a.blendOut = get(v, "blendOut", .3f);
+        a.x = get(v, "x", 0);
+        a.y = get(v, "y", 0);
+        a.z = get(v, "z", 0);
+        a.yaw = get(v, "yaw", 0);
+        a.pitch = get(v, "pitch", 0);
+        a.roll = get(v, "roll", 0);
+        a.size = get(v, "size", 1);
+        a.physics = getBool(v, "physics", true);
+        a.label = getText(v, "label");
+        made.attachments.push_back(std::move(a));
+    });
+    each(root, "effects", 512, [&](const Value& v) {
+        Effect e;
+        e.kind = getText(v, "kind", "fade");
+        e.start = get(v, "start", 0);
+        e.length = get(v, "length", 2);
+        e.fadeIn = get(v, "fadeIn", .5f);
+        e.fadeOut = get(v, "fadeOut", .5f);
+        e.amount = get(v, "amount", 1);
+        e.colour = {get(v, "red", 0), get(v, "green", 0), get(v, "blue", 0)};
+        e.role = getInt(v, "role", 0);
+        e.spot = getText(v, "spot", "head");
+        e.radius = get(v, "radius", .3f);
+        e.label = getText(v, "label");
+        made.effects.push_back(std::move(e));
+    });
     each(root, "expressions", 2048, [&](const Value& v) {
         Expression e;
         e.role = getInt(v, "role", 0);
@@ -611,6 +964,7 @@ bool savePack(const std::filesystem::path& folder, const Pack& pack, std::string
     std::error_code failed;
     std::filesystem::create_directories(folder / L"motions", failed);
     std::filesystem::create_directories(folder / L"sounds", failed);
+    if (!pack.cameras.empty()) std::filesystem::create_directories(folder / L"cameras", failed);
     const auto target = folder / L"pack.json", temporary = folder / L"pack.json.tmp";
     {
         std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
@@ -632,12 +986,14 @@ bool loadPack(const std::filesystem::path& folder, Pack& pack, std::string& erro
 }
 
 bool exportPack(const std::filesystem::path& folder, const Pack& pack, const std::filesystem::path& file, std::string& error) {
-    std::set<std::string> motions, sounds;
+    std::set<std::string> motions, sounds, cameras;
     for (const auto& clip : pack.clips) if (safeFile(clip.motion)) motions.insert(clip.motion);
     for (const auto& sound : pack.sounds) if (safeFile(sound.file)) sounds.insert(sound.file);
+    for (const auto& camera : pack.cameras) if (safeFile(camera.file)) cameras.insert(camera.file);
     std::vector<std::pair<std::string, std::filesystem::path>> inputs;
     for (const auto& name : motions) inputs.emplace_back("motions/" + name, folder / L"motions" / std::filesystem::u8path(name));
     for (const auto& name : sounds) inputs.emplace_back("sounds/" + name, folder / L"sounds" / std::filesystem::u8path(name));
+    for (const auto& name : cameras) inputs.emplace_back("cameras/" + name, folder / L"cameras" / std::filesystem::u8path(name));
     return writeZip(file, inputs, packText(pack), error);
 }
 
@@ -688,6 +1044,8 @@ std::filesystem::path installPack(const std::filesystem::path& file, const std::
     }
     std::filesystem::create_directories(folder / L"motions", failed);
     std::filesystem::create_directories(folder / L"sounds", failed);
+    if (std::any_of(items.begin(), items.end(), [](const Item& item) { return item.name.rfind("cameras/", 0) == 0; }))
+        std::filesystem::create_directories(folder / L"cameras", failed);
     for (const auto& item : items) {
         const std::vector<char> data(bytes.begin() + static_cast<std::ptrdiff_t>(item.offset), bytes.begin() + static_cast<std::ptrdiff_t>(item.offset + item.size));
         if (crc32(data) != item.crc) { error = "The pack file is damaged."; return {}; }
@@ -696,6 +1054,108 @@ std::filesystem::path installPack(const std::filesystem::path& file, const std::
         if (!out) { error = "The pack could not be unpacked."; return {}; }
     }
     return folder;
+}
+
+
+std::string sexInName(const std::string& text) {
+    static const char* const men[]{"male", "man", "men", "him", "boy", "guy", "husband"};
+    static const char* const women[]{"female", "woman", "women", "her", "girl", "lady", "wife"};
+    bool male = false, female = false;
+    std::string word;
+    const auto take = [&] {
+        for (const auto* w : men) male = male || word == w;
+        for (const auto* w : women) female = female || word == w;
+        word.clear();
+    };
+    for (const char c : text) {
+        if (std::isalpha(static_cast<unsigned char>(c))) word += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        else take();
+    }
+    take();
+    return male == female ? std::string() : male ? "male" : "female";
+}
+
+std::string roleSex(const Pack& pack, std::size_t role) {
+    if (role >= pack.roles.size()) return {};
+    if (!pack.roles[role].sex.empty()) return pack.roles[role].sex;
+    if (auto named = sexInName(pack.roles[role].name); !named.empty()) return named;
+    // Its clips: those that say whose they are agree, and they are at least half of them.
+    int male = 0, female = 0, clips = 0;
+    for (const auto& c : pack.clips) {
+        if (c.role != static_cast<int>(role)) continue;
+        ++clips;
+        auto sex = sexInName(c.name);
+        if (sex.empty()) sex = sexInName(c.motion);
+        male += sex == "male";
+        female += sex == "female";
+    }
+    if (male && !female && male * 2 >= clips) return "male";
+    if (female && !male && female * 2 >= clips) return "female";
+    return {};
+}
+
+void fillParts(const Pack& pack, const std::vector<Candidate>& people, std::vector<int>& cast, const std::vector<bool>& fixed) {
+    const auto parts = cast.size();
+    std::vector<std::string> wanted(parts);
+    for (std::size_t r = 0; r < parts; ++r) wanted[r] = roleSex(pack, r);
+    const auto suits = [&](std::size_t part, int person) {
+        if (person < 0 || static_cast<std::size_t>(person) >= people.size()) return 1;
+        const auto& sex = people[static_cast<std::size_t>(person)].sex;
+        return sex.empty() || wanted[part].empty() ? 1 : sex == wanted[part] ? 2 : 0;
+    };
+    const auto held = [&](std::size_t r) { return r < fixed.size() && fixed[r]; };
+    const auto castAlready = [&](std::size_t person) { return std::find(cast.begin(), cast.end(), static_cast<int>(person)) != cast.end(); };
+    // The open part that suits someone best, and how well; `parts` when none is open.
+    const auto bestFor = [&](std::size_t person, int& score) {
+        std::size_t best = parts;
+        score = -1;
+        for (std::size_t r = 0; r < parts; ++r)
+            if (cast[r] < 0 && !held(r) && suits(r, static_cast<int>(person)) > score) {
+                score = suits(r, static_cast<int>(person));
+                best = r;
+            }
+        return best;
+    };
+    // Whether someone after `person`, close by and not cast yet, suits an open part.
+    const auto suitedLater = [&](std::size_t person) {
+        for (std::size_t q = person + 1; q < people.size(); ++q) {
+            if (!people[q].offered || castAlready(q)) continue;
+            for (std::size_t r = 0; r < parts; ++r)
+                if (cast[r] < 0 && !held(r) && suits(r, static_cast<int>(q)) > 0) return true;
+        }
+        return false;
+    };
+    // Someone who suits no open part steps aside for a later person close by who does (a woman a step farther off than
+    // a man, for the woman's part). The player, first, never does. Whoever stepped aside fills what is still open.
+    std::vector<std::size_t> stepped;
+    for (std::size_t person = 0; person < people.size(); ++person) {
+        if (!people[person].offered || castAlready(person)) continue;
+        int score = -1;
+        const auto best = bestFor(person, score);
+        if (best == parts) break;
+        if (score == 0 && person > 0 && suitedLater(person)) {
+            stepped.push_back(person);
+            continue;
+        }
+        cast[best] = static_cast<int>(person);
+    }
+    for (const auto person : stepped) {
+        int score = -1;
+        const auto best = bestFor(person, score);
+        if (best == parts) break;
+        cast[best] = static_cast<int>(person);
+    }
+    for (bool swapped = true; swapped;) {
+        swapped = false;
+        for (std::size_t i = 0; i < parts; ++i)
+            for (std::size_t j = i + 1; j < parts; ++j) {
+                if (held(i) || held(j) || cast[i] < 0 || cast[j] < 0) continue;
+                if (suits(i, cast[j]) + suits(j, cast[i]) > suits(i, cast[i]) + suits(j, cast[j])) {
+                    std::swap(cast[i], cast[j]);
+                    swapped = true;
+                }
+            }
+    }
 }
 
 }

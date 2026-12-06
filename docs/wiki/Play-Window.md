@@ -14,9 +14,14 @@ part; a duet is a pack with two; a pack made in the Studio can have up to eight 
 
 Each row shows the pack's name, its length, and **x2**, **x3**... when it has more than one part.
 
+Packs are listed by the kind of file they came from: **FBX**, **GLB**, **glTF**, **MMD**, **Skyrim HKX**, **SexLab**,
+**SexLab P+**, **OStim** and **Studio** (packs made in the Studio), each with its count. Click a list's name to fold it
+away or open it again. A search opens every list that has something found. Packs imported before F.A.P.S kept track of
+this are under **Earlier imports** (MMD dances still go under MMD).
+
 | Button | What it does |
 | --- | --- |
-| **Import animation** | Pick one or more FBX, GLB or glTF files. Each is kept in the library from then on |
+| **Import animation** | Pick one or more FBX, GLB, glTF, VMD, VPD or Skyrim HKX files, or a SexLab, SexLab P+ or OStim scene file (see [Skyrim animations](Importing-Animations#skyrim-animations)). Each is kept in the library from then on |
 | **Install pack** | Pick a `.fapspack` file someone shared. It is added to the library |
 | **Remove** | Removes the chosen pack. Asks first; its files move to `bin64\FAPS\Removed`, so nothing is lost |
 | **Search** | Filters the list by name as you type |
@@ -44,12 +49,21 @@ listed by name like anyone else. **List characters within** in Settings sets how
 it is open, so nobody walking about moves a name under your mouse. Nobody can play two parts: choosing someone for a
 second part takes them off the first.
 
+**Who is cast first.** Choosing a pack fills its parts for you: the player first, then whoever is nearest (within
+12 m). When the pack says whose each part is (a man's or a woman's), everyone is given a part made for them first, so
+Kliff takes the man's side of a duet and Damiane the woman's, whatever order the parts are in. Whose body someone has
+is read from the body the game draws them with, so a mod that gives a character the other body is followed; if a body
+mod keeps the old skeleton, set **Plays** in their **Body** panel. Nobody is left out for this: with no part made for
+them, they take any. Anyone you choose yourself stays where you put them.
+
 ![Choosing who plays each part](images/02-cast-anyone.jpg)
 
 Next to each row:
 
 - **Outfit**: what they wear and carry, part by part. See [Outfits](Outfits).
-- **Body**: how full their body is. See [Bodies](Bodies).
+- **Body**: how full their body is, and **Plays**: which parts they are given first, men's or women's. **Their body
+  decides** goes by the body the game draws them with (hover it to see which); choose **Men's parts** or **Women's
+  parts** to say otherwise. Remembered per character. See [Bodies](Bodies).
 
 ### Playback
 
@@ -60,6 +74,7 @@ Next to each row:
 | **The gold button** | Appears when a section waits for its trigger, with the wording the pack gave it, for example **Go on (Num +)**. See [Sections and triggers](Sections-and-Triggers) |
 | **Time slider** | Shows where the scene is, and its length. Drag it to jump |
 | **Now: ... Next: ...** | Which stage is playing and which one comes when the button is pressed |
+| **MMD camera directs the view** | Only for a pack with an MMD camera. On, the camera films the scene; off, you fly the free camera yourself. The same switch as in Settings. See [MMD motions and cameras](MMD-Motions-and-Cameras) |
 
 ### At the end
 

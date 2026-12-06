@@ -52,5 +52,18 @@ authors to use. A pack that uses an action from a mod you do not have still play
 ## How F.A.P.S keeps a change
 
 F.A.P.S's own item hider works from the game's list of each character's parts, by their names. While a scene plays it
-keeps what the scene hid hidden, even when the game shows it again by itself, and everything goes back when the scene
-ends (for actions with **Put back after**).
+keeps what the scene hid hidden, even when the game shows it again by itself: while a scene holds parts, the game's
+own calls to show or hide a part come through F.A.P.S first, and one that goes against the scene is left out, so a
+shield, bow or quiver on the back never flashes back on (`FAPS.log` names each part the game reached for). Everything
+goes back when the scene reaches its end or is stopped
+(for actions with **Put back after**). It puts back what it found: a part that was hidden before - by the game, or by a
+mod that hides equipment through the game's own data, such as Item Hider - stays hidden.
+
+**If the game closes or crashes mid-scene.** Closing the game stops the scene and puts everything back. Until a change is
+put back it is also written to `bin64\FAPS\Put back.txt`, so after a crash the next session puts it back a few seconds
+after the world is up: outfit parts, and Hex Appeal's outfits, options and hidden outfit or underwear. Another mod's own
+actions are up to that mod.
+
+**Another mod's way of doing it.** A mod with its own outfit or item hiding can take these actions over through the SDK
+(`register_handler`): F.A.P.S asks it first, before Hex Appeal and before its own. A mod that works only through the
+game's data, as Item Hider does, has nothing to take over, and is simply left to do what it does.

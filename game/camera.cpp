@@ -33,6 +33,48 @@ std::string unavailable;
 PoseUpdate originalPose = nullptr;
 SceneUpdate originalScene = nullptr;
 
+// MinHook puts a hook's trampoline within 1 GB of the function it hooks, and the game sits at a fixed address and fills
+// the space round its code as the world loads: by the first scene there can be no room left (MinHook's "memory alloc",
+// 9), and the free camera never starts. So 64 KB beside the camera's functions is kept as soon as they are found, and
+// handed to MinHook just before the route goes in. Render thread only, as prepare() and start() are.
+constexpr std::uintptr_t hookReach = 0x40000000;  // MinHook's own limit, either way
+constexpr std::uintptr_t keptSize = 0x10000;      // one allocation granule
+void* keptRoom = nullptr;
+bool roomLooked = false;
+ULONGLONG retryAt = 0;  // after a route that found no room: when to try again
+bool toldNoRoom = false;
+
+// A free granule-aligned 64 KB within MinHook's reach of both functions, nearest first, or 0.
+std::uintptr_t freeRoomNear(std::uintptr_t low, std::uintptr_t high) {
+    SYSTEM_INFO info{};
+    GetSystemInfo(&info);
+    const std::uintptr_t granule = info.dwAllocationGranularity ? info.dwAllocationGranularity : keptSize;
+    const std::uintptr_t lowest = high > hookReach ? high - hookReach + granule : granule;
+    const std::uintptr_t highest = low + hookReach - keptSize - granule;
+    const auto fits = [&](std::uintptr_t at) {
+        MEMORY_BASIC_INFORMATION m{};
+        if (!VirtualQuery(reinterpret_cast<void*>(at), &m, sizeof m) || m.State != MEM_FREE) return false;
+        return at + keptSize <= reinterpret_cast<std::uintptr_t>(m.BaseAddress) + m.RegionSize;
+    };
+    // Downward from below the lower function, then upward from above the higher.
+    for (std::uintptr_t at = (low & ~(granule - 1)) - granule; at >= lowest && at < low;) {
+        if (fits(at)) return at;
+        MEMORY_BASIC_INFORMATION m{};
+        if (!VirtualQuery(reinterpret_cast<void*>(at), &m, sizeof m)) break;
+        // Free but ending too soon: the granule below may fit. In use: below the whole allocation.
+        const auto base = m.State == MEM_FREE ? at : reinterpret_cast<std::uintptr_t>(m.AllocationBase);
+        if (base < granule) break;
+        at = (base & ~(granule - 1)) - granule;
+    }
+    for (std::uintptr_t at = (high + granule) & ~(granule - 1); at <= highest;) {
+        if (fits(at)) return at;
+        MEMORY_BASIC_INFORMATION m{};
+        if (!VirtualQuery(reinterpret_cast<void*>(at), &m, sizeof m)) break;
+        at = (reinterpret_cast<std::uintptr_t>(m.BaseAddress) + m.RegionSize + granule - 1) & ~(granule - 1);
+    }
+    return 0;
+}
+
 template<class T> bool read(const void* at, T& value) noexcept { return mem::copy(&value, reinterpret_cast<std::uintptr_t>(at), sizeof(T)); }
 
 float dot(const Vector& a, const Vector& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
@@ -59,7 +101,18 @@ struct State {
     bool active = false, captured = false, showing = false;
     void* object = nullptr;
     Basis game, shown, home;  // the game's own view, what is shown, and where flying began
+    Vector velocity{};        // flying, metres a second: eases towards what the keys ask
 };
+
+// A position kept within `reach` of where the free camera began. A view already further (a director put it there)
+// may come back, never go further.
+Vector withinReach(const Vector& from, const Vector& to, const Vector& home) {
+    const Vector away{to[0] - home[0], to[1] - home[1], to[2] - home[2]};
+    const Vector before{from[0] - home[0], from[1] - home[1], from[2] - home[2]};
+    const float distance = std::sqrt(dot(away, away)), limit = (std::max)(reach, std::sqrt(dot(before, before)));
+    if (!(distance > limit)) return to;
+    return {home[0] + away[0] / distance * limit, home[1] + away[1] / distance * limit, home[2] + away[2] / distance * limit};
+}
 struct Scene {
     std::uintptr_t manager = 0, object = 0;
     ULONGLONG nextSearch = 0;
@@ -246,6 +299,11 @@ bool install() {
     }
     auto* pose = reinterpret_cast<void*>(a->base + a->cameraPose);
     auto* sceneTarget = reinterpret_cast<void*>(a->base + a->cameraScene);
+    // The room kept for the hooks goes back just before MinHook looks for some.
+    if (keptRoom) {
+        VirtualFree(keptRoom, 0, MEM_RELEASE);
+        keptRoom = nullptr;
+    }
     const auto poseHook = MH_CreateHook(pose, reinterpret_cast<void*>(&updatePose), reinterpret_cast<void**>(&originalPose));
     const auto sceneHook = MH_CreateHook(sceneTarget, reinterpret_cast<void*>(&updateScene), reinterpret_cast<void**>(&originalScene));
     const bool queued = poseHook == MH_OK && sceneHook == MH_OK && MH_QueueEnableHook(pose) == MH_OK && MH_QueueEnableHook(sceneTarget) == MH_OK;
@@ -253,6 +311,17 @@ bool install() {
     if (!queued || applied != MH_OK) {
         if (poseHook == MH_OK) MH_RemoveHook(pose);
         if (sceneHook == MH_OK) MH_RemoveHook(sceneTarget);
+        // No room near the game's code: the game may give some back later, so the next scene, or this one in a little
+        // while, tries again. Anything else will not change.
+        if (poseHook == MH_ERROR_MEMORY_ALLOC || sceneHook == MH_ERROR_MEMORY_ALLOC) {
+            if (!toldNoRoom)
+                LOG_ERR("Camera: no room near the game's code for the route's hooks (pose %d, scene %d); trying again every 10 s while "
+                        "a scene wants the free camera.",
+                        int(poseHook), int(sceneHook));
+            toldNoRoom = true;
+            retryAt = GetTickCount64() + 10000;
+            return false;
+        }
         LOG_ERR("Camera: the route could not be installed (pose %d, scene %d, apply %d).", int(poseHook), int(sceneHook), int(applied));
         unavailable = "the camera could not be hooked";
         route.store(Route::unavailable);
@@ -265,9 +334,24 @@ bool install() {
 
 }
 
+void prepare() {
+    if (roomLooked || route.load() != Route::untried) return;
+    const auto* a = addresses();
+    if (!a || !a->cameraPose || !a->cameraScene) return;
+    roomLooked = true;
+    const auto pose = a->base + a->cameraPose, sceneTarget = a->base + a->cameraScene;
+    const auto at = freeRoomNear((std::min)(pose, sceneTarget), (std::max)(pose, sceneTarget));
+    keptRoom = at ? VirtualAlloc(reinterpret_cast<void*>(at), keptSize, MEM_RESERVE, PAGE_NOACCESS) : nullptr;
+    if (keptRoom)
+        LOG("Camera: room for the route's hooks is kept at %p, %+lld MB from the camera's code.", keptRoom,
+            (static_cast<long long>(reinterpret_cast<std::uintptr_t>(keptRoom)) - static_cast<long long>(pose)) / (1 << 20));
+    else
+        LOG_ERR("Camera: found no room near the camera's code to keep for its hooks; the route will look again at the first scene.");
+}
+
 bool start() {
     if (route.load() == Route::unavailable) return false;
-    if (route.load() == Route::untried && !install()) return false;
+    if (route.load() == Route::untried && (GetTickCount64() < retryAt || !install())) return false;
     Locked held;
     if (!state.active) {
         state = {};
@@ -295,13 +379,15 @@ std::string status() {
     switch (route.load()) {
     case Route::installed: return active() ? "Free camera" : "Ready";
     case Route::unavailable: return "Unavailable: " + unavailable;
-    default: return "Starts with the first scene";
+    default: return toldNoRoom ? "No room yet to hook the game's camera; trying again" : "Starts with the first scene";
     }
 }
 
 void fly(const Controls& c, float seconds) {
     Locked held;
-    if (!state.active || !state.showing || !(seconds > 0.f) || seconds > .25f) return;
+    if (!state.active || !state.showing || !(seconds > 0.f)) return;
+    // A long frame (a hitch, a load) moves as a short one does, never in one leap, and never drops what was asked.
+    seconds = (std::min)(seconds, .1f);
     auto view = state.shown;
     const float hand = handedness(state.game);
     // Look: turn about the world's up, then tilt, never past straight up or down.
@@ -327,18 +413,56 @@ void fly(const Controls& c, float seconds) {
     for (auto& axis : next.right) axis *= hand;
     next.up = unit(cross(forward, next.right));
     for (auto& axis : next.up) axis *= hand;
-    // Move: along where it looks, sideways, and straight up or down.
-    const float speed = (c.fast ? 6.f : c.slow ? .5f : 2.f) * seconds;
+    // Move: along where it looks, sideways, and straight up or down. The speed eases in and out, so starting and
+    // stopping are smooth at any frame rate.
+    const float top = c.fast ? 6.f : c.slow ? .5f : 2.f;
+    const float ease = 1.f - std::exp(-seconds * 12.f);
     next.position = view.position;
-    for (int i = 0; i < 3; ++i)
-        next.position[i] += (next.forward[i] * c.forward + next.right[i] * c.right) * speed + up[i] * c.up * speed;
+    for (int i = 0; i < 3; ++i) {
+        const float wanted = ((next.forward[i] * c.forward + next.right[i] * c.right) + up[i] * c.up) * top;
+        state.velocity[i] += (wanted - state.velocity[i]) * ease;
+        if (std::abs(state.velocity[i]) < 1e-4f && wanted == 0.f) state.velocity[i] = 0.f;
+        next.position[i] += state.velocity[i] * seconds;
+    }
     // Never so far from where it began that the game stops drawing the world around it.
-    Vector away{next.position[0] - state.home.position[0], next.position[1] - state.home.position[1], next.position[2] - state.home.position[2]};
-    const float distance = std::sqrt(dot(away, away));
-    constexpr float reach = 30.f;
-    if (distance > reach)
-        for (int i = 0; i < 3; ++i) next.position[i] = state.home.position[i] + away[i] / distance * reach;
+    next.position = withinReach(view.position, next.position, state.home.position);
     if (valid(next)) state.shown = next;
+}
+
+void aim(const std::array<float, 3>& eye, const std::array<float, 3>& forward, const std::array<float, 3>& up) {
+    Locked held;
+    if (!state.active || !state.showing) return;
+    const float hand = handedness(state.game);
+    Basis next;
+    next.forward = unit(forward);
+    next.right = unit(cross(up, next.forward));
+    for (auto& axis : next.right) axis *= hand;
+    next.up = unit(cross(next.forward, next.right));
+    for (auto& axis : next.up) axis *= hand;
+    // As far as flying may go, so the game keeps drawing the world around the view.
+    next.position = withinReach(state.home.position, eye, state.home.position);
+    // Flying from here starts at rest.
+    state.velocity = {};
+    if (valid(next)) state.shown = next;
+}
+
+bool view(std::array<float, 3>& eye, std::array<float, 3>& forward, std::array<float, 3>& up) {
+    Locked held;
+    if (!state.active || !state.showing) return false;
+    eye = state.shown.position;
+    forward = state.shown.forward;
+    up = state.shown.up;
+    return true;
+}
+
+bool view(std::array<float, 3>& eye, std::array<float, 3>& forward, std::array<float, 3>& up, std::array<float, 3>& right) {
+    Locked held;
+    if (!state.active || !state.showing) return false;
+    eye = state.shown.position;
+    forward = state.shown.forward;
+    up = state.shown.up;
+    right = state.shown.right;
+    return true;
 }
 
 }

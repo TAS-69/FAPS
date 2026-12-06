@@ -14,6 +14,12 @@
 // What the windows share.
 namespace faps::ui {
 
+// Text in any script can be drawn: characters beyond the interface's own fonts (an MMD file's Japanese name) come from
+// Windows' fonts for them, once noted here; the fonts are rebuilt with them before the next frame. Packs in the library,
+// messages and typed text are noted as they come.
+void noteText(const std::string& text);
+void notePack(const Pack& pack);
+
 struct Studio {
     float scale = 1.f;
     ImFont* body = nullptr;
@@ -28,6 +34,10 @@ struct Studio {
 
     std::vector<Character> nearby;
     std::vector<std::uintptr_t> cast;    // per role
+    std::vector<bool> picked;            // per role: chosen in the cast list, not filled in
+    std::vector<std::string> castAs;     // per role: whose body the one filled in had when they were cast
+    std::vector<std::uint32_t> castKey;  // per role: the game's key for the character cast, to follow them to a new actor
+    std::vector<unsigned long long> castLostAt;  // per role: when the character cast dropped out of the lists
     stage::Status scene;
 
     std::future<library::Result> job;    // an import, one at a time
@@ -39,7 +49,11 @@ struct Studio {
     bool dirty = false;
     double savedAt = 0.;
 
-    void say(std::string text, bool bad = false) { message = std::move(text); messageBad = bad; }
+    void say(std::string text, bool bad = false) {
+        noteText(text);
+        message = std::move(text);
+        messageBad = bad;
+    }
     void refresh();
     void choose(const std::filesystem::path& folder);
     void remember();      // before a change, for undo

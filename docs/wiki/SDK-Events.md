@@ -6,7 +6,7 @@
 
 | | `add_listener` | `add_event_listener` (SDK 2) |
 | --- | --- | --- |
-| Hears | The scene's six events, always | The events you choose in a mask, any of the ten |
+| Hears | The scene's six events, always | The events you choose in a mask, any of the thirteen |
 | Callback | `(user, event, state)` | `(user, event, detail, state)` |
 | Detail | - | Which hold or role, for the SDK 2 events |
 
@@ -34,6 +34,9 @@ faps->add_event_listener(heard, NULL,
 | `FAPS_EVENT_HOLD_ENDED` | 8 | A hold let go | As above |
 | `FAPS_EVENT_CUT` | 9 | A role's animation cut away and its body started again from it | The role, from 1 |
 | `FAPS_EVENT_STUCK` | 10 | A role's holds could not close and its body started again | The role, from 1 |
+| `FAPS_EVENT_CAMERA` | 11 | **SDK 3.** The view changed hands | Who has it now: `FAPS_CAMERA_GAME`, `_USER`, `_MMD`, `_SHOT` or `_MOD` |
+| `FAPS_EVENT_SHOT` | 12 | **SDK 3.** A placed shot began: the timeline's, or a cut to one | The shot, from 1 |
+| `FAPS_EVENT_CAMERA_CUT` | 13 | **SDK 3.** The pack's MMD camera cut to another of its shots | The MMD frame it cut at (30 a second) |
 
 Events 7 to 10 only go to listeners added with `add_event_listener` that chose them.
 

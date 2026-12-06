@@ -252,6 +252,7 @@ bool poseRigidly(const std::vector<int>& parents, std::vector<Matrix>& locals, c
     // Each joint against its parent, turn and place without scale.
     std::vector<XMVECTOR> turn(n), place(n);
     std::vector<bool> posed(n, false);
+    std::vector<float> grow(n, 1.f);
     for (std::size_t i = 0; i < n; ++i) {
         const int parent = parentOf(i);
         if (parent < 0 || !s.ok[i] || !s.ok[parent]) continue;
@@ -268,6 +269,7 @@ bool poseRigidly(const std::vector<int>& parents, std::vector<Matrix>& locals, c
         if (XMVector4IsNaN(goal)) continue;
         turn[i] = XMQuaternionSlerp(turn[i], goal, w);
         if (j.placed) place[i] = XMVectorLerp(place[i], XMVectorSet(j.place[0], j.place[1], j.place[2], 0.f), w);
+        if (std::isfinite(j.size)) grow[i] = 1.f + (std::clamp(j.size, .1f, 5.f) - 1.f) * w;
         posed[i] = true;
     }
     // Down the body: a posed joint, and everything below one, is placed again from its parent's turn alone and keeps its
@@ -283,7 +285,7 @@ bool poseRigidly(const std::vector<int>& parents, std::vector<Matrix>& locals, c
         if (s.ok[i] && s.ok[parent]) {
             worldTurn[i] = XMQuaternionNormalize(XMQuaternionMultiply(turn[i], worldTurn[parent]));
             worldPlace[i] = worldPlace[parent] + XMVector3Rotate(place[i], worldTurn[parent]);
-            auto m = XMMatrixScalingFromVector(s.scale[i]) * XMMatrixRotationQuaternion(worldTurn[i]);
+            auto m = XMMatrixScalingFromVector(XMVectorScale(s.scale[i], grow[i])) * XMMatrixRotationQuaternion(worldTurn[i]);
             m.r[3] = XMVectorSetW(worldPlace[i], 1.f);
             model[i] = m;
         } else {

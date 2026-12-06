@@ -15,6 +15,7 @@
 #include <cmath>
 #include <map>
 #include <mutex>
+#include <set>
 #include <unordered_map>
 
 extern "C" {
@@ -169,15 +170,24 @@ void turnLocals(std::uintptr_t actor, const Skeleton& bones, const BodyPose& pos
     if (w <= 0.f || pose.binding != bones.binding) return;
     // Expressions go onto the face the game has drawn this frame - once, where the frame is finished - before the body
     // is posed, so the face rides the head wherever it is put.
-    if (withFace)
+    if (withFace && bones.binding && bones.binding->rig)
         for (const auto& move : pose.face) {
             const int joint = move.bone >= 0 && static_cast<std::size_t>(move.bone) < bones.jointOf.size() ? bones.jointOf[move.bone] : -1;
             if (joint < 0 || static_cast<std::size_t>(joint) >= locals.size()) continue;
+            if (static_cast<std::size_t>(move.bone) >= bones.binding->rig->bones.size()) continue;
             XMVECTOR scale, turn, place;
             if (!splitJoint(load(locals[joint]), scale, turn, place)) continue;
-            const auto change = XMQuaternionSlerp(XMQuaternionIdentity(), XMQuaternionNormalize(XMVectorSet(move.turn[0], move.turn[1], move.turn[2], move.turn[3])), w);
-            auto result = XMMatrixScalingFromVector(scale) * XMMatrixRotationQuaternion(XMQuaternionNormalize(XMQuaternionMultiply(change, turn)));
-            result.r[3] = XMVectorSetW(place + XMVectorSet(move.shift[0], move.shift[1], move.shift[2], 0) * w, 1.f);
+            // The expression's shape from the bone's rest, and the drawn face taken that far towards it.
+            const auto& rest = bones.binding->rig->bones[static_cast<std::size_t>(move.bone)];
+            const auto change = XMQuaternionNormalize(XMVectorSet(move.turn[0], move.turn[1], move.turn[2], move.turn[3]));
+            const auto shapeTurn = XMQuaternionNormalize(XMQuaternionMultiply(change, XMQuaternionNormalize(XMVectorSet(rest.bind[0], rest.bind[1], rest.bind[2], rest.bind[3]))));
+            const auto shapePlace = XMVectorSet(rest.rest[0] + move.shift[0], rest.rest[1] + move.shift[1], rest.rest[2] + move.shift[2], 0.f);
+            const float share = std::clamp(move.weight, 0.f, 1.f) * w;
+            if (XMVectorGetX(XMVector4Dot(shapeTurn, turn)) < 0.f) turn = -turn;
+            const auto shapeScale = XMVectorClamp(XMVectorSet(move.scale[0], move.scale[1], move.scale[2], 0.f), XMVectorReplicate(.2f), XMVectorReplicate(4.f));
+            scale = XMVectorMultiply(scale, XMVectorLerp(XMVectorSet(1, 1, 1, 0), shapeScale, share));
+            auto result = XMMatrixScalingFromVector(scale) * XMMatrixRotationQuaternion(XMQuaternionNormalize(XMQuaternionSlerp(turn, shapeTurn, share)));
+            result.r[3] = XMVectorSetW(XMVectorLerp(place, shapePlace, share), 1.f);
             Matrix out;
             store(out, result);
             if (!sane(out)) continue;
@@ -189,7 +199,7 @@ void turnLocals(std::uintptr_t actor, const Skeleton& bones, const BodyPose& pos
     Quat rootTurn = pose.fit.rootTurn;
     Vec3 rootPlace = pose.fit.rootPlace;
     Placement here;
-    if (pose.inWorld && readPlacement(actor, here)) {
+    if (pose.inWorld && readDrawnPlacement(actor, here)) {
         const auto turn = XMQuaternionNormalize(XMVectorSet(here.rotation[0], here.rotation[1], here.rotation[2], here.rotation[3]));
         const auto scale = XMVectorSet(here.scale[0], here.scale[1], here.scale[2], 1.f);
         const auto place = XMVector3InverseRotate(XMVectorSet(pose.worldPlace[0] - here.position[0], pose.worldPlace[1] - here.position[1],
@@ -223,7 +233,7 @@ void turnLocals(std::uintptr_t actor, const Skeleton& bones, const BodyPose& pos
     joints.reserve(pose.fit.joints.size());
     for (const auto& joint : pose.fit.joints) {
         const int at = joint.bone >= 0 && static_cast<std::size_t>(joint.bone) < bones.jointOf.size() ? bones.jointOf[joint.bone] : -1;
-        if (at >= 0) joints.push_back({at, joint.local, joint.placed, joint.place});
+        if (at >= 0) joints.push_back({at, joint.local, joint.placed, joint.place, joint.size});
     }
     // Below the root, from the root as it now stands.
     std::vector<bool> posed;
@@ -472,6 +482,63 @@ void track(std::uintptr_t actor, const Skeleton& bones, const std::vector<Matrix
 void recordProbes(std::uintptr_t actor, const Skeleton& bones, const std::vector<Matrix>& model);
 std::atomic<std::size_t> probeCount{0};
 
+// Diagnostics: where carried objects' bones and the hands' grips are drawn, in the world, frame by frame - how far each
+// object's bone is from the nearest grip drawn in the same frame, the least and the most over each half second.
+struct Drawn { unsigned frame = 0; std::vector<XMFLOAT3> grips, objects; };
+std::mutex drawnLock;
+std::unordered_map<std::uintptr_t, Drawn> drawnBones;
+void noteObjects(std::uintptr_t actor, const Skeleton& bones, const BodyPose& pose, const std::vector<Matrix>& model) {
+    Placement here;
+    if (!bones.binding || !bones.binding->rig || !readPlacement(actor, here)) return;
+    const auto turn = XMQuaternionNormalize(XMVectorSet(here.rotation[0], here.rotation[1], here.rotation[2], here.rotation[3]));
+    const auto world = [&](int rigBone, XMFLOAT3& out) {
+        if (rigBone < 0 || static_cast<std::size_t>(rigBone) >= bones.jointOf.size()) return false;
+        const int j = bones.jointOf[static_cast<std::size_t>(rigBone)];
+        if (j < 0 || static_cast<std::size_t>(j) >= model.size()) return false;
+        const auto& m = model[static_cast<std::size_t>(j)];
+        const auto at = XMVectorSet(m[12] * here.scale[0], m[13] * here.scale[1], m[14] * here.scale[2], 0);
+        XMStoreFloat3(&out, XMVectorAdd(XMVector3Rotate(at, turn), XMVectorSet(here.position[0], here.position[1], here.position[2], 0)));
+        return true;
+    };
+    Drawn d;
+    d.frame = drawnFrame();
+    for (const char* name : {"Bip_Weapon_R", "Bip_Weapon_L"}) {
+        XMFLOAT3 at;
+        if (world(bones.binding->rig->find(name), at)) d.grips.push_back(at);
+    }
+    for (const int bone : pose.objectBones) {
+        XMFLOAT3 at;
+        if (world(bone, at)) d.objects.push_back(at);
+    }
+    struct Span { ULONGLONG from = 0; float low = 1e9f, high = 0.f; int frames = 0; };
+    static Span span;
+    static int lines = 0;
+    std::lock_guard guard(drawnLock);
+    drawnBones[actor] = d;
+    // Each object drawn this frame against the grips drawn this frame, whichever came first.
+    for (const auto& [carrier, c] : drawnBones) {
+        if (c.frame != d.frame || c.objects.empty()) continue;
+        for (const auto& object : c.objects) {
+            float nearest = 1e9f;
+            for (const auto& [holder, h] : drawnBones) {
+                if (h.frame != d.frame || holder == carrier) continue;
+                for (const auto& grip : h.grips)
+                    nearest = (std::min)(nearest, XMVectorGetX(XMVector3Length(XMVectorSubtract(XMLoadFloat3(&object), XMLoadFloat3(&grip)))));
+            }
+            if (nearest > 1e8f) continue;
+            if (!span.from) span.from = GetTickCount64();
+            span.low = (std::min)(span.low, nearest * 1000.f);
+            span.high = (std::max)(span.high, nearest * 1000.f);
+            ++span.frames;
+        }
+    }
+    if (!span.from || GetTickCount64() - span.from < 500 || lines > 300) return;
+    DEV_LOG("[objects] %d frames: an object's bone was drawn %.1f to %.1f mm from the nearest grip of another character%s", span.frames, span.low,
+        span.high, pose.pinObjects ? " (pinned)" : "");
+    ++lines;
+    span = {};
+}
+
 bool carries(const Skeleton& bones, const BodyPose& pose, const std::vector<Matrix>& model) {
     if (bones.root < 0 || static_cast<std::size_t>(bones.root) >= model.size()) return true;
     if (pose.weight < .99f) return true;  // blending in or out: it cannot be told apart this way
@@ -480,16 +547,109 @@ bool carries(const Skeleton& bones, const BodyPose& pose, const std::vector<Matr
     return dx * dx + dy * dy + dz * dz < .02f * .02f;
 }
 
+// Diagnostics: models of no watched character whose parts hold a bone a carried object hangs on - a weapon drawn as a
+// model of its own. Each model is looked at once.
+std::mutex partLock;
+std::set<std::pair<std::uintptr_t, std::uintptr_t>> logged;
+std::set<std::uint32_t> objectHashes;
+std::set<std::uintptr_t> scannedModels;
+void scanForObjects(std::uintptr_t upload, std::uintptr_t model, std::uintptr_t owner) {
+    std::lock_guard guard(partLock);
+    if (objectHashes.empty() || scannedModels.size() > 20000 || !scannedModels.insert(model).second) return;
+    std::array<PartRoute, maxParts> parts{};
+    const auto count = readParts(upload, model, parts);
+    for (unsigned i = 0; i < count && logged.size() < 200; ++i) {
+        std::uint32_t bones = 0;
+        if (!read(parts[i].skeleton + 0x50, bones) || !bones || bones > 64) continue;
+        std::shared_ptr<const Skeleton> made;
+        {
+            Shared bindingsRead;
+            made = readSkeleton(parts[i].skeleton);
+        }
+        if (!made) continue;
+        int holds = -1;
+        for (std::size_t j = 0; j < made->hashes.size(); ++j) if (objectHashes.count(made->hashes[j])) holds = static_cast<int>(j);
+        if (holds < 0) continue;
+        logged.insert({model, parts[i].part});
+        DEV_LOG("[parts] model %llx of %llx (not watched) part %u at %llx: reference %llx, skeleton %llx, %u bones, object bone joint %d, palette %llx",
+            static_cast<unsigned long long>(model), static_cast<unsigned long long>(owner), i, static_cast<unsigned long long>(parts[i].part),
+            static_cast<unsigned long long>(parts[i].reference), static_cast<unsigned long long>(parts[i].skeleton), made->count, holds,
+            static_cast<unsigned long long>(parts[i].address));
+    }
+}
+
+// When the game last drew a character: none are drawn while a world loads.
+std::atomic<unsigned long long> characterDrawnAt{0};
+
+// Bodies asked about (askBody), and the model each was last seen drawn with: whose part a character can take goes by
+// the body the game draws, so a mod that gives a man a woman's body gives them a woman's parts.
+struct SeenBody {
+    std::string model;
+    unsigned long long at = 0;
+};
+std::mutex bodyLock;
+std::map<std::uintptr_t, unsigned long long> askedBodies;  // bodyLock: when asked
+std::map<std::uintptr_t, SeenBody> seenBodies;            // bodyLock
+std::map<std::uintptr_t, unsigned long long> unseenSince; // bodyLock: asked about and not drawn since
+std::atomic<std::size_t> askedCount{0};
+
+void noteBody(std::uintptr_t upload, std::uintptr_t model, std::uintptr_t actor) {
+    {
+        std::lock_guard guard(bodyLock);
+        if (!askedBodies.count(actor)) return;
+    }
+    std::array<PartRoute, maxParts> parts{};
+    const auto count = readParts(upload, model, parts);
+    for (unsigned i = 0; i < count; ++i) {
+        const auto bones = skeletonAt(parts[i].skeleton);
+        if (!bones || !bones->body || !bones->binding || !bones->binding->rig) continue;
+        std::lock_guard guard(bodyLock);
+        seenBodies[actor] = {bones->binding->rig->path, GetTickCount64()};
+        unseenSince.erase(actor);
+        askedBodies.erase(actor);
+        askedCount.store(askedBodies.size());
+        return;
+    }
+}
+
 void afterUpload(std::uintptr_t upload, std::uintptr_t model) {
-    const auto actor = drawnAs(actorOfModel(model));
-    if (!actor) return;
+    const auto owner = actorOfModel(model);
+    const auto actor = drawnAs(owner);
+    if (!actor) {
+        scanForObjects(upload, model, owner);
+        return;
+    }
+    characterDrawnAt.store(GetTickCount64(), std::memory_order_relaxed);
+    if (askedCount.load(std::memory_order_relaxed)) noteBody(upload, model, actor);
     {
         Shared guard;
-        if (!watched.count(actor)) return;
+        if (!watched.count(actor)) {
+            scanForObjects(upload, model, owner);
+            return;
+        }
     }
     std::array<PartRoute, maxParts> parts{};
     const auto count = readParts(upload, model, parts);
     const auto pose = currentPose(actor);
+    // Diagnostics: the parts of a character carrying objects, and which hold the bones the objects hang on.
+    if (pose && !pose->objectBones.empty() && pose->binding && pose->binding->rig) {
+        std::lock_guard guard(partLock);
+        auto& wanted = objectHashes;
+        wanted.clear();
+        for (const int bone : pose->objectBones)
+            if (bone >= 0 && static_cast<std::size_t>(bone) < pose->binding->rig->bones.size()) wanted.insert(pose->binding->rig->bones[static_cast<std::size_t>(bone)].hash);
+        for (unsigned i = 0; i < count && logged.size() < 200; ++i) {
+            if (!logged.insert({model, parts[i].part}).second) continue;
+            const auto bones = skeletonAt(parts[i].skeleton);
+            if (!bones) continue;
+            int holds = -1;
+            for (std::size_t j = 0; j < bones->hashes.size(); ++j) if (wanted.count(bones->hashes[j])) holds = static_cast<int>(j);
+            DEV_LOG("[parts] actor %llx model %llx part %u at %llx: reference %llx, skeleton %llx, %u bones%s%s, object bone joint %d, palette %llx",
+                static_cast<unsigned long long>(actor), static_cast<unsigned long long>(model), i, static_cast<unsigned long long>(parts[i].part),
+                static_cast<unsigned long long>(parts[i].reference), static_cast<unsigned long long>(parts[i].skeleton), bones->count,
+                bones->binding ? ", bound" : "", bones->body ? ", the body" : "", holds, static_cast<unsigned long long>(parts[i].address));
+        }
+    }
     std::unordered_map<std::uint32_t, Matrix> body;
     std::vector<Saved> rows;
     std::vector<std::pair<const PartRoute*, std::shared_ptr<const Skeleton>>> others;
@@ -543,7 +703,7 @@ void afterUpload(std::uintptr_t upload, std::uintptr_t model) {
         // A body in a hold is written here every frame too, after the game's own last touches - its feet set on the
         // ground, its hands reaching - which would otherwise pull a held foot or hand out of the other's grip.
         // So is one with an expression on its face: the face goes on here, onto the face the game finished.
-        const bool holding = pose && (pose->inWorld || !pose->face.empty());
+        const bool holding = pose && (pose->inWorld || !pose->face.empty() || pose->pinObjects);
         if (pose && ((!injected && !helped) || missing || holding) && !fresh && pose->binding == bones->binding) {
             const auto before = matrices;
             injected = poseUploaded(actor, *bones, *pose, matrices) && writePart(parts[i], before, matrices, rows);
@@ -552,6 +712,7 @@ void afterUpload(std::uintptr_t upload, std::uintptr_t model) {
                 if (const auto found = watched.find(actor); found != watched.end()) found->second.uploadedAt = GetTickCount64();
             }
         }
+        if (pose && !fresh && pose->binding == bones->binding) noteObjects(actor, *bones, *pose, matrices);
         if (pose && !fresh) {
             Exclusive guard;
             if (const auto found = watched.find(actor); found != watched.end()) {
@@ -590,6 +751,18 @@ void afterUpload(std::uintptr_t upload, std::uintptr_t model) {
     savedCount.store(saved.size());
 }
 
+// With nobody watched or asked about, whether a world is up still goes by characters being drawn: the journal puts back
+// what a crashed session left once one is, right after the game starts. Each upload is looked at until one is a
+// character's, then none for a tenth of a second.
+std::atomic<unsigned long long> nextDrawnLook{0};
+void noteCharacterDrawn(std::uintptr_t model) {
+    const auto now = GetTickCount64();
+    if (now < nextDrawnLook.load(std::memory_order_relaxed)) return;
+    if (!drawnAs(actorOfModel(model))) return;
+    characterDrawnAt.store(now, std::memory_order_relaxed);
+    nextDrawnLook.store(now + 100, std::memory_order_relaxed);
+}
+
 thread_local bool inside = false;
 
 void uploadDetour(void* upload, void* model) {
@@ -605,7 +778,8 @@ void uploadDetour(void* upload, void* model) {
     } catch (...) { }
     next(upload, model);
     try {
-        if (watchedCount.load(std::memory_order_relaxed)) afterUpload(u, m);
+        if (watchedCount.load(std::memory_order_relaxed) || askedCount.load(std::memory_order_relaxed)) afterUpload(u, m);
+        else noteCharacterDrawn(m);
     } catch (...) { }
     inside = false;
 }
@@ -671,7 +845,7 @@ void track(std::uintptr_t actor, const Skeleton& bones, const std::vector<Matrix
         t.root[i] = m[12 + i];
     }
 }
-struct Probe { Vec3 world{}; unsigned frame = 0; bool have = false; };
+struct Probe { Vec3 world{}; Quat turn{0.f, 0.f, 0.f, 1.f}; unsigned frame = 0; bool have = false; };
 std::mutex probeLock;
 std::map<std::pair<std::uintptr_t, int>, Probe> probes;
 
@@ -688,6 +862,12 @@ void recordProbes(std::uintptr_t actor, const Skeleton& bones, const std::vector
         const auto rotated = XMVector3Rotate(XMVectorSet(m[12] * here.scale[0], m[13] * here.scale[1], m[14] * here.scale[2], 0),
                                              XMVectorSet(here.rotation[0], here.rotation[1], here.rotation[2], here.rotation[3]));
         probe.world = {here.position[0] + XMVectorGetX(rotated), here.position[1] + XMVectorGetY(rotated), here.position[2] + XMVectorGetZ(rotated)};
+        XMVECTOR size, turn, place;
+        if (XMMatrixDecompose(&size, &turn, &place, load(m))) {
+            turn = XMQuaternionNormalize(XMQuaternionMultiply(XMQuaternionNormalize(turn),
+                                                              XMVectorSet(here.rotation[0], here.rotation[1], here.rotation[2], here.rotation[3])));
+            XMStoreFloat4(reinterpret_cast<XMFLOAT4*>(probe.turn.data()), turn);
+        }
         probe.frame = frame;
         probe.have = true;
     }
@@ -740,6 +920,36 @@ bool ensurePoseRoutes(std::string& status) {
     static int reported = 0;
     if (reported++ < 5) LOG_ERR("%s", last.c_str());
     return false;
+}
+
+void askBody(std::uintptr_t actor) {
+    if (!actor) return;
+    const auto now = GetTickCount64();
+    std::lock_guard guard(bodyLock);
+    // Asked of someone never drawn (far off, gone) for long, it stops asking; a body seen lately needs no asking.
+    for (auto it = askedBodies.begin(); it != askedBodies.end();) it = now - it->second > 5000 ? askedBodies.erase(it) : std::next(it);
+    if (const auto seen = seenBodies.find(actor); seen != seenBodies.end() && now - seen->second.at < 3000) return;
+    askedBodies.emplace(actor, now);
+    if (unseenSince.size() > 512) unseenSince.clear();
+    unseenSince.emplace(actor, now);
+    if (seenBodies.size() > 512) seenBodies.clear();
+    askedCount.store(askedBodies.size());
+}
+
+int drawnLately(std::uintptr_t actor) {
+    const auto now = GetTickCount64();
+    std::lock_guard guard(bodyLock);
+    if (const auto seen = seenBodies.find(actor); seen != seenBodies.end() && now - seen->second.at < 6000) return 1;
+    if (const auto unseen = unseenSince.find(actor); unseen != unseenSince.end() && now - unseen->second > 2500) return -1;
+    return 0;
+}
+
+std::string bodyOf(std::uintptr_t actor) {
+    std::lock_guard guard(bodyLock);
+    const auto seen = seenBodies.find(actor);
+    // A body does not change by itself: what was seen stays known a good while, so a character left alone is not taken
+    // for one nobody knows.
+    return seen != seenBodies.end() && GetTickCount64() - seen->second.at < 600000 ? seen->second.model : std::string();
 }
 
 void watchActor(std::uintptr_t actor, bool on) {
@@ -826,7 +1036,18 @@ bool drawnJoint(std::uintptr_t actor, int rigBone, Vec3& world, unsigned& frame)
     return true;
 }
 
+bool drawnBone(std::uintptr_t actor, int rigBone, Vec3& world, Quat& turn, unsigned& frame) {
+    std::lock_guard guard(probeLock);
+    const auto found = probes.find({actor, rigBone});
+    if (found == probes.end() || !found->second.have) return false;
+    world = found->second.world;
+    turn = found->second.turn;
+    frame = found->second.frame;
+    return true;
+}
+
 unsigned drawnFrame() { return frameCount.load(); }
+unsigned long long lastCharacterDrawn() { return characterDrawnAt.load(std::memory_order_relaxed); }
 
 }
 

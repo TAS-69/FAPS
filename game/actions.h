@@ -27,6 +27,9 @@ bool anythingToUndo();
 
 // Game thread, every frame: keeps parts the scene hid hidden.
 void tick();
+// Game thread. Puts back one change an earlier session's scene left (journal.h): false when it cannot be yet (the character
+// or the mod is not there yet).
+bool putBack(const std::vector<std::string>& fields);
 
 // Another mod's own way of doing one of these actions - its transmog, its item hider. Tried before Hex Appeal and before
 // FAPS's own; returns nonzero when it took the action. `undo` is 1 when the scene ends and the change goes back.

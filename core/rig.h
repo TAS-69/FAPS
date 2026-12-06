@@ -37,6 +37,9 @@ struct Rig {
 
 // Reads a .pab skeleton. Throws std::runtime_error when the bytes are not one.
 Rig readRig(std::string path, const Bytes& bytes);
+// Whose body a game model is, by its file (character/model/1_pc/2_phw/phw_01.pab: human, woman): "male", "female", or
+// empty when it does not say.
+std::string bodySex(const std::string& modelPath);
 
 // The standard humanoid joints. Source skeletons and game skeletons meet here.
 enum Slot : int {
@@ -54,5 +57,8 @@ constexpr int finger(int side, int digit, int joint) { return sFingers + side * 
 // -1. `numberedSpine` reads spine1/2/3 as the three spine joints for skeletons without a plain "spine".
 int slotOf(std::string_view name, bool numberedSpine = false);
 const char* slotName(int slot);
+// A Rigify deform bone (DEF-...). A Rigify export also holds control bones named like body parts (hips, chest, head),
+// so a body whose hips are a deform bone is read from deform bones alone.
+bool rigifyDeform(std::string_view name);
 
 }

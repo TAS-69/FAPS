@@ -1,6 +1,6 @@
 # SDK examples
 
-*For mod authors.* Three complete examples come in the separate SDK download (`FAPS-SDK-1.0.1.zip`) and the main download's `SDK` folder (and
+*For mod authors.* Four complete examples come in the separate SDK download (`FAPS-SDK-1.0.2.zip`) and the main download's `SDK` folder (and
 [in the repository](https://github.com/TAS-69/FAPS/tree/main/sdk/examples)). Build them into your own ASI. All are
 Zero-Clause BSD: copy them freely.
 
@@ -63,6 +63,32 @@ faps->clear_expressions(-1, .5f);
 ```
 
 It also lists every setting with `setting_count` and `setting_info`, for building your own menu.
+
+## follow_camera.c: a camera of your own (SDK 3)
+
+While a scene plays, the view follows the player from three metres behind and a metre and a half up, looking at their
+head and trailing a little, as someone holding the camera would. Whenever a stage waits for its trigger it cuts to the
+pack's shot named **Close-up**, if the pack has one. The player moving or looking still takes the camera, as always, and
+it comes back once they leave it still.
+
+```c
+FapsCameraRig rig = {sizeof rig};
+rig.eye.actor = faps->player();
+rig.eye.spot = "feet";
+rig.eye.offset[1] = 1.5f;  /* up */
+rig.eye.offset[2] = 3.f;   /* back: behind them */
+rig.target.actor = faps->player();
+rig.target.spot = "head";
+rig.glide = 1.f;
+rig.lag = .3f;
+faps->set_camera(&rig);                 /* on FAPS_EVENT_OPENED */
+
+faps->cut_to_shot("Close-up", 0.f);     /* on FAPS_EVENT_WAITING */
+
+faps->release_camera(0.f);              /* on FAPS_EVENT_CLOSED or FAPS_EVENT_FINISHED */
+```
+
+It checks `faps->size` first, so on an older F.A.P.S, whose table ends before the camera calls, it simply does nothing.
 
 ## Recipes
 

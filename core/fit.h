@@ -30,6 +30,7 @@ struct RigidJoint {
     Quat turn{0, 0, 0, 1};
     bool placed = false;
     Vec3 place{};
+    float size = 1.f;  // its scale times this (a carried object drawn bigger); the joints below keep theirs
 };
 // Poses local matrices by those joints, `weight` of the way from where they are, as above. A top joint (no parent) is
 // taken as its local matrix is. `changed` marks every local matrix that was rewritten. False when nothing could be.
@@ -152,7 +153,7 @@ public:
     struct Output {
         // Each joint's turn against its parent, and where it sits from its parent - the build the fit was solved with,
         // so a game animation underneath that moves a bone (a hip's sway, a fall) cannot move the body away from it.
-        struct Joint { int bone; Quat local; Vec3 place{}; bool placed = false; };
+        struct Joint { int bone; Quat local; Vec3 place{}; bool placed = false; float size = 1.f; };
         std::vector<Joint> joints;  // local turns
         int root = -1;
         Quat rootTurn{};            // model space

@@ -20,6 +20,7 @@ namespace {
 constexpr auto reach = static_cast<std::uintptr_t>((std::numeric_limits<std::int32_t>::max)());
 constexpr std::size_t arenaSize = 0x10000;
 constexpr std::size_t stride = 16;
+constexpr std::size_t maxRoutes = 32;  // in one call
 
 struct {
     unsigned char* start = nullptr;
@@ -145,8 +146,13 @@ bool installRoutes(Route* routes, std::size_t count, std::string& detail, bool& 
         detail = "route memory could not be prepared";
         return false;
     }
-    std::array<std::array<unsigned char, 5>, 8> replacement{};
-    if (count > replacement.size()) return false;
+    std::array<std::array<unsigned char, 5>, maxRoutes> replacement{};
+    if (count > replacement.size()) {
+        VirtualFree(relay, bytes, MEM_DECOMMIT);
+        detail = "too many calls at once";
+        again = false;
+        return false;
+    }
     for (std::size_t i = 0; i < count; ++i) {
         auto* stub = relay + i * stride;
         constexpr unsigned char jump[]{0xff, 0x25, 0, 0, 0, 0};
@@ -166,7 +172,7 @@ bool installRoutes(Route* routes, std::size_t count, std::string& detail, bool& 
         if (!pause.hold(routes, count)) {
             std::snprintf(text, sizeof text, "%s", pause.failure);
         } else {
-            std::array<DWORD, 8> protection{};
+            std::array<DWORD, maxRoutes> protection{};
             std::size_t prepared = 0;
             for (; prepared < count; ++prepared) {
                 auto* at = reinterpret_cast<unsigned char*>(routes[prepared].site);

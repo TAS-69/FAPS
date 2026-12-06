@@ -101,6 +101,55 @@ int wmain(int argc, wchar_t** argv) {
             api->set_body("sdk test body", &full);
         }
     }
+    /* SDK 3: the camera. */
+    {
+        FapsCameraState camera;
+        FapsCameraRig rig;
+        double value = 0.;
+        memset(&camera, 0, sizeof camera);
+        memset(&rig, 0, sizeof rig);
+        check(get(2) == api, "a mod built against SDK 2 gets the same table");
+        camera.size = sizeof camera;
+        check(!api->camera_state(&camera) && camera.who == FAPS_CAMERA_GAME && !camera.live && camera.size == sizeof camera,
+              "the game has its own camera without a scene");
+        check(!api->cut_to_shot("Close-up", 0.f), "there is no shot to cut to without a scene");
+        rig.size = sizeof rig;
+        rig.eye.offset[1] = 2.f;
+        rig.target.spot = "head";
+        check(api->set_camera(&rig) && api->release_camera(0.f), "a rig is taken and let go");
+        rig.size = 4;
+        check(!api->set_camera(&rig), "a rig of an unknown size is refused");
+        check(!api->add_shot_here("Here", 0.f, 4.f), "no shot is placed without a scene");
+        check(api->get_setting("Settings.PackShots", &value) && value == 1. && api->get_setting("Settings.CameraTakeBack", &value) && value == 3.,
+              "the camera's settings are there");
+    }
+    /* SDK 3: carried objects. */
+    {
+        char name[64] = {0};
+        const float move[3] = {0.f, .1f, 0.f};
+        check(api->carry_count() >= 10 && api->carry_name(0, name, sizeof name) && strcmp(name, "r_grip") == 0 &&
+                  !api->carry_name(1000, name, sizeof name),
+              "the carrying bones by id");
+        check(!api->attach_object(0, "back_r", 0, "r_grip", move, NULL, .3f, 0.f) && !api->release_object(1, 0.f) && api->release_objects(0.f) == 0,
+              "no objects are carried without a scene");
+        check(!api->move_object(1, move, NULL, 1.f), "no object to move without a scene");
+    }
+    /* SDK 3: screen effects. */
+    {
+        char name[64] = {0};
+        FapsScreenEffect fade;
+        memset(&fade, 0, sizeof fade);
+        fade.size = sizeof fade;
+        fade.kind = "fade";
+        fade.amount = 1.f;
+        fade.fade_in = fade.fade_out = .5f;
+        check(api->screen_effect_count() == 12 && api->screen_effect_name(0, name, sizeof name) && strcmp(name, "fade") == 0 &&
+                  !api->screen_effect_name(99, name, sizeof name),
+              "the kinds of screen effect by id");
+        check(!api->add_screen_effect(&fade, 2.f) && !api->add_screen_effect(NULL, 2.f) && !api->remove_screen_effect(1, 0.f) &&
+                  api->clear_screen_effects(0.f) == 0,
+              "no screen effects without a scene");
+    }
     printf(failures ? "%d SDK checks failed\n" : "SDK checks passed\n", failures);
     return failures ? 1 : 0;
 }

@@ -16,7 +16,7 @@ struct Route {
     void** next = nullptr;    // receives what the site called before
 };
 
-// Installs all of them or none. `detail` says why not; `again` is true when trying later may work.
+// Installs all of them or none, at most 32 in one call. `detail` says why not; `again` is true when trying later may work.
 bool installRoutes(Route* routes, std::size_t count, std::string& detail, bool& again);
 
 }

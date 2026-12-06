@@ -180,6 +180,8 @@
     // Shader strength at 100%: red and blue move this share of the screen
     // apart at the corners.
     static constexpr float      kAberrationMax      = 0.02f;
+    // aberration.hlsl's Params, in 32-bit values.
+    static constexpr UINT       kScreenConstants    = 28;
 
 
 

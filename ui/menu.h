@@ -20,7 +20,8 @@ void setVolume(float value);
 void setAudioOffset(float milliseconds);
 void setPartnerContacts(bool on);
 // The window's own settings for the SDK, by their [Settings] key: InterfaceSize (75 to 200), Volume (0 to 100),
-// AudioOffset (-250 to 250 ms), Partners, HoldPlayer, FreeCamera, FadeWhilePlaying (0 or 1), FadeOpacity (5 to 100 %).
+// AudioOffset (-250 to 250 ms), Partners, HoldPlayer, FreeCamera, FadeWhilePlaying (0 or 1), FadeOpacity (5 to 100 %),
+// MmdCamera (0 or 1), GameFieldOfView (20 to 120 degrees).
 // False for any other key.
 bool uiSetting(const char* key, float& value);
 bool setUiSetting(const char* key, float value);

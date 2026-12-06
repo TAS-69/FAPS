@@ -7,6 +7,7 @@ if not exist build\tests mkdir build\tests
 cl /nologo /W4 /O2 /MT /DUNICODE /D_UNICODE tests\sdk_tests.c /Fobuild\tests\ /Febuild\tests\sdk_tests.exe || exit /b 1
 rem The examples compile against the header, as another mod would build them.
 cl /nologo /W4 /c /DUNICODE /D_UNICODE sdk\examples\live_hold.c /Fobuild\tests\ || exit /b 1
+cl /nologo /W4 /c /DUNICODE /D_UNICODE sdk\examples\follow_camera.c /Fobuild\tests\ || exit /b 1
 rem Run inside build\tests: outside the game, FAPS keeps what it writes (a test body's Bodies.json) where it runs.
 pushd build\tests || exit /b 1
 .\sdk_tests.exe ..\FAPS.asi

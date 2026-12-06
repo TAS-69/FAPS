@@ -22,11 +22,29 @@ struct Addresses {
 
     // Optional: each feature waits without its own.
     std::uintptr_t buildAiEvent = 0, waitStart = 0, waitEnd = 0;
+    // Other AI events by name, for trying what holds an NPC whose job keeps them moving (camp NPCs); 0 where not found.
+    static constexpr const char* aiEventNames[]{"OnFocusCharacterStart", "OnFocusCharacterEnd", "OnInteraction_Dialog_Start",
+        "OnInteraction_Dialog_End", "OnAttractDialog_Start", "OnAttractDialog_End", "OnSequencer_Control_AIInteraction",
+        "OnSequencer_AiEnd_Wait", "OnNavigationPause", "OnPauseExit", "OnTalkTree_Start", "OnDialog_Cancel"};
+    static constexpr std::size_t aiEventCount = sizeof aiEventNames / sizeof aiEventNames[0];
+    std::uintptr_t aiEvents[aiEventCount]{};
     std::uintptr_t partSet = 0, partGet = 0, intern = 0;
+    // The game's own part switch (what partSet hands its key to) and every direct call to it: routed while a scene holds
+    // parts, so the game cannot show a hidden shield or bow again behind the scene's back. Optional; without them a held
+    // part is only put back after the game changed it.
+    static constexpr std::uint32_t maxSwitchSites = 32;
+    std::uintptr_t partSwitch = 0, partSwitchSites[maxSwitchSites]{};
+    std::uint32_t partSwitchSiteCount = 0;
     std::uintptr_t internTable = 0;
     // The camera route, for the free camera: the camera's pose and scene node updates, the camera in use, the world's
     // root and the camera manager's class.
     std::uintptr_t cameraPose = 0, cameraScene = 0, cameraCurrent = 0, worldRoot = 0, cameraManager = 0;  // the game's interned names, by key: part names for the item hider
+    // A transform sync component's update from the scene node it follows: how a carried item (a gimmick: a sword, a
+    // quiver) gets its transform against its carrier each frame (docs/world-objects-research.md).
+    std::uintptr_t itemTransform = 0;
+    // A scene node's world transform, worked out from what it hangs on (and handed to its cached copy), and that
+    // caching step: what the game draws an item with.
+    std::uintptr_t nodeWorld = 0, nodeWorldCache = 0;
 
     bool ready = false;
     std::string detail;   // what stopped it, or a summary

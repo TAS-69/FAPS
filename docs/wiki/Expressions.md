@@ -18,8 +18,12 @@ lane, under their animations. Drag it to move it, drag its ends to change how lo
 | uneasy | worry | sadness | fear | anger | rage |
 | arrogant | boring | injury | get hit | eyes closed | blink |
 
-**mouth open** moves only the jaw and lips, so it goes with any other expression (a happy face with the mouth open, for
-example).
+**mouth open** is the character's own "ah", taken from a line they speak in the game, and moves only the mouth: lips,
+jaw, teeth, tongue and chin. So it goes with any other expression (a happy face with the mouth open, for example).
+
+**From MMD.** An MMD motion's face keys arrive as blocks already: its lip sync as **mouth open**, blinks as **eyes
+closed**, and smiles, anger and smirks as **happy**, **anger** and **smug**. They are ordinary blocks, so you can move,
+trim or delete them. See [MMD motions and cameras](MMD-Motions-and-Cameras).
 
 ## Controls
 
@@ -48,8 +52,16 @@ Under the controls a small graph shows its strength over its length, as it will 
 
 ## Overlapping expressions
 
-Expressions that overlap **add together**: a happy face fading out while a calm one fades in crossfades naturally, and
-two at half strength make one at full. Keep the total around 1 for a natural look.
+Expressions that overlap **blend as whole faces**: a happy face fading out while a calm one fades in crossfades
+naturally, and two at half strength make one at full. Past that, they share the face rather than pile up: eyes closed on
+a smile close as far as either closes them, never further, so no eyelid or lip is pushed past where a face can go.
+
+An expression takes the face **towards its own shape** rather than adding to whatever the face is doing: at full
+strength the face is exactly that expression, whatever the game's own face was doing (its blinks, a word half spoken),
+and in between it is that far along the way.
+
+**mouth open** has the mouth to itself as far as it is open: a smile with the mouth open keeps its eyes and cheeks, while
+the jaw and lips open as the open mouth opens them. So a smile sung over a vowel never leaves a lip stuck halfway.
 
 ## Settings
 

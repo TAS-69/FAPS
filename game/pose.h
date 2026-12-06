@@ -26,19 +26,34 @@ struct BodyPose {
     bool inWorld = false;
     Vec3 worldPlace{};
     Quat worldTurn{0, 0, 0, 1};
-    // Expressions on the face: each face bone's change (a rig bone; its turn before its own, and its move in its
-    // parent's axes), all expressions already added together and scaled. Put on the face the game draws, its own blinks
-    // and speech included.
+    // Expressions on the face: for each face bone they move (a rig bone), the shape they make together - its change
+    // from rest, its turn before its own and its move in its parent's axes - and how far the face is taken there from
+    // the face the game draws, 0 to 1. Taken there rather than added on, so the game's own blinks and speech cannot
+    // add to an expression's: eyes never shut past shut, and an open mouth is the same open mouth whatever the game's
+    // own face was doing.
     struct FaceMove {
         int bone = -1;
         Quat turn{0, 0, 0, 1};
         Vec3 shift{};
+        float weight = 0.f;
+        Vec3 scale{1.f, 1.f, 1.f};  // its scale in the shape (faces stretch lips and the tongue a little)
     };
     std::vector<FaceMove> face;
+    // Carried objects with their physics off: the whole pose is put on again at the last moment before the body is
+    // drawn, after the game's own physics has moved the bones they hang on, so they stay fixed to where they go.
+    bool pinObjects = false;
+    std::vector<int> objectBones;  // the rig bones carried objects hang on this frame
 };
 
 // Follows a character: their skeleton and build become known once they are drawn.
 void watchActor(std::uintptr_t actor, bool watched);
+// Asks which game model a character's body is drawn with, without following them; `bodyOf` has it once they have
+// been drawn (within a frame or two), empty until then or when it is long out of date.
+void askBody(std::uintptr_t actor);
+std::string bodyOf(std::uintptr_t actor);
+// Whether the game is drawing a character asked about: 1 seen drawn lately, -1 asked about for a while and not drawn
+// (an actor the game has left behind, or someone out of sight), 0 not known yet.
+int drawnLately(std::uintptr_t actor);
 void forgetActors();
 // What is known of a watched character: their skeleton and the game's local pose, in the skeleton's bone order.
 // False until they have been drawn.
@@ -56,7 +71,11 @@ bool poseShown(std::uintptr_t actor);
 void probeJoint(std::uintptr_t actor, int rigBone);
 void clearProbes();
 bool drawnJoint(std::uintptr_t actor, int rigBone, Vec3& world, unsigned& frame);
+// The same, with how the joint was turned in the world (x y z w).
+bool drawnBone(std::uintptr_t actor, int rigBone, Vec3& world, Quat& turn, unsigned& frame);
 unsigned drawnFrame();
+// When the game last drew any character (GetTickCount64): none are drawn on a loading screen.
+unsigned long long lastCharacterDrawn();
 
 // Called on the game thread once a frame, before characters are posed.
 void setFrameTick(void (*tick)());

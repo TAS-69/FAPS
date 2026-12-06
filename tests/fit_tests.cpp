@@ -377,8 +377,11 @@ int wmain(int argc, wchar_t** argv) {
                     fit.solve(sample, leg, motion->rest, raw);
                     for (const int first : {sLUpperArm, sLForearm, sRUpperArm, sRForearm, sLThigh, sLCalf, sRThigh, sRCalf}) {
                         if (!sample.has[first] || !sample.has[first + 1]) continue;
-                        limbError = (std::max)(limbError, angle(v(fit.place(first + 1)) - v(fit.place(first)),
-                            v(sample.place[first + 1]) - v(sample.place[first])));
+                        const float off = angle(v(fit.place(first + 1)) - v(fit.place(first)), v(sample.place[first + 1]) - v(sample.place[first]));
+                        if (off > 2.f && std::getenv("FIT_DEBUG"))
+                            std::printf("   limb %s off %.1f deg at frame %u (source %.3f m long)\n", slotName(first), off, frame,
+                                length(v(sample.place[first + 1]) - v(sample.place[first])));
+                        limbError = (std::max)(limbError, off);
                     }
                     fit.solve(sample, leg, motion->rest, {});
                     fit.finish(out);

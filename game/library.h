@@ -31,13 +31,15 @@ struct Result {
     std::string note;
 };
 // New packs from animation files. Together: one pack with a character for each file or skeleton. Otherwise one pack
-// for each file. Reads and bakes the files, so call it off the render thread.
+// for each file. An MMD dance takes its camera, face and music files - those chosen with it, or else the only ones
+// beside it. Its music starts with its first frame and keeps the time.
+// Reads and bakes the files, so call it off the render thread.
 Result importFiles(const std::vector<std::filesystem::path>& files, bool together);
 // Adds an animation's motions to a pack at a moment on the timeline.
 Result addAnimation(Item item, const std::filesystem::path& file, int role, float at);
 Result addGameClip(Item item, const std::string& archivePath, int role, float at);
 Result addSound(Item item, const std::filesystem::path& file, float at);
-// Imports whatever is waiting in the drop folder; each file is taken once.
+// Imports whatever is waiting in the drop folder; each file is taken once, each folder's files together.
 std::vector<Result> importDropped();
 Result newPack(const std::string& name);
 // Moves a pack's folder to Removed, so a slip can be undone by hand.
@@ -47,5 +49,9 @@ Result duplicatePack(const Item& item);
 // Body settings, remembered per character.
 Girth girthOf(const std::string& character);
 void saveGirth(const std::string& character, const Girth& girth);
+// Whom a character plays as when parts are handed out, as chosen in the Body panel: "male", "female", or empty to go
+// by the body the game draws them with.
+std::string playsAs(const std::string& character);
+void setPlaysAs(const std::string& character, const std::string& sex);
 
 }
