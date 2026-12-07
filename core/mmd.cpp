@@ -185,7 +185,7 @@ std::optional<MmdExpression> targetExpression(std::string_view name) {
         {L"う", E::mouthU}, {L"u", E::mouthU}, {L"mouthu", E::mouthU},
         {L"え", E::mouthE}, {L"e", E::mouthE}, {L"mouthe", E::mouthE},
         {L"お", E::mouthO}, {L"o", E::mouthO}, {L"moutho", E::mouthO},
-        {L"にこり", E::smile}, {L"smile", E::smile}, {L"ω", E::smile},
+        {L"にこり", E::browSmile}, {L"smile", E::smile}, {L"ω", E::smile},
         {L"∧", E::frown}, {L"への字", E::frown}, {L"frown", E::frown},
         {L"にやり", E::smirk}, {L"にやり2", E::smirk}, {L"smirk", E::smirk}};
     const auto word = normalName(name);
@@ -1035,22 +1035,31 @@ std::vector<FaceCue> mmdFaces(const MmdMotion& motion) {
     const auto weight = [&](E e, float frame) { return sampleWeight(tracks[static_cast<std::size_t>(e)], frame); };
     struct Channel {
         const char* face;
-        std::vector<std::pair<E, float>> parts;  // a morph, and how much of the face it makes
+        const char* part;  // the part of the face its morphs move; empty for the whole face
+        std::vector<std::pair<E, float>> morphs;  // a morph, and how much of the face it makes
     };
-    // Each face from the morphs that make it. Eyes closed is a blink alone: an eye smile closes the eyes into a smile,
-    // which the happy face has.
+    // Each face from the morphs that make it. An MMD morph moves one part of the face - the brows, the eyes or the mouth
+    // - and the game's expressions move the whole face, brows, lids, cheeks and lips together. So a morph takes its own
+    // part of the game's expression and leaves the rest of the face be: a smirk (にやり, a mouth morph) the smug face's
+    // mouth, the brows of a smile (にこり) the happy face's brows. Whole, a mouth morph held through a dance would put the
+    // game's strongest smug face, cheeks pushed up and brows drawn in, on the dancer from start to end.
+    // Eyes closed is a blink alone: an eye smile (笑い) is the happy face's eyes, not closed eyes.
     const Channel channels[]{
-        {"mouth open", {{E::mouthA, 1.f}, {E::mouthO, .9f}, {E::mouthE, .65f}, {E::mouthU, .55f}, {E::mouthI, .45f}}},
-        {"eyes closed", {{E::blink, 1.f}}},
-        {"happy", {{E::smile, 1.f}, {E::eyeSmile, .8f}}},
-        {"anger", {{E::browAngry, .7f}}},
-        {"smug", {{E::smirk, 1.f}}},
+        {"mouth open", "", {{E::mouthA, 1.f}, {E::mouthO, .9f}, {E::mouthE, .65f}, {E::mouthU, .55f}, {E::mouthI, .45f}}},
+        {"eyes closed", "", {{E::blink, 1.f}}},
+        {"happy", "eyes", {{E::eyeSmile, 1.f}}},
+        {"happy", "mouth", {{E::smile, 1.f}}},
+        {"happy", "brows", {{E::browSmile, 1.f}}},
+        {"anger", "brows", {{E::browAngry, 1.f}}},
+        {"smug", "mouth", {{E::smirk, 1.f}}},
     };
     // A morph moves in straight lines between its keys, so each face's curve is a line through points. A block that
     // fades in to a point and straight out to the next, with no hold, is a triangle, and triangles on every point add up
-    // to the line through them exactly. So each point (after dropping those the line hardly bends at) is one block.
+    // to the line through them exactly. So each point (after dropping those the line hardly bends at) is one block, and
+    // points in a row at one strength are one block held between them.
     struct Curve {
         const char* face;
+        const char* part;
         std::uint32_t first;
         std::vector<float> values;  // a frame each from `first`
     };
@@ -1058,17 +1067,17 @@ std::vector<FaceCue> mmdFaces(const MmdMotion& motion) {
     const auto end = mmdLastFrame(motion);
     for (const auto& channel : channels) {
         std::uint32_t first = UINT32_MAX;
-        for (const auto& [morph, share] : channel.parts) {
+        for (const auto& [morph, share] : channel.morphs) {
             const auto& track = tracks[static_cast<std::size_t>(morph)];
             if (!track.empty()) first = (std::min)(first, track.front().first);
         }
         if (first == UINT32_MAX || first > end) continue;
-        Curve curve{channel.face, first, {}};
+        Curve curve{channel.face, channel.part, first, {}};
         curve.values.reserve(end - first + 1);
         bool any = false;
         for (auto frame = first; frame <= end; ++frame) {
             float value = 0.f;
-            for (const auto& [morph, share] : channel.parts) value = (std::max)(value, weight(morph, float(frame)) * share);
+            for (const auto& [morph, share] : channel.morphs) value = (std::max)(value, weight(morph, float(frame)) * share);
             value = std::clamp(value, 0.f, 1.f);
             any = any || value > .02f;
             curve.values.push_back(value);
@@ -1107,20 +1116,26 @@ std::vector<FaceCue> mmdFaces(const MmdMotion& motion) {
         cues.clear();
         for (const auto& curve : curves) {
             const auto points = bends(curve.values, tolerance);
-            for (std::size_t k = 0; k < points.size(); ++k) {
+            const auto seconds = [&](std::size_t k) { return float(curve.first + points[k]) / 30.f; };
+            for (std::size_t k = 0, next = 0; k < points.size(); k = next) {
                 const float level = curve.values[points[k]];
+                // The points that follow at the same strength: the fades of a held stretch add up to it as the
+                // crossing fades of its points would, so a morph held through a dance is one block, not two.
+                std::size_t last = k;
+                while (last + 1 < points.size() && std::abs(curve.values[points[last + 1]] - level) < .01f) ++last;
+                next = last + 1;
                 if (level < .02f) continue;
-                const float at = float(curve.first + points[k]) / 30.f;
                 // The first point holds from the motion's start, the last to its end, as MMD holds a morph.
-                const float from = k ? float(curve.first + points[k - 1]) / 30.f : 0.f;
-                const float to = k + 1 < points.size() ? float(curve.first + points[k + 1]) / 30.f : float(end) / 30.f + 1.f / 30.f;
+                const float from = k ? seconds(k - 1) : 0.f;
+                const float to = next < points.size() ? seconds(next) : float(end) / 30.f + 1.f / 30.f;
                 FaceCue cue;
                 cue.face = curve.face;
+                cue.part = curve.part;
                 cue.start = from;
                 cue.length = (std::max)(1.f / 30.f, to - from);
                 cue.strength = level;
-                cue.fadeIn = k ? at - from : 0.f;
-                cue.fadeOut = k + 1 < points.size() ? to - at : 0.f;
+                cue.fadeIn = k ? seconds(k) - from : 0.f;
+                cue.fadeOut = next < points.size() ? to - seconds(last) : 0.f;
                 cues.push_back(cue);
             }
         }

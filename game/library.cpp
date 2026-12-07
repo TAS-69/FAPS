@@ -89,6 +89,7 @@ void addFaces(Pack& pack, const std::vector<FaceCue>& cues, int role, float at) 
         Expression e;
         e.role = role;
         e.face = cue.face;
+        e.part = cue.part;
         e.start = at + cue.start;
         e.length = cue.length;
         e.strength = cue.strength;
@@ -1052,12 +1053,19 @@ Result addAnimation(Item item, const std::filesystem::path& path, int role, floa
         if (name.empty()) return result;
         item.pack.clips.push_back(clipFor(*file.motions[k], name, static_cast<int>(target), at, people > 1));
     }
+    const auto facesBefore = item.pack.expressions.size(), camerasBefore = item.pack.cameras.size();
     addFaces(item.pack, file.faces, role, at);
     if (file.camera && !addCameraFile(item.folder, item.pack, path, role, at, result.error)) return result;
     if (file.motions.size() > people && people) result.note = "The file has more takes; the first was added.";
     else if (!people) result.note = file.camera ? "The camera was added on the Camera lane." : "The faces were added to the character's face lane.";
+    std::vector<Expression> addedExpressions(item.pack.expressions.begin() + static_cast<std::ptrdiff_t>(facesBefore), item.pack.expressions.end());
+    std::vector<Camera> addedCameras(item.pack.cameras.begin() + static_cast<std::ptrdiff_t>(camerasBefore), item.pack.cameras.end());
     auto done = finish(item.folder, item.pack);
     done.note = result.note;
+    if (!done.folder.empty()) {
+        done.addedExpressions = std::move(addedExpressions);
+        done.addedCameras = std::move(addedCameras);
+    }
     return done;
 }
 

@@ -73,7 +73,7 @@ Tools that are not part of the build:
 | `core` | No game code: import, fitting, the simulated skeleton, packs, holds, timeline |
 | `game` | The game layer: addresses, poses, the scene runtime, sound, outfits, camera, settings |
 | `ui` | The interface: windows, the Studio, the skin |
-| `overlay` | The DirectX 12 and input layer, shared with Kliffhanger and Hex Appeal |
+| `overlay` | The DirectX 12 and input layer, shared with Hex Appeal |
 | `sdk` | `faps.h` and the examples |
 | `vendor` | MinHook, ufbx, cgltf, Dear ImGui |
 | `tests` | Everything above |

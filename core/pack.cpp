@@ -311,6 +311,11 @@ const std::vector<std::string>& faceNames() {
     return names;
 }
 
+const std::vector<std::string>& faceParts() {
+    static const std::vector<std::string> parts{"", "brows", "eyes", "mouth"};
+    return parts;
+}
+
 const char* easeName(Expression::Ease how) {
     switch (how) {
     case Expression::Ease::linear: return "Even";
@@ -641,6 +646,8 @@ void Pack::tidy() {
         e.role = std::clamp(e.role, 0, lastRole);
         const auto& names = faceNames();
         if (std::find(names.begin(), names.end(), e.face) == names.end()) e.face = names[1];
+        const auto& parts = faceParts();
+        if (e.face == "mouth open" || std::find(parts.begin(), parts.end(), e.part) == parts.end()) e.part.clear();
         keep(e.start, 0.f, 7200.f);
         keep(e.length, .05f, 7200.f);
         keep(e.strength, 0.f, 1.f);
@@ -706,11 +713,16 @@ void Pack::tidy() {
 std::string packText(const Pack& pack) {
     std::vector<std::string> roles, clips, sounds, cameras, shots, events, sections, locks, expressions, attachments, effects;
     static const char* const eases[]{"linear", "smooth", "easeIn", "easeOut", "sharp"};
-    for (const auto& e : pack.expressions)
-        expressions.push_back(Row().put("role", e.role).put("face", e.face).put("start", e.start).put("length", e.length)
+    for (const auto& e : pack.expressions) {
+        Row row;
+        row.put("role", e.role).put("face", e.face);
+        // Only when it keeps to a part, so whole faces are written as before.
+        if (!e.part.empty()) row.put("part", e.part);
+        expressions.push_back(row.put("start", e.start).put("length", e.length)
             .put("strength", e.strength).put("fadeIn", e.fadeIn).put("fadeOut", e.fadeOut)
             .put("easeIn", std::string(eases[static_cast<int>(e.easeIn)])).put("easeOut", std::string(eases[static_cast<int>(e.easeOut)]))
             .put("play", e.play).put("label", e.label).text());
+    }
     for (const auto& r : pack.roles) {
         Row row;
         row.put("name", r.name).put("x", r.x).put("z", r.z).put("yaw", r.yaw);
@@ -940,6 +952,7 @@ bool readPackText(const std::string& text, Pack& pack, std::string& error) {
         Expression e;
         e.role = getInt(v, "role", 0);
         e.face = getText(v, "face", "happy");
+        e.part = getText(v, "part");
         e.start = get(v, "start", 0);
         e.length = get(v, "length", 2);
         e.strength = get(v, "strength", 1);

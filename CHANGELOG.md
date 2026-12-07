@@ -3,6 +3,50 @@
 Release numbers only move when a release is published (1.0.0, 1.0.1 ... 1.0.9, 1.1.0). Local test builds carry their own
 dev number and say "dev" in `FAPS.log`, so the two never get mixed up.
 
+## 1.0.3 - Expressions that fit every face
+
+### Fixes
+- Expressions swelled Damiane's face. Every head the game puts on a skeleton has its face bones in places of its own -
+  Damiane's up to 13 mm from the shared women's skeleton, her face narrower and smaller - and F.A.P.S put every
+  expression on from the skeleton's places, so wherever one went on her face grew: a whole smile or smug face swelled it
+  and stretched it wide (lower strengths only shrank the swelling), and a held blink left lumps and a pinched nose.
+  Expressions now go on over the face of the head each character wears: F.A.P.S reads the heads from the game's files
+  and knows each character's by the face the game draws, ogres' and other faces far off the shared skeleton included. A face no head of the game's fits (a mod's) is taken at the
+  size it is drawn.
+- MMD faces put whole expressions on. A dance's smirk (にやり) or smiling brows (にこり) became the game's whole smug or happy
+  face: brows drawn in, lids narrowed and cheeks pushed up by a centimetre, on top of the smile. In MMD each of those
+  morphs moves one part of the face, and a dance often holds one from its first beat to its last, so the dancer wore the
+  game's strongest smug face for the whole song. Each morph now takes only its own part of the game's expression and
+  leaves the rest of the face to the game: a smirk the smug face's mouth, smiling brows (にこり) the happy face's brows,
+  an eye smile (笑い) its eyes, a smiling mouth (ω) its mouth, and angry brows (怒り) the anger face's brows, now at the
+  morph's full strength instead of held to 70%. A part fades out across the skin around it rather than stopping at an
+  edge: cut off, a smirk's lower face rose against still cheeks and left a lump between the mouth and the ear, so the
+  cheeks now share the smile, less the nearer the eyes, and angry brows take the skin above the lids with them.
+- A blink held shut squeezed the whole face. The game's eyes-closed clip keys the nose, cheeks and lips at rest beside
+  the lids, and F.A.P.S took all of those to the skeleton's rest as well, undoing the face the game draws there. An
+  expression now moves only the bones its clip moves, and the rest of the face stays as the game draws it.
+- Lip sync over a smile: as far as the mouth is open, the cheeks beside it give way to the open mouth as well, instead of
+  being held up by the smile against the open lower face.
+- A morph held at one strength comes in as one block on the face lane. A smirk held through a dance was two blocks, each
+  100% and as long as the dance, fading across each other: they added up to the smirk, but looked like two smug faces
+  stacked, and lowering one of them turned the face into a slow ramp.
+- Damiane and Kliff wear their own expressions. The game makes a set of faces for each of them, which move about half as
+  far as the ones every other woman and man shares, and F.A.P.S put the shared ones on them. Everyone else keeps the
+  faces of their kind.
+- Two of the game's face clips carry a broken track: the men's **blink** moves the ears 1.7 m from the head, and
+  Damiane's own happy face the front of her neck 16 cm. A face bone a clip moves further than 8 cm is now left where it
+  is.
+
+### Studio
+- **+ Animation** with an MMD face file or camera file said "The faces were added to the character's face lane" (or
+  the camera to the Camera lane), and then saved the pack without them: the Studio took a file's new characters, clips
+  and sounds into the pack open in it, but not its faces or camera. It takes those in too now.
+- A face block can keep to the **brows**, the **eyes** or the **mouth** (**moving**, beside **looks**), leaving the
+  rest of the face to the game, and says so on the lane: **smug (mouth) 100%**. Packs keep it; F.A.P.S 1.0.2 and older
+  play such a block on the whole face.
+- MMD dances imported with 1.0.2 keep their whole-face blocks. Import the dance again, or set **moving** on its smug,
+  happy and anger blocks.
+
 ## 1.0.2 - Skyrim, MikuMikuDance, cameras, carried objects and screen effects
 
 ### Fixes

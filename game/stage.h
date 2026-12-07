@@ -179,6 +179,8 @@ void setAudioOffset(float milliseconds);
 void tick();
 // Tests only: the clock the scene keeps time by, in seconds; null for the real one.
 void setClockForTests(double (*clock)());
+// Tests only: the faces' clips read from the installed game, as prepareRigs reads them. How many were found.
+std::size_t readFacesForTests(const std::filesystem::path& gameFolder);
 
 // Reads the game's skeletons in the background. Call once.
 void prepareRigs(const std::filesystem::path& gameFolder);

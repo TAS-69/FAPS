@@ -26,6 +26,7 @@
 - [Settings files](Settings-Files)
 - [Importing animations](Importing-Animations)
 - [MMD motions and cameras](MMD-Motions-and-Cameras)
+- [Skyrim animations](Skyrim-Animations)
 - [Cameras and shots](Cameras-and-Shots)
 - [Packs and the library](Packs)
 - [Other mods](Other-Mods)

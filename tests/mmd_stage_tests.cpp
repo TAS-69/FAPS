@@ -488,6 +488,331 @@ int wmain(int argc, wchar_t** argv) {
         fakeNow += 1. / 60.;
         stage::tick();
     }
+
+    // ---- Faces on the game's own faces -------------------------------------------------------------------
+    // An MMD morph moves one part of the face, and so does its block on the game's face: a smirk the smug face's mouth,
+    // the rest of the face left as the game has it. Damiane wears her own expressions, as the game makes them for her,
+    // rather than the ones every other woman shares (those move about twice as far, and swelled her face).
+    {
+        const auto& her = *woman->rig;
+        const auto areaOf = [&](const char* name) { return faceAreaOf(her, her.find(name)); };
+        check(areaOf("B_Eyeside_10_L") == FaceArea::eyes && areaOf("B_Eyeball_R") == FaceArea::eyes && areaOf("B_Lip_03_L") == FaceArea::mouth &&
+              areaOf("B_Forehead_13_C") == FaceArea::mouth && areaOf("B_Chin1_05_L") == FaceArea::mouth &&
+              areaOf("B_Forehead2_01_L") == FaceArea::brows && areaOf("B_Forehead1_00_R") == FaceArea::brows &&
+              areaOf("B_Chin_00_L") == FaceArea::other && areaOf("B_Chin_03_L") == FaceArea::other && areaOf("B_Ear_00_L") == FaceArea::other,
+              "the face's bones fall into brows, eyes, mouth, and the cheeks and nose between");
+        const auto emotions = archive::scan(argv[1], {".paa"}, [](std::string_view path) { return path.find("/99_facial/99_emotion/") != path.npos; });
+        const auto clipOf = [&](const Rig& rig, const std::string& path) -> std::shared_ptr<const FaceClip> {
+            const auto found = emotions.find(path);
+            std::string error;
+            return found == emotions.end() ? nullptr : importFaceClip(path, archive::read(found->second), rig, error);
+        };
+        const std::string women = "character/motion/1_pc/2_phw/99_facial/99_emotion/f_cd_phw_emo_";
+        const std::string men = "character/motion/1_pc/1_phm/99_facial/99_emotion/f_cd_phm_emo_";
+        const auto has = [](const FaceClip& clip, const Rig& rig, const char* name) {
+            return std::find(clip.bones.begin(), clip.bones.end(), rig.find(name)) != clip.bones.end();
+        };
+        const auto blink = clipOf(*man->rig, men + "blink_00_0001.paa");
+        const auto herHappy = clipOf(her, women + "happy_00_0001_damian.paa");
+        check(blink && !has(*blink, *man->rig, "B_Ear_00_L") && has(*blink, *man->rig, "B_Eyeside_02_L"),
+              "a face clip's broken track is left out (the men's blink throws the ears 1.7 m)");
+        check(herHappy && !has(*herHappy, her, "B_NeckCenter_C") && has(*herHappy, her, "B_Lip_03_L"),
+              "and so is Damiane's happy face's, which moves the front of her neck 16 cm");
+        const auto herSmug = clipOf(her, women + "smug_00_0001_damian.paa"), sharedSmug = clipOf(her, women + "smug_00_0001.paa");
+        check(herSmug && sharedSmug, "the game's smug faces read");
+
+        // The size a face is drawn at: the game draws Damiane's about 9% off her skeleton's, every face bone that much
+        // nearer its root, and an expression has to go on at that size (at the skeleton's, her face grew wherever one
+        // went on). Read from a drawn face wearing one of the game's expressions, which moves a few bones far.
+        {
+            const int faceRoot = her.find("B_face_com");
+            const auto drawnWith = [&](const FaceClip& c, unsigned frame, const Vec3& size, std::vector<Vec3>& rests) {
+                std::vector<Vec3> drawn;
+                rests.clear();
+                for (std::size_t b = 0; b < her.bones.size(); ++b) {
+                    if (her.bones[b].parent != faceRoot) continue;
+                    Vec3 place = her.bones[b].rest;
+                    const auto at = std::find(c.bones.begin(), c.bones.end(), static_cast<int>(b));
+                    if (at != c.bones.end())
+                        for (int i = 0; i < 3; ++i) place[i] += c.shifts[frame * c.bones.size() + static_cast<std::size_t>(at - c.bones.begin())][i];
+                    for (int i = 0; i < 3; ++i) place[i] *= size[i];
+                    rests.push_back(her.bones[b].rest);
+                    drawn.push_back(place);
+                }
+                return drawn;
+            };
+            const auto fear = clipOf(her, women + "fear_00_0001.paa");
+            const auto read = [&](const FaceClip* c, unsigned frame, const Vec3& size) {
+                if (!c) return Vec3{};
+                std::vector<Vec3> rests;
+                const auto drawn = drawnWith(*c, frame, size, rests);
+                return faceSizeOf(rests, drawn);
+            };
+            const auto smaller = faceSizeOf({}, {});
+            const auto hers = read(herSmug.get(), 357, {.91f, .91f, .91f});
+            const auto askew = read(fear.get(), 0, {.95f, .9f, 1.f});
+            const auto own = read(fear.get(), 0, {1.f, 1.f, 1.f});
+            std::printf("face sizes read: 0.91 under her smug %.3f %.3f %.3f; 0.95/0.90/1 under fear %.3f %.3f %.3f; 1 under fear %.3f %.3f %.3f\n",
+                        hers[0], hers[1], hers[2], askew[0], askew[1], askew[2], own[0], own[1], own[2]);
+            const auto within = [](const Vec3& a, const Vec3& b, float by) {
+                return std::abs(a[0] - b[0]) < by && std::abs(a[1] - b[1]) < by && std::abs(a[2] - b[2]) < by;
+            };
+            check(smaller[0] == 1.f && smaller[1] == 1.f && smaller[2] == 1.f, "with no face to read, a face is its skeleton's size");
+            check(within(hers, {.91f, .91f, .91f}, .01f), "a face drawn 9% small is read so through an expression");
+            check(within(askew, {.95f, .9f, 1.f}, .01f), "and each axis on its own");
+            check(own[0] == 1.f && own[1] == 1.f && own[2] == 1.f, "a face drawn at its skeleton's size reads as exactly that, even wearing fear");
+        }
+
+        // The head a face wears: the game draws Damiane's face bones where her head's skeleton variation puts them (up to
+        // 13 mm from the shared skeleton's), and her expressions move her face from there. Her head is told from the
+        // women's heads by her drawn face, even with an expression on it.
+        {
+            const std::string folder = "character/binary/skeletonvariation/1_pc/2_phw/head/head/";
+            const auto variations = archive::scan(argv[1], {".pabc"}, [&](std::string_view p) { return p.substr(0, folder.size()) == folder; });
+            std::vector<FaceHead> heads;
+            for (const auto& [path, entry] : variations) {
+                auto head = readFaceHead(path.substr(folder.size()), archive::read(entry), her);
+                if (std::count(head.known.begin(), head.known.end(), true) >= 50) heads.push_back(std::move(head));
+            }
+            const auto hersAt = std::find_if(heads.begin(), heads.end(), [](const FaceHead& h) { return h.name == "phw_00_head_00_0111.pabc"; });
+            std::printf("women's heads read: %zu\n", heads.size());
+            check(heads.size() > 100 && hersAt != heads.end(), "the women's heads are read, Damiane's among them");
+            if (hersAt != heads.end() && herSmug) {
+                const auto& mine = *hersAt;
+                const auto known = std::count(mine.known.begin(), mine.known.end(), true);
+                // Her drawn face as the game drew it in the game (B_Chin_03_L 13.1 mm off the shared rest, B_Forehead_17_C
+                // 12.8 mm...), from her head and with her smug face on it.
+                std::vector<Vec3> drawn(her.bones.size(), Vec3{NAN, NAN, NAN});
+                const auto n = herSmug->bones.size();
+                for (std::size_t b = 0; b < her.bones.size(); ++b) {
+                    if (her.bones[b].parent != her.find("B_face_com")) continue;
+                    drawn[b] = mine.place[b];
+                    const auto at = std::find(herSmug->bones.begin(), herSmug->bones.end(), static_cast<int>(b));
+                    if (at != herSmug->bones.end())
+                        for (int i = 0; i < 3; ++i) drawn[b][i] += herSmug->shifts[357 * n + static_cast<std::size_t>(at - herSmug->bones.begin())][i];
+                }
+                const auto chin = her.find("B_Chin_03_L");
+                const float chinOff = 1000.f * std::sqrt((mine.place[chin][0] - her.bones[chin].rest[0]) * (mine.place[chin][0] - her.bones[chin].rest[0]) +
+                                                         (mine.place[chin][1] - her.bones[chin].rest[1]) * (mine.place[chin][1] - her.bones[chin].rest[1]) +
+                                                         (mine.place[chin][2] - her.bones[chin].rest[2]) * (mine.place[chin][2] - her.bones[chin].rest[2]));
+                float apart = 0.f;
+                const int worn = matchFaceHead(heads, her, drawn, &apart);
+                std::printf("Damiane's head: %lld face bones placed, B_Chin_03_L %.1f mm off the shared rest; her drawn face (smug on) taken for %s, %.2f mm "
+                            "apart in the middle\n", static_cast<long long>(known), chinOff, worn >= 0 ? heads[static_cast<std::size_t>(worn)].name.c_str() : "the shared rest",
+                            1000.f * apart);
+                check(known > 150 && chinOff > 12.f && chinOff < 15.f, "her head places her face bones as the game draws them");
+                check(worn >= 0 && heads[static_cast<std::size_t>(worn)].name == mine.name, "her face is told to be her head's, smug and all");
+                const int tongue = her.find("B_Tongue_00");
+                check(tongue >= 0 && her.bones[static_cast<std::size_t>(tongue)].second != her.bones[static_cast<std::size_t>(tongue)].parent &&
+                      !mine.known[static_cast<std::size_t>(tongue)], "the tongue, kept against another bone, keeps the skeleton's rest");
+            }
+        }
+        // An ogre's head reshapes its face by up to six centimetres from its skeleton's: all of it is read (cut off at
+        // three, its own head kept 77 of its face bones and a wrong head was taken for it), and it is told from the rest.
+        {
+            const std::string skeleton = "character/model/1_pc/14_ptm/ptm_01.pab", folder = "character/binary/skeletonvariation/1_pc/14_ptm/head/head/";
+            const auto files = archive::scan(argv[1], {".pab", ".pabc"}, [&](std::string_view p) { return p == skeleton || p.substr(0, folder.size()) == folder; });
+            if (files.count(skeleton)) {
+                const auto ogre = readRig(skeleton, archive::read(files.at(skeleton)));
+                std::vector<FaceHead> heads;
+                for (const auto& [path, entry] : files)
+                    if (path != skeleton) heads.push_back(readFaceHead(path.substr(folder.size()), archive::read(entry), ogre));
+                const auto own = std::find_if(heads.begin(), heads.end(), [](const FaceHead& h) { return h.name == "cd_ptm_00_head_00_0001.pabc"; });
+                const auto known = own == heads.end() ? 0 : std::count(own->known.begin(), own->known.end(), true);
+                float apart = 0.f;
+                int worn = -1;
+                if (own != heads.end()) {
+                    std::vector<Vec3> drawn(ogre.bones.size(), Vec3{NAN, NAN, NAN});
+                    for (std::size_t b = 0; b < ogre.bones.size(); ++b)
+                        if (ogre.bones[b].parent == ogre.find("B_face_com")) drawn[b] = own->place[b];
+                    worn = matchFaceHead(heads, ogre, drawn, &apart);
+                }
+                std::printf("ogre: %zu heads, cd_ptm_00_head_00_0001 places %lld face bones; its face taken for %s\n", heads.size(),
+                            static_cast<long long>(known), worn >= 0 ? heads[static_cast<std::size_t>(worn)].name.c_str() : "the skeleton's rest");
+                check(known > 150, "an ogre's head is read whole");
+                check(worn >= 0 && heads[static_cast<std::size_t>(worn)].name == "cd_ptm_00_head_00_0001.pabc", "and its face is told to be that head's");
+            }
+        }
+
+        check(stage::readFacesForTests(argv[1]) > 40, "the game's face clips are read for the stage");
+        Pack faced;
+        faced.id = "faces";
+        faced.name = "Faces";
+        faced.roles = {{"Dancer"}};
+        faced.clips.push_back(clip);
+        Expression smirk;
+        smirk.face = "smug";
+        smirk.part = "mouth";
+        smirk.length = 4.f;
+        smirk.fadeIn = smirk.fadeOut = 0.f;
+        faced.expressions = {smirk};
+        faced.tidy();
+        // The face the scene puts on a woman of the game's key `key` a second in.
+        const auto facesOn = [&](const Pack& p, std::uint32_t key) {
+            people.clear();
+            people[1] = {{{100, 20, -50}, {1, 1, 1}, yawed(0.f)}, woman, build(her, 1, 1, 1)};
+            people[1].key = key;
+            std::vector<stage::Cast> cast(1);
+            cast[0].actor = 1;
+            fakeNow = 10.;
+            stage::open(std::make_shared<const Pack>(p), std::make_shared<const std::filesystem::path>(folder), cast);
+            stage::play();
+            for (int i = 0; i < 6; ++i) {
+                fakeNow += 1. / 60.;
+                stage::tick();
+            }
+            stage::pause();
+            stage::seek(1.);
+            fakeNow += 1. / 60.;
+            stage::tick();
+            std::vector<BodyPose::FaceMove> moves;
+            if (people[1].pose) moves = people[1].pose->face;
+            stage::close();
+            fakeNow += 1. / 60.;
+            stage::tick();
+            return moves;
+        };
+        // How far the moves are from a clip at its nearest frame (metres): 0 when they are that clip's shape. A bone the
+        // clip does not move stays at rest in it.
+        const auto offFrom = [](const std::vector<BodyPose::FaceMove>& moves, const FaceClip& c) {
+            float nearest = 1e9f;
+            for (unsigned frame = 0; frame < c.frames; ++frame) {
+                float worst = 0.f;
+                for (const auto& m : moves) {
+                    const auto at = std::find(c.bones.begin(), c.bones.end(), m.bone);
+                    const Vec3 s = at == c.bones.end() ? Vec3{} : c.shifts[frame * c.bones.size() + static_cast<std::size_t>(at - c.bones.begin())];
+                    const float dx = s[0] - m.shift[0], dy = s[1] - m.shift[1], dz = s[2] - m.shift[2];
+                    worst = (std::max)(worst, std::sqrt(dx * dx + dy * dy + dz * dz));
+                }
+                nearest = (std::min)(nearest, worst);
+            }
+            return nearest;
+        };
+        const auto areas = [&](const std::vector<BodyPose::FaceMove>& moves) {
+            std::array<int, 4> count{};
+            for (const auto& m : moves) ++count[static_cast<std::size_t>(faceAreaOf(her, m.bone))];
+            return count;
+        };
+        const auto damiane = facesOn(faced, 4), npc = facesOn(faced, 0);
+        Pack whole = faced;
+        whole.expressions[0].part.clear();
+        const auto wholeFace = facesOn(whole, 4);
+        const auto mouthOnly = areas(damiane), all = areas(wholeFace);
+        std::printf("a smirk on Damiane: %zu face bones (%d mouth, %d brows, %d eyes, %d between), %.2f mm from her own smug face, %.2f mm "
+                    "from the shared one; the whole face moves %zu (%d brows, %d eyes)\n", damiane.size(), mouthOnly[3], mouthOnly[1], mouthOnly[2],
+                    mouthOnly[0], 1000.f * offFrom(damiane, *herSmug), 1000.f * offFrom(damiane, *sharedSmug), wholeFace.size(), all[1], all[2]);
+        const auto whollyMoved = [&](const std::vector<BodyPose::FaceMove>& moves, FaceArea area) {
+            return std::all_of(moves.begin(), moves.end(), [&](const BodyPose::FaceMove& m) { return faceAreaOf(her, m.bone) != area || m.weight > .99f; });
+        };
+        const auto cheekShare = [&](const std::vector<BodyPose::FaceMove>& moves, const char* name) {
+            for (const auto& m : moves)
+                if (m.bone == her.find(name)) return m.weight;
+            return 0.f;
+        };
+        check(!damiane.empty() && mouthOnly[1] == 0 && mouthOnly[2] == 0 && mouthOnly[3] > 0 && whollyMoved(damiane, FaceArea::mouth),
+              "a smirk moves the mouth, and no brow or eye");
+        check(cheekShare(damiane, "B_Chin_03_L") > .4f && cheekShare(damiane, "B_Chin_03_L") < .95f && cheekShare(damiane, "B_Chin_00_L") < .05f,
+              "and a share of the cheeks, less the nearer the eyes");
+        check(all[1] > 0 && all[2] > 0 && wholeFace.size() > damiane.size(), "the whole smug face moves the brows and eyes as well");
+        check(offFrom(damiane, *herSmug) < 1e-4f && offFrom(damiane, *sharedSmug) > 1e-3f, "Damiane's smirk is her own smug face's");
+        check(!npc.empty() && offFrom(npc, *sharedSmug) < 1e-4f, "another woman's is the smug face the game's women share");
+
+        // The seam a part leaves where it meets the still face, beyond the clip's own: the largest change of stretch
+        // between face bones 4 to 20 mm apart (the difference of their moves over their distance), at the clip's frame
+        // the face holds. Cut off at its edge, Damiane's smirk left 0.28 between her mouth and ear (a lump there in the
+        // game) and her angry brows 0.52 above the eye.
+        const auto seamOf = [&](const std::vector<BodyPose::FaceMove>& moves, const FaceClip& c) {
+            const auto count = c.bones.size();
+            const auto distance = [](const Vec3& a, const Vec3& b) {
+                return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
+            };
+            unsigned held = 0;
+            float nearest = 1e9f;
+            for (unsigned frame = 0; frame < c.frames; ++frame) {
+                float worst = 0.f;
+                for (const auto& m : moves) {
+                    const auto at = std::find(c.bones.begin(), c.bones.end(), m.bone);
+                    if (at != c.bones.end()) worst = (std::max)(worst, distance(c.shifts[frame * count + static_cast<std::size_t>(at - c.bones.begin())], m.shift));
+                }
+                if (worst < nearest) nearest = worst, held = frame;
+            }
+            std::vector<Vec3> part(count), whole(count);
+            for (std::size_t b = 0; b < count; ++b) {
+                whole[b] = c.shifts[held * count + b];
+                for (const auto& m : moves)
+                    if (m.bone == c.bones[b]) part[b] = {m.shift[0] * m.weight, m.shift[1] * m.weight, m.shift[2] * m.weight};
+            }
+            float worst = 0.f;
+            for (std::size_t i = 0; i < count; ++i)
+                for (std::size_t j = i + 1; j < count; ++j) {
+                    const float apart = distance(her.bones[static_cast<std::size_t>(c.bones[i])].rest, her.bones[static_cast<std::size_t>(c.bones[j])].rest);
+                    if (apart < .004f || apart > .02f) continue;
+                    worst = (std::max)(worst, (distance(part[i], part[j]) - distance(whole[i], whole[j])) / apart);
+                }
+            return worst;
+        };
+        Pack angry = faced;
+        angry.expressions[0].face = "anger";
+        angry.expressions[0].part = "brows";
+        const auto angerBrows = facesOn(angry, 4);
+        const auto herAnger = clipOf(her, women + "anger_00_0001_damian.paa");
+        const float smirkSeam = seamOf(damiane, *herSmug), browSeam = herAnger ? seamOf(angerBrows, *herAnger) : 1e9f;
+        std::printf("seams on Damiane: smirk %.2f, angry brows %.2f\n", smirkSeam, browSeam);
+        check(smirkSeam < .15f, "a smirk meets her still cheeks without a lump");
+        check(browSeam < .2f, "angry brows meet her still eyes without a crease");
+        const auto lids = std::none_of(angerBrows.begin(), angerBrows.end(), [&](const BodyPose::FaceMove& m) {
+            for (const char* lid : {"B_Eyeside_00_L", "B_Eyeside_01_L", "B_Eyeside_02_L", "B_Eyeside_03_L", "B_Eyeside_04_L"})
+                if (m.bone == her.find(lid)) return true;
+            return false;
+        });
+        const auto angerAreas = areas(angerBrows);
+        check(!angerBrows.empty() && lids && angerAreas[3] == 0 && angerAreas[0] == 0, "and leave the lids, cheeks and mouth alone");
+
+        // A smirk with the mouth open over it (a song's lip sync): the cheeks give way to the open mouth as the mouth's own
+        // bones do, instead of rising with the smirk against the open lower face. The step across the mouth's line: the
+        // largest difference between a mouth bone's move and a cheek bone's 4 to 20 mm away, over their distance.
+        Pack talking = faced;
+        Expression open;
+        open.face = "mouth open";
+        open.length = 4.f;
+        open.fadeIn = open.fadeOut = 0.f;
+        talking.expressions.push_back(open);
+        talking.tidy();
+        const auto smirkTalking = facesOn(talking, 4);
+        const auto stepAcrossMouth = [&](const std::vector<BodyPose::FaceMove>& moves) {
+            const auto moved = [&](int bone) {
+                for (const auto& m : moves)
+                    if (m.bone == bone) return Vec3{m.shift[0] * m.weight, m.shift[1] * m.weight, m.shift[2] * m.weight};
+                return Vec3{};
+            };
+            float worst = 0.f;
+            for (const int a : herSmug->bones)
+                for (const int c : herSmug->bones) {
+                    if (faceAreaOf(her, a) != FaceArea::mouth || faceAreaOf(her, c) != FaceArea::other) continue;
+                    const auto& ra = her.bones[static_cast<std::size_t>(a)].rest;
+                    const auto& rc = her.bones[static_cast<std::size_t>(c)].rest;
+                    const float apart = std::sqrt((ra[0] - rc[0]) * (ra[0] - rc[0]) + (ra[1] - rc[1]) * (ra[1] - rc[1]) + (ra[2] - rc[2]) * (ra[2] - rc[2]));
+                    if (apart < .004f || apart > .02f) continue;
+                    const auto ma = moved(a), mc = moved(c);
+                    worst = (std::max)(worst, std::sqrt((ma[0] - mc[0]) * (ma[0] - mc[0]) + (ma[1] - mc[1]) * (ma[1] - mc[1]) + (ma[2] - mc[2]) * (ma[2] - mc[2])) / apart);
+                }
+            return worst;
+        };
+        // A blink held shut (MMD's まばたき at full): her eyes-closed clip keys her nose, cheeks and lips at rest beside her
+        // lids, and taking those to the skeleton's rest pinched her nose and squashed her cheeks in the game. Only the
+        // bones a clip moves are its expression's; the lids close and the rest of her face stays as the game draws it.
+        Pack blinking = faced;
+        blinking.expressions[0].face = "eyes closed";
+        blinking.expressions[0].part.clear();
+        const auto shut = facesOn(blinking, 4);
+        const auto shutAreas = areas(shut);
+        std::printf("a blink on Damiane: %zu face bones (%d eyes, %d mouth, %d brows, %d between)\n", shut.size(), shutAreas[2], shutAreas[3],
+                    shutAreas[1], shutAreas[0]);
+        check(!shut.empty() && shutAreas[2] == static_cast<int>(shut.size()), "a blink closes her lids and moves nothing else of her face");
+        const float talkingStep = stepAcrossMouth(smirkTalking), smirkStep = stepAcrossMouth(damiane);
+        std::printf("step across the mouth's line on Damiane: smirk %.2f, smirk with the mouth open %.2f\n", smirkStep, talkingStep);
+        check(!smirkTalking.empty() && talkingStep < .3f, "a smirk with the mouth open over it leaves no step at the mouth's line");
+    }
     std::filesystem::remove_all(folder, ignored);
 
     // ---- Importing a dance with its camera and faces -------------------------------------------------
@@ -549,6 +874,19 @@ int wmain(int argc, wchar_t** argv) {
         check(made.pack.roles.size() == 1 && !made.pack.expressions.empty(), "a mouth saved from a full model is the dance's faces");
         made = library::importFiles({c / L"Mouth.vmd"}, false);
         check(made.folder.empty() && !made.error.empty(), "a mouth alone is no one to play");
+        // Added in the Studio to the pack being edited, a face file's faces and a camera file's camera come back as what
+        // was added, for the Studio's own copy of the pack to take in: 1.0.2 merged only characters, clips and sounds,
+        // and saving the Studio's copy dropped the faces and camera again.
+        const auto plain = library::importFiles({b / L"motion.vmd"}, false);
+        check(!plain.folder.empty() && plain.pack.expressions.empty() && plain.pack.cameras.empty(), "a dance alone has no faces or camera");
+        const auto withFaces = library::addAnimation({plain.folder, plain.pack}, a / L"Facials.vmd", 0, 1.f);
+        check(withFaces.error.empty() && !withFaces.addedExpressions.empty() &&
+              withFaces.addedExpressions.size() == withFaces.pack.expressions.size() && withFaces.addedExpressions[0].start >= 1.f,
+              "a face file added to a pack says which faces it added, at the playhead");
+        const auto withCamera = library::addAnimation({withFaces.folder, withFaces.pack}, a / L"camera.vmd", 0, 0.f);
+        check(withCamera.error.empty() && withCamera.addedCameras.size() == 1 && withCamera.pack.cameras.size() == 1 &&
+              withCamera.addedExpressions.empty() && withCamera.pack.expressions.size() == withFaces.pack.expressions.size(),
+              "and a camera file its camera, keeping the faces");
 
         // The drop folder: a dance's folder dropped whole.
         std::filesystem::copy(a, library::dropFolder() / L"Dance A", std::filesystem::copy_options::recursive, ignored);

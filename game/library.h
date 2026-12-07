@@ -29,6 +29,10 @@ struct Result {
     Pack pack;
     std::string error;
     std::string note;
+    // The face blocks and cameras an add put in the pack, for an editor whose own copy of the pack moved on meanwhile
+    // and takes them into it (its new characters, clips and sounds it finds by name).
+    std::vector<Expression> addedExpressions;
+    std::vector<Camera> addedCameras;
 };
 // New packs from animation files. Together: one pack with a character for each file or skeleton. Otherwise one pack
 // for each file. An MMD dance takes its camera, face and music files - those chosen with it, or else the only ones

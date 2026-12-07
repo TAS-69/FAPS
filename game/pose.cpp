@@ -6,6 +6,7 @@
 #include "mem.h"
 #include "routes.h"
 #include "world.h"
+#include "../core/motion.h"
 #include "../core/sim.h"
 #include "../overlay/core/log.h"
 
@@ -160,6 +161,10 @@ std::uintptr_t skeletonOf(std::uintptr_t reference) {
     return pointer(pointer(reference + 0x18 + slot * sizeof(void*)) + 0x68);
 }
 
+// The heads the game puts on each skeleton, by its path (see setFaceHeads).
+std::mutex headLock;
+std::unordered_map<std::string, std::shared_ptr<const std::vector<FaceHead>>> headsByRig;
+
 // Turns the body's joints in local matrices. Each joint keeps its own scale, and the joints below it sit where its turn
 // alone puts them, so a body mod's scaled thigh cannot lengthen or shorten the shin as the knee bends.
 void turnLocals(std::uintptr_t actor, const Skeleton& bones, const BodyPose& pose, std::vector<Matrix>& locals, std::vector<bool>& changed,
@@ -168,6 +173,120 @@ void turnLocals(std::uintptr_t actor, const Skeleton& bones, const BodyPose& pos
     const float w = std::clamp(pose.weight, 0.f, 1.f);
     const float across = pose.placeWeight < 0.f ? w : std::clamp(pose.placeWeight, 0.f, 1.f);
     if (w <= 0.f || pose.binding != bones.binding) return;
+    // The face an expression's shape goes on over. The game draws each character's face bones where their head puts them
+    // (see FaceHead) - Damiane's up to 13 mm from the shared skeleton's - and her expressions move her face from there:
+    // from the skeleton's rest, her face grew and her lids fell short of her eyes wherever an expression went on. The
+    // head is told from the face drawn this frame, and checked again every few seconds; with no head of the game's
+    // near it, the face's size against the skeleton's (see faceSizeOf), eased over frames, stands in.
+    const FaceHead* head = nullptr;
+    Vec3 faceSize{1.f, 1.f, 1.f};
+    float headApart = 0.f;
+    if (withFace && bones.binding && bones.binding->rig) {
+        const auto& rig = *bones.binding->rig;
+        const int root = rig.find("B_face_com");
+        std::vector<Vec3> placed(rig.bones.size(), Vec3{NAN, NAN, NAN}), rests, drawn;
+        for (std::size_t b = 0; root >= 0 && b < rig.bones.size(); ++b) {
+            if (rig.bones[b].parent != root || b >= bones.jointOf.size()) continue;
+            const int joint = bones.jointOf[b];
+            if (joint < 0 || static_cast<std::size_t>(joint) >= locals.size()) continue;
+            const auto& m = locals[static_cast<std::size_t>(joint)];
+            placed[b] = {m[12], m[13], m[14]};
+            rests.push_back(rig.bones[b].rest);
+            drawn.push_back(placed[b]);
+        }
+        std::shared_ptr<const std::vector<FaceHead>> heads;
+        {
+            std::lock_guard guard(headLock);
+            if (const auto found = headsByRig.find(rig.path); found != headsByRig.end()) heads = found->second;
+        }
+        struct Worn {
+            std::shared_ptr<const std::vector<FaceHead>> heads;
+            int index = -1;
+            float apart = 0.f;
+            unsigned frames = 0;
+        };
+        static std::unordered_map<std::uintptr_t, Worn> worn;  // by character; game thread only
+        auto& mine = worn[actor];
+        if (heads && (mine.heads != heads || ++mine.frames > 300)) {
+            mine.heads = heads;
+            mine.frames = 0;
+            mine.index = matchFaceHead(*heads, rig, placed, &mine.apart);
+        }
+        if (mine.heads && mine.index >= 0 && static_cast<std::size_t>(mine.index) < mine.heads->size()) {
+            head = &(*mine.heads)[static_cast<std::size_t>(mine.index)];
+            headApart = mine.apart;
+        } else {
+            const auto now = faceSizeOf(rests, drawn);
+            static std::unordered_map<std::uintptr_t, Vec3> sizes;  // by character; game thread only
+            auto [known, fresh] = sizes.try_emplace(actor, now);
+            if (!fresh)
+                for (int i = 0; i < 3; ++i) known->second[i] += (now[i] - known->second[i]) * .1f;
+            faceSize = known->second;
+        }
+    }
+#ifndef FAPS_RELEASE
+    // Dev: how far the face the game draws for a character sits from its skeleton's rest, once per character - the face
+    // an expression's bones are taken away from.
+    if (withFace && bones.binding && bones.binding->rig) {
+        static std::set<std::uintptr_t> told;
+        if (told.insert(actor).second) {
+            const auto& rig = *bones.binding->rig;
+            const int root = rig.find("B_face_com");
+            std::vector<std::pair<float, std::string>> distant, turned;
+            float total = 0.f;
+            int count = 0;
+            for (std::size_t b = 0; root >= 0 && b < rig.bones.size(); ++b) {
+                if (rig.bones[b].parent != root || b >= bones.jointOf.size()) continue;
+                const int joint = bones.jointOf[b];
+                if (joint < 0 || static_cast<std::size_t>(joint) >= locals.size()) continue;
+                XMVECTOR scale, turn, place;
+                if (!splitJoint(load(locals[joint]), scale, turn, place)) continue;
+                const auto& rest = rig.bones[b];
+                const float mm = 1000.f * XMVectorGetX(XMVector3Length(place - XMVectorSet(rest.rest[0], rest.rest[1], rest.rest[2], 0.f)));
+                const float dot = std::abs(XMVectorGetX(XMVector4Dot(XMQuaternionNormalize(turn), XMVectorSet(rest.bind[0], rest.bind[1], rest.bind[2], rest.bind[3]))));
+                distant.push_back({mm, rest.name});
+                turned.push_back({2.f * std::acos(std::clamp(dot, 0.f, 1.f)) * 57.2958f, rest.name});
+                total += mm;
+                ++count;
+            }
+            std::sort(distant.rbegin(), distant.rend());
+            std::sort(turned.rbegin(), turned.rend());
+            std::string text;
+            char item[96];
+            for (std::size_t k = 0; k < 10 && k < distant.size(); ++k) {
+                std::snprintf(item, sizeof item, " %s %.1f mm", distant[k].second.c_str(), distant[k].first);
+                text += item;
+            }
+            text += " | turned:";
+            for (std::size_t k = 0; k < 6 && k < turned.size(); ++k) {
+                std::snprintf(item, sizeof item, " %s %.1f deg", turned[k].second.c_str(), turned[k].first);
+                text += item;
+            }
+            const char* who = playableName(characterKey(actor));
+            DEV_LOG("[face] the drawn face of %s (%s) against its skeleton's rest: %d bones, %.2f mm on average; %s%s (%.2f mm apart in the "
+                    "middle); size if no head %.3f %.3f %.3f; furthest:%s", who ? who : "an NPC", rig.path.c_str(), count, count ? total / count : 0.f,
+                    head ? "wears head " : "no head of the game's near it", head ? head->name.c_str() : "", 1000.f * headApart, faceSize[0],
+                    faceSize[1], faceSize[2], text.c_str());
+            // Every face bone's drawn place, in micrometres in its face root's axes, twenty to a line, for fitting offline.
+            std::string places;
+            int listed = 0;
+            for (std::size_t b = 0; root >= 0 && b < rig.bones.size(); ++b) {
+                if (rig.bones[b].parent != root || b >= bones.jointOf.size()) continue;
+                const int joint = bones.jointOf[b];
+                if (joint < 0 || static_cast<std::size_t>(joint) >= locals.size()) continue;
+                const auto& m = locals[static_cast<std::size_t>(joint)];
+                std::snprintf(item, sizeof item, " %s=%d,%d,%d", rig.bones[b].name.c_str(), static_cast<int>(std::lround(m[12] * 1e6f)),
+                              static_cast<int>(std::lround(m[13] * 1e6f)), static_cast<int>(std::lround(m[14] * 1e6f)));
+                places += item;
+                if (++listed % 20 == 0) {
+                    DEV_LOG("[face] drawn places of %s:%s", who ? who : "an NPC", places.c_str());
+                    places.clear();
+                }
+            }
+            if (!places.empty()) DEV_LOG("[face] drawn places of %s:%s", who ? who : "an NPC", places.c_str());
+        }
+    }
+#endif
     // Expressions go onto the face the game has drawn this frame - once, where the frame is finished - before the body
     // is posed, so the face rides the head wherever it is put.
     if (withFace && bones.binding && bones.binding->rig)
@@ -177,11 +296,18 @@ void turnLocals(std::uintptr_t actor, const Skeleton& bones, const BodyPose& pos
             if (static_cast<std::size_t>(move.bone) >= bones.binding->rig->bones.size()) continue;
             XMVECTOR scale, turn, place;
             if (!splitJoint(load(locals[joint]), scale, turn, place)) continue;
-            // The expression's shape from the bone's rest, and the drawn face taken that far towards it.
+            // The expression's shape from the bone's rest on the face the character wears (their head's, or the
+            // skeleton's at the face's size), and the drawn face taken that far towards it.
             const auto& rest = bones.binding->rig->bones[static_cast<std::size_t>(move.bone)];
+            const auto b = static_cast<std::size_t>(move.bone);
+            const bool own = head && b < head->known.size() && head->known[b];
+            const auto& restTurn = own ? head->turn[b] : rest.bind;
             const auto change = XMQuaternionNormalize(XMVectorSet(move.turn[0], move.turn[1], move.turn[2], move.turn[3]));
-            const auto shapeTurn = XMQuaternionNormalize(XMQuaternionMultiply(change, XMQuaternionNormalize(XMVectorSet(rest.bind[0], rest.bind[1], rest.bind[2], rest.bind[3]))));
-            const auto shapePlace = XMVectorSet(rest.rest[0] + move.shift[0], rest.rest[1] + move.shift[1], rest.rest[2] + move.shift[2], 0.f);
+            const auto shapeTurn = XMQuaternionNormalize(XMQuaternionMultiply(change, XMQuaternionNormalize(XMVectorSet(restTurn[0], restTurn[1], restTurn[2], restTurn[3]))));
+            const auto shapePlace = own ? XMVectorSet(head->place[b][0] + move.shift[0], head->place[b][1] + move.shift[1], head->place[b][2] + move.shift[2], 0.f)
+                                  : head ? XMVectorSet(rest.rest[0] + move.shift[0], rest.rest[1] + move.shift[1], rest.rest[2] + move.shift[2], 0.f)
+                                         : XMVectorSet((rest.rest[0] + move.shift[0]) * faceSize[0], (rest.rest[1] + move.shift[1]) * faceSize[1],
+                                                       (rest.rest[2] + move.shift[2]) * faceSize[2], 0.f);
             const float share = std::clamp(move.weight, 0.f, 1.f) * w;
             if (XMVectorGetX(XMVector4Dot(shapeTurn, turn)) < 0.f) turn = -turn;
             const auto shapeScale = XMVectorClamp(XMVectorSet(move.scale[0], move.scale[1], move.scale[2], 0.f), XMVectorReplicate(.2f), XMVectorReplicate(4.f));
@@ -881,6 +1007,12 @@ void setBindings(std::vector<std::shared_ptr<const Binding>> value) {
     Exclusive guard;
     bindings = std::move(value);
     skeletons.clear();
+}
+
+void setFaceHeads(const std::string& rigPath, std::vector<FaceHead> heads) {
+    auto shared = std::make_shared<const std::vector<FaceHead>>(std::move(heads));
+    std::lock_guard guard(headLock);
+    headsByRig[rigPath] = std::move(shared);
 }
 
 bool ensurePoseRoutes(std::string& status) {

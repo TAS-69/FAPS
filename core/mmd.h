@@ -28,10 +28,13 @@ enum class MmdBone {
     count
 };
 
-// The face morphs F.A.P.S reads (each under its usual Japanese and English names).
+// The face morphs F.A.P.S reads (each under its usual Japanese and English names). Each moves one part of an MMD face,
+// as the model's morph panels sort them: eyes (まばたき, 笑い...), brows (にこり, 怒り...) or mouth (あ, ω, にやり...).
 enum class MmdExpression {
     blink, leftBlink, rightBlink, eyeSmile, wideEyes, browUp, browDown, browAngry,
-    mouthA, mouthI, mouthU, mouthE, mouthO, smile, frown, smirk, count
+    mouthA, mouthI, mouthU, mouthE, mouthO, smile, frown, smirk,
+    browSmile,  // にこり: the brows of a smile (a brow morph, not the mouth's)
+    count
 };
 
 struct MmdKey {
@@ -162,7 +165,8 @@ struct MmdPose {
 // Forward kinematics with shoulder P, then leg and toe IK as MMD solves them.
 void poseMmd(const MmdMotion& motion, const MmdRest& rest, float frame, MmdPose& pose);
 
-// The motion's face morphs as blocks for the face lane: mouth open, eyes closed, happy, anger and smug.
+// The motion's face morphs as blocks for the face lane: mouth open, eyes closed, and the parts of the happy, anger and
+// smug faces that the morphs move (a smirk the smug face's mouth, smiling brows the happy face's brows...).
 std::vector<FaceCue> mmdFaces(const MmdMotion& motion);
 
 // A file's name as its author wrote it, in UTF-8: its stem, or with `whole` its extension too. MMD files are mostly

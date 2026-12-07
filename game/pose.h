@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../core/fit.h"
+#include "../core/motion.h"
 
 #include <memory>
 #include <string>
@@ -12,6 +13,9 @@ namespace faps {
 
 // The skeletons poses can be fitted to. Call once, when they have been read from the game's files.
 void setBindings(std::vector<std::shared_ptr<const Binding>> bindings);
+// The heads the game puts on the skeleton at `rigPath` (see FaceHead): expressions go on over the face of the one a
+// character wears, which the drawn face tells. Call when they have been read from the game's files.
+void setFaceHeads(const std::string& rigPath, std::vector<FaceHead> heads);
 
 // Render thread. Routes the game's pose steps the first time it is asked to; true once in place.
 bool ensurePoseRoutes(std::string& status);

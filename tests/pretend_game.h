@@ -51,6 +51,7 @@ struct Person {
     bool alive = true, held = false;
     bool watched = false;  // as the game's, a build is known only for a character being watched
     int moves = 0, firmMoves = 0;
+    std::uint32_t key = 0;  // the game's key for who they are (4 Damiane, 1 Kliff); 0 for an NPC of no account
 };
 std::map<std::uintptr_t, Person> people;
 std::vector<std::string> ran;
@@ -133,6 +134,7 @@ namespace faps {
 const Addresses* addresses() { static Addresses a; return &a; }
 std::uintptr_t playerActor() { return 1; }
 bool actorAlive(std::uintptr_t actor) { return people.count(actor) && people[actor].alive; }
+std::uint32_t characterKey(std::uintptr_t actor) { return actorAlive(actor) ? people[actor].key : 0; }
 // A move the game carries out late, as it does an NPC's far move: set moveDelay to hold the next moves that long.
 ULONGLONG moveDelay = 0;
 struct LateMove { std::uintptr_t actor; Vec3 position; Quat rotation; ULONGLONG at; };
@@ -175,6 +177,7 @@ void holdCharacter(std::uintptr_t actor, bool held) { people[actor].held = held;
 void releaseHolds() { for (auto& [id, p] : people) p.held = false; }
 void tickHolds() {}
 void setBindings(std::vector<std::shared_ptr<const Binding>>) {}
+void setFaceHeads(const std::string&, std::vector<FaceHead>) {}
 void watchActor(std::uintptr_t actor, bool on) { if (people.count(actor)) people[actor].watched = on; }
 void forgetActors() { for (auto& [id, p] : people) p.watched = false; }
 // Bodies here are drawn as their builds have them: their fullness read from those, as the game's would be.

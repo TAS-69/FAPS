@@ -380,6 +380,19 @@ int main() {
         check(e.weightAt(.5f) == 0.f && near(e.weightAt(1.5f), .3, 1e-3) && near(e.weightAt(2.5f), .6, 1e-3) && e.weightAt(5.5f) == 0.f &&
               e.weightAt(4.f) > 0.f && e.weightAt(4.f) < .6f, "an expression fades in and out at its strength");
         check(near(back.duration(), 5., 1e-4), "an expression counts toward the pack's length");
+
+        // The part of the face an expression keeps to: kept, and only written when it keeps to one.
+        check(packText(faced).find("\"part\"") == std::string::npos, "a whole face is written as before");
+        Pack parted = faced;
+        parted.expressions[0].part = "mouth";
+        parted.expressions[1].part = "brows";  // the mouth open is always the mouth
+        parted.expressions[2].part = "nose";
+        parted.tidy();
+        check(parted.expressions[0].part == "mouth" && parted.expressions[1].part.empty() && parted.expressions[2].part.empty(),
+              "an unknown part, or a part of the mouth open, is the whole face");
+        Pack partBack;
+        check(readPackText(packText(parted), partBack, why) && partBack.expressions[0].part == "mouth" &&
+              packText(partBack) == packText(parted), "the part of the face an expression keeps to is kept");
     }
     // Screen effects.
     {

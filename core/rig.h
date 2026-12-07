@@ -21,6 +21,9 @@ struct Bone {
     std::string name;
     Quat bind{0, 0, 0, 1};  // rest rotation relative to the parent
     Vec3 rest{};            // rest position relative to the parent
+    // The bone a skeleton variation (.pabc) keeps the bone's places against: its parent, but for a few (the tongue's
+    // and the neck's front are kept against other bones). -1 when the skeleton does not say.
+    std::int32_t second = -1;
 };
 
 struct Rig {

@@ -323,13 +323,55 @@ int main(int argc, char** argv) {
         std::printf("eyelids: %zu blocks, at most %.3f off the morph's curve\n", shown.expressions.size(), worstOff);
         check(worstOff < .04f, "face blocks add up to the morph's own curve");
 
-        // An eye smile is a smile, not closed eyes.
+        // An eye smile is a smile, not closed eyes: the happy face's eyes.
         Vmd smiling;
         smiling.bones = {{L"上半身", 0, zero, identity}};
         smiling.morphs = {{L"笑い", 0, 0}, {L"笑い", 15, 1}, {L"笑い", 45, 0}};
         const auto smiles = mmdFaces(read(smiling));
-        check(!smiles.empty() && std::all_of(smiles.begin(), smiles.end(), [](const FaceCue& c) { return c.face == "happy"; }),
-              "an eye smile makes the happy face alone");
+        check(!smiles.empty() && std::all_of(smiles.begin(), smiles.end(), [](const FaceCue& c) { return c.face == "happy" && c.part == "eyes"; }),
+              "an eye smile makes the happy face's eyes alone");
+
+        // Each morph moves its own part of the face, as on the MMD model, at the morph's own strength: a smirk (にやり) the
+        // smug face's mouth, the brows of a smile (にこり) and angry brows (怒り) the happy and anger faces' brows, a
+        // smiling mouth (ω) the happy face's mouth. A smirk held through a whole dance once put the game's whole smug
+        // face - cheeks pushed up, brows drawn in - on the dancer from start to end, as two crossing 100% blocks.
+        Vmd parts;
+        parts.bones = {{L"上半身", 0, zero, identity}, {L"上半身", 90, zero, identity}};
+        parts.morphs = {{L"にやり", 0, 1},
+                        {L"にこり", 0, 0}, {L"にこり", 30, .6f}, {L"にこり", 60, 0},
+                        {L"怒り", 0, 0}, {L"怒り", 30, 1}, {L"怒り", 60, 0},
+                        {L"ω", 0, 0}, {L"ω", 30, .5f}, {L"ω", 60, 0}};
+        const auto partCues = mmdFaces(read(parts));
+        const auto cuesOf = [&](const char* face, const char* part) {
+            std::vector<FaceCue> found;
+            for (const auto& cue : partCues)
+                if (cue.face == face && cue.part == part) found.push_back(cue);
+            return found;
+        };
+        const auto strongest = [](const std::vector<FaceCue>& found) {
+            float most = 0.f;
+            for (const auto& cue : found) most = (std::max)(most, cue.strength);
+            return most;
+        };
+        const auto smirk = cuesOf("smug", "mouth");
+        if (!smirk.empty())
+            std::printf("smirk held: %zu block, %.2f s for %.2f s at %.2f, fades %.2f / %.2f s\n", smirk.size(), smirk[0].start, smirk[0].length,
+                        smirk[0].strength, smirk[0].fadeIn, smirk[0].fadeOut);
+        check(smirk.size() == 1 && smirk[0].strength > .99f && smirk[0].start == 0.f && smirk[0].fadeIn == 0.f && smirk[0].fadeOut == 0.f &&
+              std::abs(smirk[0].length - 91.f / 30.f) < 1e-3f, "a smirk held through the dance is one block of the smug face's mouth");
+        check(cuesOf("smug", "").empty() && cuesOf("happy", "").empty() && cuesOf("anger", "").empty(), "no morph puts a whole expression on the face");
+        check(std::abs(strongest(cuesOf("happy", "brows")) - .6f) < .01f, "smiling brows are the happy face's brows, as strong as the morph");
+        check(strongest(cuesOf("anger", "brows")) > .99f, "angry brows are the anger face's brows, at the morph's full strength");
+        check(std::abs(strongest(cuesOf("happy", "mouth")) - .5f) < .01f, "a smiling mouth is the happy face's mouth");
+
+        // A morph held between a rise and a fall is one block held between its fades.
+        Vmd held;
+        held.bones = parts.bones;
+        held.morphs = {{L"まばたき", 0, 0}, {L"まばたき", 10, .7f}, {L"まばたき", 50, .7f}, {L"まばたき", 60, 0}};
+        const auto heldCues = mmdFaces(read(held));
+        check(heldCues.size() == 1 && std::abs(heldCues[0].strength - .7f) < 1e-3f && std::abs(heldCues[0].start) < 1e-3f &&
+              std::abs(heldCues[0].length - 2.f) < 1e-3f && std::abs(heldCues[0].fadeIn - 1.f / 3.f) < 1e-3f &&
+              std::abs(heldCues[0].fadeOut - 1.f / 3.f) < 1e-3f, "a morph held between a rise and a fall is one block");
     }
 
     // ---- The camera ----------------------------------------------------------------------------

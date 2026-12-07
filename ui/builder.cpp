@@ -1126,6 +1126,7 @@ void properties() {
                     if (ImGui::Selectable(name.c_str(), name == x.face)) {
                         s.remember();
                         x.face = name;
+                        if (name == "mouth open") x.part.clear();  // always the mouth
                         e.changed = true;
                     }
                 ImGui::EndCombo();
@@ -1133,6 +1134,21 @@ void properties() {
         }
         tip("One of the game's own expressions, as that character's face makes it. Mouth open moves the jaw and lips alone, so it "
             "goes with any other expression.");
+        if (x.face != "mouth open") {
+            const auto shown = [](const std::string& part) { return part.empty() ? std::string("whole face") : part; };
+            const auto id = e.lead("moving", 120.f);
+            if (ImGui::BeginCombo(id.c_str(), shown(x.part).c_str())) {
+                for (const auto& part : faceParts())
+                    if (ImGui::Selectable(shown(part).c_str(), part == x.part)) {
+                        s.remember();
+                        x.part = part;
+                        e.changed = true;
+                    }
+                ImGui::EndCombo();
+            }
+            tip("The whole face, or its brows, its eyes or its mouth alone, the rest of the face staying as the game has it. "
+                "An MMD morph's face moves the part the morph moves: a smirk the mouth, smiling brows the brows.");
+        }
         e.slider("Strength", x.strength, 0, 1, "%.2f");
         tip("How much of the expression shows at its fullest: 0 none, 1 all of it. Overlapping expressions add together.");
         e.check("Play its motion", x.play, "Plays the expression's own movement - its blinks and twitches - over and over. Off, the face holds the "
@@ -1511,8 +1527,11 @@ void timeline() {
             const float top = faceTop + thin * faceRow[i];
             bool clicked = false;
             ImGui::PushID(static_cast<int>(10000 + i));
-            char text[96];
-            std::snprintf(text, sizeof text, "%s %.0f%%", x.label.empty() ? x.face.c_str() : x.label.c_str(), x.strength * 100.f);
+            char text[128];
+            // "smug (mouth) 100%": a face kept to one part says which.
+            if (x.label.empty() && !x.part.empty())
+                std::snprintf(text, sizeof text, "%s (%s) %.0f%%", x.face.c_str(), x.part.c_str(), x.strength * 100.f);
+            else std::snprintf(text, sizeof text, "%s %.0f%%", x.label.empty() ? x.face.c_str() : x.label.c_str(), x.strength * 100.f);
             changed |= box(c, "face", top, thin, x.start, x.length, faceTone, text, chosen.kind == Kind::face && chosen.index == i, clicked, &x);
             ImGui::PopID();
             if (clicked) chosen = {Kind::face, i};

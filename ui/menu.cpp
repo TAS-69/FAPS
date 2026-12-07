@@ -1567,6 +1567,9 @@ void PollToggle() {
                         if (std::none_of(s.draft.clips.begin(), s.draft.clips.end(), [&](const Clip& c) { return c.motion == clip.motion; })) s.draft.clips.push_back(clip);
                     for (const auto& item : result.pack.sounds)
                         if (std::none_of(s.draft.sounds.begin(), s.draft.sounds.end(), [&](const Sound& c) { return c.file == item.file; })) s.draft.sounds.push_back(item);
+                    // An MMD file's faces and camera too: left out, saving the pack below dropped them again.
+                    s.draft.expressions.insert(s.draft.expressions.end(), result.addedExpressions.begin(), result.addedExpressions.end());
+                    s.draft.cameras.insert(s.draft.cameras.end(), result.addedCameras.begin(), result.addedCameras.end());
                     s.changed();
                 }
                 s.refresh();

@@ -40,6 +40,7 @@ Version covered: **F.A.P.S 1.0.0** on Crimson Desert 2.06.01 (Steam).
 | [Holds](Holds) | Every hold setting, the 32 body spots, who leads, Find holds |
 | [Expressions](Expressions) | The 18 faces, strength, fades and easing |
 | [MMD motions and cameras](MMD-Motions-and-Cameras) | VMD and VPD files, their faces, and MMD cameras directing the free camera |
+| [Skyrim animations](Skyrim-Animations) | Step by step: XP32's skeleton, where it goes, and importing SexLab, OStim and P+ packs |
 | [Actions](Actions) | Outfit and part changes on the timeline, and other mods' actions |
 | [The simulated skeleton](Simulated-Skeleton) | How holds, joint limits, gravity and the floor are solved |
 | [Settings](Settings) | The Settings window and Holds and bodies, every setting explained |
@@ -47,7 +48,7 @@ Version covered: **F.A.P.S 1.0.0** on Crimson Desert 2.06.01 (Steam).
 | [Settings files](Settings-Files) | `FAPS.ini`, `Settings.ini`, changing keys, every INI key |
 | [Importing animations](Importing-Animations) | Formats, rigs, rest poses, retargeting, contacts and tips |
 | [Packs and the library](Packs) | Folders, sharing packs, and the `pack.json` format |
-| [Other mods](Other-Mods) | Two Reasons and Instant Surgery (and their remakes), Hex Appeal, Dusk and Dawn - Witching Hour, Kliffhanger |
+| [Other mods](Other-Mods) | Two Reasons and Instant Surgery (and their remakes), Hex Appeal, Dusk and Dawn - Witching Hour |
 | [Versioning](Versioning) | Dev and release numbers |
 | [Building from source](Building-From-Source) | Building, tests and the tools in the repository |
 

@@ -1331,8 +1331,17 @@ std::shared_ptr<const FaceClip> importFaceClip(const std::string& name, const By
         }
         auto clip = std::make_shared<FaceClip>();
         clip->name = name;
+        // The furthest a face bone goes is about 4 cm (a shout's lips); a track moving one twice that is broken.
+        const auto broken = [](const std::vector<Key<3>>& moves) {
+            return std::any_of(moves.begin(), moves.end(), [](const Key<3>& key) {
+                const float reach = key.value[0] * key.value[0] + key.value[1] * key.value[1] + key.value[2] * key.value[2];
+                return !(reach <= .08f * .08f);
+            });
+        };
         for (std::size_t i = 0; i < rig.bones.size(); ++i)
-            if (face[i] && (!tracks[i].scale.empty() || !tracks[i].rotation.empty() || !tracks[i].translation.empty())) clip->bones.push_back(static_cast<int>(i));
+            if (face[i] && (!tracks[i].scale.empty() || !tracks[i].rotation.empty() || !tracks[i].translation.empty()) &&
+                !broken(tracks[i].translation))
+                clip->bones.push_back(static_cast<int>(i));
         if (clip->bones.empty()) throw std::runtime_error("This clip moves no face.");
         clip->frames = last + 1;
         clip->turns.resize(static_cast<std::size_t>(clip->frames) * clip->bones.size());
@@ -1353,6 +1362,138 @@ std::shared_ptr<const FaceClip> importFaceClip(const std::string& name, const By
         error = problem.what();
         return {};
     }
+}
+
+FaceArea faceAreaOf(const Rig& rig, int bone) {
+    if (bone < 0 || static_cast<std::size_t>(bone) >= rig.bones.size()) return FaceArea::other;
+    const auto& name = rig.bones[static_cast<std::size_t>(bone)].name;
+    const auto starts = [&](const char* prefix) { return name.rfind(prefix, 0) == 0; };
+    if (starts("B_Eyeside") || starts("B_Eyeball")) return FaceArea::eyes;
+    if (starts("B_Lip") || starts("B_Tooth") || starts("B_Tongue") || starts("B_Jaw")) return FaceArea::mouth;
+    if (starts("B_Ear")) return FaceArea::other;
+    // By place, not name: the rig names the middle of the lower lip and the chin B_Forehead_11_C to _17_C, and a smile's
+    // cheeks beside the nose B_Chin_00.
+    const int root = rig.find("B_face_com"), eye = rig.find("B_Eyeball_L"), lip = rig.find("B_Lip_00_L");
+    if (root < 0 || eye < 0 || lip < 0 || rig.bones[static_cast<std::size_t>(bone)].parent != root)
+        return starts("B_Chin") ? FaceArea::mouth : FaceArea::other;
+    const float height = rig.bones[static_cast<std::size_t>(bone)].rest[1];
+    const float eyes = rig.bones[static_cast<std::size_t>(eye)].rest[1], top = rig.bones[static_cast<std::size_t>(lip)].rest[1];
+    if (height < top + .25f * (eyes - top)) return FaceArea::mouth;
+    return height > eyes ? FaceArea::brows : FaceArea::other;
+}
+
+float faceShareOf(const Rig& rig, int bone, FaceArea part) {
+    if (part == FaceArea::other) return 1.f;
+    const auto area = faceAreaOf(rig, bone);
+    const int root = rig.find("B_face_com"), eye = rig.find("B_Eyeball_L"), lip = rig.find("B_Lip_00_L");
+    if (root < 0 || eye < 0 || lip < 0 || rig.bones[static_cast<std::size_t>(bone)].parent != root) return area == part ? 1.f : 0.f;
+    // Heights in the face: the mouth's line (see faceAreaOf), the lowest lid, the eyes' middle and the lids' crease.
+    const float eyes = rig.bones[static_cast<std::size_t>(eye)].rest[1], top = rig.bones[static_cast<std::size_t>(lip)].rest[1];
+    const float line = top + .25f * (eyes - top);
+    float lid = eyes;
+    for (const auto& b : rig.bones)
+        if (b.parent == root && b.name.rfind("B_Eyeside", 0) == 0) lid = (std::min)(lid, b.rest[1]);
+    if (!(lid > line)) return area == part ? 1.f : 0.f;
+    const float crease = eyes + (eyes - lid), from = eyes + .5f * (crease - eyes);
+    const float height = rig.bones[static_cast<std::size_t>(bone)].rest[1];
+    if (area == part) return 1.f;
+    switch (part) {
+    case FaceArea::mouth: return area == FaceArea::other ? std::clamp((lid - height) / (lid - line), 0.f, 1.f) : 0.f;
+    case FaceArea::eyes: return area == FaceArea::other && height < lid ? std::clamp((height - line) / (lid - line), 0.f, 1.f) : 0.f;
+    case FaceArea::brows: return area == FaceArea::eyes ? std::clamp((height - from) / (crease - from), 0.f, 1.f) : 0.f;
+    default: return 0.f;
+    }
+}
+
+Vec3 faceSizeOf(const std::vector<Vec3>& rest, const std::vector<Vec3>& drawn) {
+    Vec3 size{1.f, 1.f, 1.f};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        std::vector<float> ratios;
+        for (std::size_t b = 0; b < rest.size() && b < drawn.size(); ++b)
+            if (std::abs(rest[b][axis]) > .04f && std::isfinite(drawn[b][axis])) ratios.push_back(drawn[b][axis] / rest[b][axis]);
+        if (ratios.size() < 8) continue;
+        std::nth_element(ratios.begin(), ratios.begin() + static_cast<std::ptrdiff_t>(ratios.size() / 2), ratios.end());
+        const float middle = ratios[ratios.size() / 2];
+        if (std::isfinite(middle) && std::abs(middle - 1.f) > .015f) size[axis] = std::clamp(middle, .7f, 1.3f);
+    }
+    return size;
+}
+
+FaceHead readFaceHead(const std::string& name, const std::vector<unsigned char>& bytes, const Rig& rig) {
+    FaceHead head;
+    head.name = name;
+    head.place.resize(rig.bones.size());
+    head.turn.resize(rig.bones.size());
+    head.known.assign(rig.bones.size(), false);
+    for (std::size_t b = 0; b < rig.bones.size(); ++b) {
+        head.place[b] = rig.bones[b].rest;
+        head.turn[b] = rig.bones[b].bind;
+    }
+    // "PAR " and a count at 0x10; from 0x14, records of 196 bytes: the bone's 32-bit id (its 24-bit hash above the low
+    // byte), then 48 floats, the local turn at 35-38 and the local place at 39-41.
+    constexpr std::size_t header = 0x14, record = 196;
+    if (bytes.size() < header || std::memcmp(bytes.data(), "PAR ", 4) != 0) return head;
+    std::uint32_t count = 0;
+    std::memcpy(&count, bytes.data() + 0x10, 4);
+    const int root = rig.find("B_face_com");
+    if (root < 0 || count > (bytes.size() - header) / record) return head;
+    for (std::uint32_t k = 0; k < count; ++k) {
+        const auto* r = bytes.data() + header + std::size_t(k) * record;
+        std::uint32_t id = 0;
+        std::memcpy(&id, r, 4);
+        const auto found = rig.byHash.find(id >> 8);
+        if (found == rig.byHash.end() || rig.bones[found->second].parent != root) continue;
+        // A record is kept against the bone's second parent: only those kept against the face's root (all but the
+        // tongue and the neck's front) are places in the face. A skeleton that does not say: within a few centimetres.
+        const auto& bone = rig.bones[found->second];
+        if (bone.second >= 0 && bone.second != root) continue;
+        float f[48];
+        std::memcpy(f, r + 4, sizeof f);
+        const auto b = found->second;
+        const Vec3 place{f[39], f[40], f[41]};
+        Quat turn{f[35], f[36], f[37], f[38]};
+        const auto& rest = bone.rest;
+        const float off = std::sqrt((place[0] - rest[0]) * (place[0] - rest[0]) + (place[1] - rest[1]) * (place[1] - rest[1]) +
+                                    (place[2] - rest[2]) * (place[2] - rest[2]));
+        const float length = std::sqrt(turn[0] * turn[0] + turn[1] * turn[1] + turn[2] * turn[2] + turn[3] * turn[3]);
+        // A head reshapes a face by centimetres (an ogre's by up to six from its skeleton's).
+        if (!(off < (bone.second >= 0 ? .15f : .03f)) || !(std::abs(length - 1.f) < .01f)) continue;
+        for (auto& c : turn) c /= length;
+        head.place[b] = place;
+        head.turn[b] = turn;
+        head.known[b] = true;
+    }
+    return head;
+}
+
+int matchFaceHead(const std::vector<FaceHead>& heads, const Rig& rig, const std::vector<Vec3>& drawn, float* distance) {
+    const int root = rig.find("B_face_com");
+    const auto middle = [&](const auto& placeOf) {
+        std::vector<float> d;
+        for (std::size_t b = 0; b < rig.bones.size() && b < drawn.size(); ++b) {
+            if (rig.bones[b].parent != root || !std::isfinite(drawn[b][0])) continue;
+            const auto& p = placeOf(b);
+            d.push_back(std::sqrt((drawn[b][0] - p[0]) * (drawn[b][0] - p[0]) + (drawn[b][1] - p[1]) * (drawn[b][1] - p[1]) +
+                                  (drawn[b][2] - p[2]) * (drawn[b][2] - p[2])));
+        }
+        if (d.size() < 16) return std::numeric_limits<float>::infinity();
+        std::nth_element(d.begin(), d.begin() + static_cast<std::ptrdiff_t>(d.size() / 2), d.end());
+        return d[d.size() / 2];
+    };
+    if (root < 0) return -1;
+    int best = -1;
+    float nearest = middle([&](std::size_t b) { return rig.bones[b].rest; });
+    for (std::size_t h = 0; h < heads.size(); ++h) {
+        if (heads[h].place.size() != rig.bones.size()) continue;
+        const float d = middle([&](std::size_t b) { return heads[h].place[b]; });
+        if (d < nearest) nearest = d, best = static_cast<int>(h);
+    }
+    if (distance) *distance = nearest;
+    return best;
+}
+
+FaceArea faceAreaNamed(const std::string& part) {
+    return part == "brows" ? FaceArea::brows : part == "eyes" ? FaceArea::eyes : part == "mouth" ? FaceArea::mouth : FaceArea::other;
 }
 
 // ---- Cache -----------------------------------------------------------------------------

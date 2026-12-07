@@ -11,6 +11,13 @@ The full guide, with simple and advanced pages for every feature and the SDK, is
 
 Questions, help and pack sharing also happen on the [url=https://discord.gg/fAFPPEDgpQ][b][color=#FFCD5C]Mostly Stable HQ Discord[/color][/b][/url]: [b]#faps-support[/b] for help, [b]#faps-bug-reports[/b] for bugs and [b]#faps-packs[/b] to share what you make. The Posts and Bugs tabs here work too.
 
+[size=4][color=#F75C7C][b]Fixed in 1.0.3[/b][/color][/size]
+[list]
+[*][b]Faces that fit[/b] - expressions no longer swell faces. Each one now goes on over the face of the head the character actually wears, so Damiane keeps her own face while she smiles, blinks and sings along. Checked on Damiane, Kliff, a female soldier, a witch, a few townsfolk and one rather patient ogre.[/*]
+[*][b]MMD faces[/b] - a smirk, smiling brows or an eye smile now moves only its own part of the face, as it does in MMD, instead of the game's whole smug or happy face for the entire song. Dances imported with 1.0.2 keep their old faces until imported again.[/*]
+[*][b]Blinks and lip sync[/b] - a blink held shut no longer squeezes the whole face, and a smile's cheeks now give way when the mouth opens.[/*]
+[*][b]Studio[/b] - [b]+ Animation[/b] keeps an MMD file's faces and camera, and a face block can keep to the brows, the eyes or the mouth.[/*]
+[/list]
 [size=4][color=#F75C7C][b]New in 1.0.2[/b][/color][/size]
 [list]
 [*][b]Skyrim animations[/b] - Skyrim Special Edition HKX clips, and whole SexLab, OStim and SexLab P+ scenes from the packs you already have: each actor a character, each stage looping until you press Next.[/*]
@@ -31,7 +38,7 @@ Questions, help and pack sharing also happen on the [url=https://discord.gg/fAFP
 [*][b]Studio[/b] - a timeline with a lane for every character: animations, the game's own clips, sounds, actions, expressions, sections, holds, camera shots, carried objects and screen effects. Drag, trim and scrub, with undo and autosave. Resizable, and it scales to any display.[/*]
 [*][b]Sections and triggers[/b] - stages that play once, loop until a button is pressed, or hold until it is, with speed curves and your own button wording.[/*]
 [*][b]Holds[/b] - 32 spots on every body, joint limits, gravity and the holder leading. In testing, held parts stayed within a millimetre or two. [b]Find holds[/b] finds the ones your animations already have.[/*]
-[*][b]Expressions[/b] - 18 of the game's own faces, with strength, fades and easing.[/*]
+[*][b]Expressions[/b] - 18 of the game's own faces, with strength, fades and easing, on the whole face or kept to the brows, eyes or mouth.[/*]
 [*][b]Free camera[/b] - fly around the scene while it plays, and the player is held still so nobody wanders off mid-dance.[/*]
 [*][b]Out of the way[/b] - while a scene plays, every window but Play and Pause fades, and comes back when the mouse moves over it.[/*]
 [*][b]Every setting in game[/b] - a switch or slider for everything, each group with a Defaults button. Your settings survive updates.[/*]

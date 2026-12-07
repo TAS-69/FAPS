@@ -225,6 +225,9 @@ struct Expression {
     enum class Ease { linear, smooth, easeIn, easeOut, sharp };
     int role = 0;
     std::string face = "happy";  // an expression's name (see faceNames), or "mouth open"
+    // The part of the face it moves: empty for the whole face, or "brows", "eyes" or "mouth" alone (see faceParts), as
+    // an MMD morph moves only its own part. The rest of the face stays the game's. The mouth open is always the mouth.
+    std::string part;
     float start = 0.f, length = 2.f;
     float strength = 1.f;
     float fadeIn = .4f, fadeOut = .4f;  // seconds
@@ -237,6 +240,8 @@ struct Expression {
 };
 // The expressions the game's faces have, for the Studio's list.
 const std::vector<std::string>& faceNames();
+// The parts of the face an expression can keep to, after the whole face (""): "brows", "eyes", "mouth".
+const std::vector<std::string>& faceParts();
 const char* easeName(Expression::Ease ease);
 // A share 0 to 1 along a fade, eased.
 float ease(Expression::Ease how, float share);

@@ -70,6 +70,15 @@ Rig readRig(std::string path, const Bytes& bytes) {
         rig.bones.push_back(std::move(bone));
         at += 305 + length;
     }
+    // After the records (which start a byte before `at` counts from), when the header's flags have 0x10: each bone's
+    // second parent, the bone its skeleton variations keep its places against.
+    const auto flags = number<std::uint32_t>(bytes, 0x10);
+    const auto table = at - 1;
+    if ((flags & 0x10) && table + std::size_t(count) * 4 <= bytes.size())
+        for (unsigned i = 0; i < count; ++i) {
+            const auto second = number<std::int32_t>(bytes, table + std::size_t(i) * 4);
+            if (second >= -1 && second < static_cast<int>(count)) rig.bones[i].second = second;
+        }
     return rig;
 }
 

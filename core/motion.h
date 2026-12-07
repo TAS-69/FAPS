@@ -34,9 +34,10 @@ struct Motion {
 };
 
 // A face a file asks for over a while, as a block on the Studio's face lane: one of the expression faces ("mouth open",
-// "happy"...), seconds from the motion's start.
+// "happy"...), seconds from the motion's start. `part` keeps it to the brows, the eyes or the mouth (see faceParts);
+// empty, the whole face.
 struct FaceCue {
-    std::string face;
+    std::string face, part;
     float start = 0.f, length = 0.f, strength = 1.f, fadeIn = 0.f, fadeOut = 0.f;
 };
 
@@ -79,7 +80,52 @@ struct FaceClip {
     float strengthAt(unsigned frame) const;
 };
 // The face bones of a clip made for `rig` (all below its face's root bone). Null with a reason when it cannot be read.
+// A bone the clip throws further than any face reaches is left out: a few of the game's clips carry a broken track (the
+// men's blink sends the ears 1.7 m off, Damiane's happy face the front of her neck 16 cm).
 std::shared_ptr<const FaceClip> importFaceClip(const std::string& name, const Bytes& bytes, const Rig& rig, std::string& error);
+
+// The part of the face a face bone of `rig` belongs to. The eyes are the lids and eyeballs; the mouth the lips, teeth,
+// tongue and jaw, and the face below a line a quarter of the way from the top of the upper lip up to the eyes (the skin
+// of the lower lip, chin and jaw, whatever the rig calls it); the brows every other bone above the middle of the eyes.
+// The cheeks and nose between are none of them: only a whole face moves them.
+enum class FaceArea { other, brows, eyes, mouth };
+FaceArea faceAreaOf(const Rig& rig, int bone);
+// How much of an expression kept to `part` a face bone of `rig` takes, 0 to 1: all of it in its own part, and a share
+// fading out across the skin the part borders, so the part meets the still face without a step. Cut off at its edge, a
+// smirk's lower face rose against still cheeks and left a lump between the mouth and the ear. The mouth's share fades
+// out across the cheeks up to the lowest lid, the eyes' share down across them the other way (the two add up to all of
+// it there), and the brows' share reaches down over the eyes' bones from halfway up the eyes to the lids' crease (the
+// eyes' middle as far above it as the lowest lid is below), leaving the lids themselves to the eyes. `other` is the
+// whole face: 1 everywhere.
+float faceShareOf(const Rig& rig, int bone, FaceArea part);
+// A face block's part ("brows", "eyes", "mouth") as an area; `other` for the whole face.
+FaceArea faceAreaNamed(const std::string& part);
+
+// The size the game draws a face at against its skeleton's rest, by axis of the face's root: from where its face bones
+// sit at rest and where they are drawn, the middle of the drawn-to-rest ratios of the bones well off the root on that
+// axis (an expression moves a few bones far; the middle keeps clear of them). The game draws some faces smaller or
+// larger than their skeleton - Damiane's about 9% off, every face bone that much nearer its root - so an expression's
+// shape has to be put on at that size: at the skeleton's, her face grew wherever an expression went on. 1 within 1.5%
+// (faces drawn at their skeleton's size, give or take the expression on them), never beyond 0.7 to 1.3.
+Vec3 faceSizeOf(const std::vector<Vec3>& rest, const std::vector<Vec3>& drawn);
+
+// A head's own face: where its face bones sit at rest, and how they turn, from the head's skeleton variation (.pabc,
+// under character/binary/skeletonvariation/.../head/head/). Every head the game puts on a skeleton has its face bones in
+// places of its own - Damiane's up to 13 mm from the shared skeleton's, her face narrower and smaller - and the game's
+// expressions move a face from there. Bones the variation leaves out, or keys against another bone than their parent (the
+// tongue, the neck), keep the skeleton's rest: `known` is false for them.
+struct FaceHead {
+    std::string name;
+    std::vector<Vec3> place;  // by rig bone
+    std::vector<Quat> turn;   // by rig bone
+    std::vector<bool> known;  // by rig bone: the variation places it
+};
+// The face of the head whose variation `bytes` is, for `rig`; no known bone when it is none.
+FaceHead readFaceHead(const std::string& name, const std::vector<unsigned char>& bytes, const Rig& rig);
+// Which of `heads` a drawn face wears (`drawn` by rig bone; a bone's place is not finite where it was not drawn): the
+// one nearest it over the face bones, by the middle of their distances, which the few bones an expression moves far do
+// not sway. -1 when no head is nearer than the skeleton's own rest. `distance` gets the middle distance of the one taken.
+int matchFaceHead(const std::vector<FaceHead>& heads, const Rig& rig, const std::vector<Vec3>& drawn, float* distance = nullptr);
 
 // A compact cache, so a library opens at once and packs carry ready motion.
 bool writeMotion(const std::filesystem::path& path, const Motion& motion);

@@ -96,7 +96,8 @@ between them. A single animation can be up to 30 minutes long.
 
 ## Skyrim animations
 
-F.A.P.S reads Skyrim Special Edition's animation files itself, with no converter in between.
+F.A.P.S reads Skyrim Special Edition's animation files itself, with no converter in between. For the step-by-step
+setup (getting XP32's skeleton, where it goes, what to import) see [Skyrim animations](Skyrim-Animations).
 
 - **A clip** (`.hkx`): import it like any other animation. Spline-compressed and uncompressed clips both read, fingers
   included, and the clip is fitted to each Crimson Desert body as any animation is.
@@ -127,7 +128,9 @@ animations made for people. Packs' deep folders are fine, past Windows' old 260-
 **Skyrim's skeleton.** Skyrim's clips name no bones; they drive Skyrim's skeleton in order. F.A.P.S takes the skeleton from
 `meshes\actors\character\character assets\skeleton.hkx`: the one beside the clip when the clip lies in such a folder, or
 else Skyrim Special Edition's own. SexLab and OStim packs are made for XP32 Maximum Skeleton, so have it installed in
-Skyrim. Without Skyrim on the computer, keep the skeleton in the pack's folder at that path.
+Skyrim. Plain Skyrim keeps its skeleton inside its archives, which F.A.P.S does not read, and Mod Organizer keeps XP32
+out of `Data`; then, or without Skyrim on the computer, keep the skeleton with your packs: see
+[Skyrim animations](Skyrim-Animations#step-1-put-the-skeleton-where-faps-finds-it).
 
 **Skyrim LE** files (32-bit) are refused: convert them for Special Edition first, as Skyrim mod tools do.
 
@@ -147,7 +150,7 @@ The window says why. The common ones:
 | "An animation is longer than 30 minutes or has invalid times." | Trim it, or split it into several takes |
 | "No humanoid skeleton was found. Export the deform bones with recognisable names." | The joint names are not recognised: export the deform bones, named in a common convention (Mixamo or Unity names work well) |
 | "This VMD moves a camera, not a body..." / "This VMD only has face keys..." / "The file has no keys for a humanoid's bones." | See [MMD motions and cameras](MMD-Motions-and-Cameras#when-an-import-fails) |
-| "Skyrim's skeleton was not found..." | Install Skyrim Special Edition (with XP32 Maximum Skeleton), or put `skeleton.hkx` in the pack at `meshes\actors\character\character assets` |
+| "Skyrim's skeleton was not found..." | Put XPMSSE's `skeleton.hkx` where F.A.P.S finds it: see [Skyrim animations](Skyrim-Animations#step-1-put-the-skeleton-where-faps-finds-it) |
 | "This Havok file has 32-bit pointers, as Skyrim LE's do..." | A Skyrim LE file: convert it for Special Edition |
 | "This is a behaviour file, not an animation." / "This is a skeleton, not an animation." | Pick the clip itself (under `animations`) |
 | "The animation turns its bones in a compressed form F.A.P.S does not read yet..." | A rare compression; please report the file |

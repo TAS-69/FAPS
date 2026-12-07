@@ -65,6 +65,9 @@ Vec3 storeVec(FXMVECTOR q) {
 
 struct Performer {
     Cast cast;
+    // Whose own face clips the character has (Damiane's and Kliff's), or empty for their family's; and for which actor.
+    std::string ownFaces;
+    std::uintptr_t ownFacesOf = 0;
     std::shared_ptr<const Binding> binding;
     std::unique_ptr<Fit> fit;
     int measureIn = 0;
@@ -2117,6 +2120,8 @@ void blend(Fit::Output& out, const Fit::Output& from, float share) {
 // The face expressions put on a performer at a moment: every active expression's face changes, scaled by its strength
 // through its fades, added together. Empty when none shows.
 std::vector<BodyPose::FaceMove> faceOf(const Scene& s, const Performer& p, int role, double time);
+// Whose own face clips the character with game key `key` has ("damian", "kliff"), or empty for their family's.
+std::string ownFaceClips(std::uint32_t key);
 
 void pose(Scene& s, float passed) {
     for (auto& p : s.people) ready(p);
@@ -2214,6 +2219,13 @@ void pose(Scene& s, float passed) {
         body->fit = std::move(out);
         attachObjects(s, p, static_cast<int>(&p - s.people.data()), s.timeline.time(), body->fit, &body->objectBones, &body->pinObjects);
         body->weight = p.sample.weight;
+        if (p.ownFacesOf != p.cast.actor) {
+            // Who they are, once the game says: until then the family's faces.
+            if (const auto key = characterKey(p.cast.actor)) {
+                p.ownFacesOf = p.cast.actor;
+                p.ownFaces = ownFaceClips(key);
+            } else p.ownFaces.clear();
+        }
         body->face = faceOf(s, p, static_cast<int>(&p - s.people.data()), s.timeline.time());
         if (s.pack->ending == Pack::Ending::stay && p.cast.actor != playerActor()) body->placeWeight = 1.f;
         setPose(p.cast.actor, std::move(body));
@@ -2542,30 +2554,52 @@ archive::Index gameClips;
 archive::Index faceClips;  // the faces' expressions and actions
 
 // ---- Faces ------------------------------------------------------------------------------------------------------
-// An expression as a skeleton's face has it: its clip, the moment it holds when it is not played, and which face bones
-// it moves (the mouth alone, for the mouth open).
+// An expression as a skeleton's face has it: its clip, the moment it holds when it is not played, which face bones it
+// moves (the mouth alone, for the mouth open), the part of the face each is in, and how much of it each takes when the
+// expression keeps to one part.
 struct FaceSource {
     std::shared_ptr<const FaceClip> clip;
     unsigned hold = 0;
     std::vector<bool> use;
-    std::vector<bool> mouth;  // the bones of the mouth: jaw, lips, chin, teeth and tongue
+    std::vector<FaceArea> area;  // brows, eyes, mouth (jaw, lips, chin, teeth and tongue), or the cheeks and nose between
+    std::vector<std::array<float, 4>> share;  // by FaceArea: the bone's share of a face kept to that part (see faceShareOf)
+    // The bones the clip moves at all, at any of its frames. The game's clips key many bones they leave at rest - its
+    // eyes-closed clip keys Damiane's nose, cheeks and lips beside her lids - and taking those to the skeleton's rest
+    // undid the face the game draws for her there: a held blink pinched her nose and squashed her cheeks.
+    std::vector<bool> moved;
+    void describe(const Rig& rig) {
+        const auto count = clip->bones.size();
+        area.resize(count);
+        share.resize(count);
+        moved.assign(count, false);
+        for (std::size_t b = 0; b < count; ++b) {
+            area[b] = faceAreaOf(rig, clip->bones[b]);
+            for (std::size_t part = 0; part < 4; ++part) share[b][part] = faceShareOf(rig, clip->bones[b], static_cast<FaceArea>(part));
+            for (unsigned frame = 0; frame < clip->frames && !moved[b]; ++frame) {
+                const auto& t = clip->turns[frame * count + b];
+                const auto& m = clip->shifts[frame * count + b];
+                const auto& s = clip->scales[frame * count + b];
+                // A third of a millimetre, a degree, or a hundredth of its size.
+                moved[b] = m[0] * m[0] + m[1] * m[1] + m[2] * m[2] > .0003f * .0003f || std::abs(t[3]) < .99996f ||
+                           std::abs(s[0] - 1.f) + std::abs(s[1] - 1.f) + std::abs(s[2] - 1.f) > .01f;
+            }
+        }
+    }
 };
 std::mutex faceLock;
-std::map<std::string, std::shared_ptr<const FaceSource>> faceCache;  // by skeleton and expression; null when there is none
+// By skeleton, whose own faces and expression; null when there is none.
+std::map<std::string, std::shared_ptr<const FaceSource>> faceCache;
 
-// The mouth's part of the face: the lips, teeth, tongue and jaw by name, and every bone of the face below a line a
-// quarter of the way from the top of the upper lip up to the eyes - the skin of the lower lip, chin and jaw, whatever
-// the rig calls it (its lower lip's middle and chin are named B_Forehead_11_C to _17_C). By place, not name, so a smile's
-// cheeks, named B_Chin_00 but beside the nose, stay the smile's while the mouth opens.
-bool mouthBone(const Rig& rig, int bone) {
-    const auto& name = rig.bones[static_cast<std::size_t>(bone)].name;
-    if (name.rfind("B_Lip", 0) == 0 || name.rfind("B_Tooth", 0) == 0 || name.rfind("B_Tongue", 0) == 0 || name.rfind("B_Jaw", 0) == 0)
-        return true;
-    const int root = rig.find("B_face_com"), eye = rig.find("B_Eyeball_L"), lip = rig.find("B_Lip_00_L");
-    if (root < 0 || eye < 0 || lip < 0 || rig.bones[static_cast<std::size_t>(bone)].parent != root) return name.rfind("B_Chin", 0) == 0;
-    const float top = rig.bones[static_cast<std::size_t>(lip)].rest[1];
-    const float line = top + .25f * (rig.bones[static_cast<std::size_t>(eye)].rest[1] - top);
-    return rig.bones[static_cast<std::size_t>(bone)].rest[1] < line;
+// Whose own face clips a character has, by their key. The game makes Damiane's and Kliff's expressions for their own
+// faces (f_cd_phw_emo_smug_00_0001_damian, ..._kliff), and they move about half as far as the ones everyone else of
+// their family shares: worn by Damiane, the shared smug face pushes her cheeks up and draws her brows in twice as far as
+// her own does.
+std::string ownFaceClips(std::uint32_t key) {
+    switch (key) {
+    case 1: return "kliff";
+    case 4: return "damian";
+    default: return {};
+    }
 }
 
 // A face clip's change at a frame, as FaceClip::strengthAt measures it, leaving out the bones marked.
@@ -2635,16 +2669,19 @@ std::shared_ptr<FaceSource> spokenMouth(const Rig& rig, const std::string& folde
     auto made = std::make_shared<FaceSource>();
     made->clip = best;
     made->hold = bestFrame;
-    made->mouth.assign(best->bones.size(), false);
-    for (std::size_t b = 0; b < best->bones.size(); ++b) made->mouth[b] = mouthBone(rig, best->bones[b]);
-    made->use = made->mouth;
+    made->describe(rig);
+    made->use.resize(best->bones.size());
+    for (std::size_t b = 0; b < best->bones.size(); ++b) made->use[b] = made->area[b] == FaceArea::mouth;
     LOG("[face] \"mouth open\" for %s: a spoken line's \"ah\" (%zu lines looked at), frame %u, lips apart %.2f of the mouth's width",
         rig.path.c_str(), lines.size(), bestFrame, bestOpen);
     return made;
 }
 
-std::shared_ptr<const FaceSource> faceSource(const Rig& rig, const std::string& face) {
-    const auto key = rig.path + "|" + face;
+// `own`: whose own clips to take when the game has them (see ownFaceClips), or empty for the family's.
+std::shared_ptr<const FaceSource> faceSource(const Rig& rig, const std::string& face, const std::string& own) {
+    // The mouth open is the family's own "ah", whoever says it.
+    const auto whose = face == "mouth open" ? std::string() : own;
+    const auto key = rig.path + "|" + whose + "|" + face;
     {
         std::lock_guard guard(faceLock);
         if (const auto found = faceCache.find(key); found != faceCache.end()) return found->second;
@@ -2667,12 +2704,16 @@ std::shared_ptr<const FaceSource> faceSource(const Rig& rig, const std::string& 
                 return spoken;
             }
         }
-        const auto path = mouth ? action("attack", 2) : face == "pain" ? action("dam", 3) : face == "shout" ? action("attack", 3)
-                        : face == "eyes closed" ? emotion("closeeye") : face == "get hit" ? emotion("get_hit") : emotion(face);
+        auto path = mouth ? action("attack", 2) : face == "pain" ? action("dam", 3) : face == "shout" ? action("attack", 3)
+                  : face == "eyes closed" ? emotion("closeeye") : face == "get hit" ? emotion("get_hit") : emotion(face);
         Bytes bytes;
         {
             std::lock_guard guard(rigLock);
-            if (const auto found = faceClips.find(path); found != faceClips.end()) {
+            // The character's own copy of the clip when the game has one, else the family's.
+            auto found = whose.empty() ? faceClips.end() : faceClips.find(path.substr(0, path.size() - 4) + "_" + whose + ".paa");
+            if (found == faceClips.end()) found = faceClips.find(path);
+            if (found != faceClips.end()) {
+                path = found->first;
                 try { bytes = archive::read(found->second); } catch (...) { }
             }
         }
@@ -2681,13 +2722,12 @@ std::shared_ptr<const FaceSource> faceSource(const Rig& rig, const std::string& 
             made = std::make_shared<FaceSource>();
             made->clip = clip;
             made->use.assign(clip->bones.size(), true);
-            made->mouth.assign(clip->bones.size(), false);
-            for (std::size_t b = 0; b < clip->bones.size(); ++b) made->mouth[b] = mouthBone(rig, clip->bones[b]);
+            made->describe(rig);
             if (mouth) {
                 // The mouth alone: jaw, lips, chin, teeth and tongue; and its widest moment, by the lower teeth.
                 int teeth = -1;
                 for (std::size_t b = 0; b < clip->bones.size(); ++b) {
-                    made->use[b] = made->mouth[b];
+                    made->use[b] = made->area[b] == FaceArea::mouth;
                     if (rig.bones[static_cast<std::size_t>(clip->bones[b])].name == "B_Toothdown_C") teeth = static_cast<int>(b);
                 }
                 float widest = -1.f;
@@ -2732,6 +2772,7 @@ std::vector<BodyPose::FaceMove> faceOf(const Scene& s, const Performer& p, int r
         const Expression* expression;
         float weight;
         std::shared_ptr<const FaceSource> source;
+        FaceArea part;  // the part of the face it keeps to; `other` for the whole face
     };
     std::vector<On> on;
     float mouth = 0.f;
@@ -2739,23 +2780,33 @@ std::vector<BodyPose::FaceMove> faceOf(const Scene& s, const Performer& p, int r
         if (e.role != role) continue;
         const float weight = e.weightAt(static_cast<float>(time));
         if (weight <= 1e-3f) continue;
-        auto source = faceSource(*p.binding->rig, e.face);
+        auto source = faceSource(*p.binding->rig, e.face, p.ownFaces);
         if (!source || !source->clip || source->clip->frames == 0) continue;
-        if (e.face == "mouth open") mouth += weight;
-        on.push_back({&e, weight, std::move(source)});
+        const bool open = e.face == "mouth open";  // always the mouth, whatever part it names
+        if (open) mouth += weight;
+        on.push_back({&e, weight, std::move(source), open ? FaceArea::other : faceAreaNamed(e.part)});
     }
     mouth = (std::min)(mouth, 1.f);
+    // How much of a face a bone takes: all of it for a whole face; for a face kept to one part, all of it in that part
+    // and a share fading out across the skin around it, so the rest of the face stays the game's without a step between.
+    const auto shareOf = [](const On& face, std::size_t b) {
+        return face.part == FaceArea::other ? 1.f : face.source->share[b][static_cast<std::size_t>(face.part)];
+    };
+    const auto keeps = [&](const On& face, std::size_t b) { return face.source->use[b] && face.source->moved[b] && shareOf(face, b) > 0.f; };
     // Faces that move the same bone blend as whole shapes, never past the full move of any one of them: an open mouth on
     // a smile opens the jaw and parts the lips by shares of each, so no lip takes both moves at once, and eyes closed on
-    // a smile close as far as either closes them. As far as the mouth is open, its bones are the open mouth's alone.
+    // a smile close as far as either closes them. As far as the mouth is open, its bones are the open mouth's alone, and
+    // the cheeks around it give way as far as they share the mouth's moves: held by a smile while the mouth below them
+    // opened, they rose against it.
+    const auto mouthShare = static_cast<std::size_t>(FaceArea::mouth);
     const auto weightOn = [&](const On& face, std::size_t b) {
-        const bool other = face.expression->face != "mouth open";
-        return other && face.source->mouth[b] ? face.weight * (1.f - mouth) : face.weight;
+        const float yields = face.expression->face == "mouth open" ? 0.f : face.source->share[b][mouthShare];
+        return face.weight * shareOf(face, b) * (1.f - mouth * yields);
     };
     std::map<int, float> total;  // rig bone -> the weight of every face on it
     for (const auto& face : on)
         for (std::size_t b = 0; b < face.source->clip->bones.size(); ++b)
-            if (face.source->use[b]) total[face.source->clip->bones[b]] += weightOn(face, b);
+            if (keeps(face, b)) total[face.source->clip->bones[b]] += weightOn(face, b);
     const float strength = (std::max)(0.f, simSettings().faceStrength);
     // Each bone's shape: the faces' changes averaged by their weights, and how far towards it the face goes.
     struct Shape {
@@ -2774,7 +2825,7 @@ std::vector<BodyPose::FaceMove> faceOf(const Scene& s, const Performer& p, int r
         const float between = frame - static_cast<float>(first);
         const auto count = clip.bones.size();
         for (std::size_t b = 0; b < count; ++b) {
-            if (!face.source->use[b]) continue;
+            if (!keeps(face, b)) continue;
             const float sum = total[clip.bones[b]];
             const float weight = weightOn(face, b) / (std::max)(1.f, sum);
             if (weight <= 1e-4f) continue;
@@ -2800,37 +2851,65 @@ std::vector<BodyPose::FaceMove> faceOf(const Scene& s, const Performer& p, int r
     return moves;
 }
 
+constexpr std::string_view playedMotions = "character/motion/1_pc/";
+
+// Of the faces' clips only their expressions, actions and spoken English lines (a few of which are kept, for the mouth's
+// natural shapes).
+bool faceClipFile(std::string_view path) {
+    return path.size() > 4 && path.substr(path.size() - 4) == ".paa" && path.substr(0, playedMotions.size()) == playedMotions &&
+           (path.find("/99_facial/99_emotion/") != path.npos || path.find("/99_facial/00_action/") != path.npos ||
+            path.find("/99_autofacial/english(us)/") != path.npos);
+}
+
+// Takes the faces' clips out of `index`: every expression and action, and twelve spoken lines a family.
+archive::Index takeFaceClips(archive::Index& index) {
+    archive::Index faces;
+    std::map<std::string, std::vector<std::pair<std::string, archive::Entry>>> spoken;  // by family folder
+    for (auto it = index.begin(); it != index.end();) {
+        const auto speech = it->first.find("/99_autofacial/");
+        if (speech != it->first.npos) spoken[it->first.substr(0, speech)].emplace_back(it->first, it->second);
+        else if (it->first.find("/99_facial/") != it->first.npos) faces.emplace(it->first, it->second);
+        else {
+            ++it;
+            continue;
+        }
+        it = index.erase(it);
+    }
+    // Twelve spoken lines a family, spread over them all, are plenty to find each mouth shape in.
+    for (auto& [family, lines] : spoken) {
+        std::sort(lines.begin(), lines.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        const auto count = (std::min)(lines.size(), std::size_t{12});
+        for (std::size_t i = 0; i < count; ++i) faces.emplace(lines[i * lines.size() / count]);
+    }
+    return faces;
+}
+
 void readRigs(std::filesystem::path root) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     try {
         unsigned unreadable = 0;
-        constexpr std::string_view models = "character/model/1_pc/", motions = "character/motion/1_pc/";
-        auto index = archive::scan(root, {".pab", ".paa"}, [&](std::string_view path) {
+        constexpr std::string_view models = "character/model/1_pc/";
+        constexpr std::string_view variations = "character/binary/skeletonvariation/1_pc/";
+        const auto headFile = [&](std::string_view path) {
+            return path.size() > 5 && path.substr(path.size() - 5) == ".pabc" && path.substr(0, variations.size()) == variations &&
+                   path.find("/head/head/") != path.npos;
+        };
+        auto index = archive::scan(root, {".pab", ".paa", ".pabc"}, [&](std::string_view path) {
             const auto type = path.size() > 4 ? path.substr(path.size() - 4) : std::string_view();
-            // Body clips, and of the faces' clips only their expressions, actions and spoken English lines (a few of
-            // which are kept below, for the mouth's natural shapes).
-            const bool face = path.find("/99_facial/99_emotion/") != path.npos || path.find("/99_facial/00_action/") != path.npos ||
-                              path.find("/99_autofacial/english(us)/") != path.npos;
+            // Body clips, the faces' clips F.A.P.S uses, and the heads' skeleton variations.
             return (type == ".pab" && path.substr(0, models.size()) == models) ||
-                   (type == ".paa" && path.substr(0, motions.size()) == motions && (path.find("/99_") == path.npos || face));
+                   (type == ".paa" && path.substr(0, playedMotions.size()) == playedMotions && path.find("/99_") == path.npos) ||
+                   faceClipFile(path) || headFile(path);
         }, &unreadable);
-        archive::Index faces;
-        std::map<std::string, std::vector<std::pair<std::string, archive::Entry>>> spoken;  // by family folder
+        auto faces = takeFaceClips(index);
+        archive::Index heads;
         for (auto it = index.begin(); it != index.end();) {
-            const auto speech = it->first.find("/99_autofacial/");
-            if (speech != it->first.npos) spoken[it->first.substr(0, speech)].emplace_back(it->first, it->second);
-            else if (it->first.find("/99_facial/") != it->first.npos) faces.emplace(it->first, it->second);
-            else {
+            if (!headFile(it->first)) {
                 ++it;
                 continue;
             }
+            heads.emplace(it->first, it->second);
             it = index.erase(it);
-        }
-        // Twelve spoken lines a family, spread over them all, are plenty to find each mouth shape in.
-        for (auto& [family, lines] : spoken) {
-            std::sort(lines.begin(), lines.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-            const auto count = (std::min)(lines.size(), std::size_t{12});
-            for (std::size_t i = 0; i < count; ++i) faces.emplace(lines[i * lines.size() / count]);
         }
         std::vector<std::shared_ptr<const Binding>> found;
         std::vector<std::shared_ptr<const Rig>> read;
@@ -2853,6 +2932,27 @@ void readRigs(std::filesystem::path root) {
         }
         LOG("Read %zu character skeletons and listed %zu of the game's clips and %zu of its face clips.", found.size(), index.size(), faces.size());
         setBindings(found);
+        // Each skeleton's heads: character/model/1_pc/2_phw/phw_01.pab wears those under
+        // character/binary/skeletonvariation/1_pc/2_phw/head/head/.
+        for (const auto& rig : read) {
+            const auto slash = rig->path.rfind('/');
+            const std::string model = "character/model/";
+            if (slash == std::string::npos || rig->path.compare(0, model.size(), model) != 0) continue;
+            const auto folder = "character/binary/skeletonvariation/" + rig->path.substr(model.size(), slash - model.size()) + "/head/head/";
+            std::vector<FaceHead> worn;
+            for (const auto& [path, entry] : heads) {
+                if (path.compare(0, folder.size(), folder) != 0) continue;
+                try {
+                    auto head = readFaceHead(path.substr(folder.size()), archive::read(entry), *rig);
+                    if (std::count(head.known.begin(), head.known.end(), true) >= 50) worn.push_back(std::move(head));
+                } catch (const std::exception&) {
+                    // Another head may still do.
+                }
+            }
+            if (worn.empty()) continue;
+            LOG("[face] %zu heads for %s.", worn.size(), rig->path.c_str());
+            setFaceHeads(rig->path, std::move(worn));
+        }
         std::lock_guard guard(rigLock);
         rigs = std::move(read);
         gameClips = std::move(index);
@@ -3751,6 +3851,19 @@ void setPartnerContacts(bool on) { partnerContacts.store(on); }
 void setScreenEffects(bool on) { screenEffectsOn.store(on); }
 
 void setClockForTests(double (*clock)()) { testClock = clock; }
+
+std::size_t readFacesForTests(const std::filesystem::path& gameFolder) {
+    auto index = archive::scan(gameFolder, {".paa"}, faceClipFile);
+    auto faces = takeFaceClips(index);
+    const auto count = faces.size();
+    {
+        std::lock_guard guard(rigLock);
+        faceClips = std::move(faces);
+    }
+    std::lock_guard guard(faceLock);
+    faceCache.clear();
+    return count;
+}
 void setAudioOffset(float milliseconds) { audioOffset.store(std::clamp(milliseconds, -500.f, 500.f)); }
 
 void tick() {

@@ -61,11 +61,6 @@ Two things to know:
 - Witching Hour uses numpad 0 to 9; F.A.P.S stays on numpad Enter, \*, -, + and /. If you change F.A.P.S's keys, keep them off
   the digits.
 
-## Kliffhanger
-
-Works alongside. F.A.P.S, Hex Appeal and Kliffhanger share the same overlay code and take turns drawing, in either loading
-order.
-
 ## ReShade
 
 When ReShade is loaded, F.A.P.S draws through ReShade's own events by default (`UseReShadeEvents=1` in
