@@ -32,6 +32,9 @@ struct Clip {
     bool shared = false;   // Placed where the file puts it, so characters animated together stay together.
     float x = 0.f, z = 0.f, yaw = 0.f, lift = 0.f;
     bool floor = true, contacts = true, clearance = true;
+    // Set as it plays from its kind's settings (core/tuning.h), never saved: how far the hips carry the body across the
+    // floor, and how far apart characters animated together stand, as multiples of the animation's own.
+    float travel = 1.f, spacing = 1.f;
 };
 
 struct Sound {
@@ -267,6 +270,12 @@ struct Pack {
     enum class Ending { start, stay, loop };
     Ending ending = Ending::start;
     bool repeat = false;  // Starts again at the end.
+    // Set as it plays from its kind's settings (core/tuning.h), never saved: the whole scene's speed; how firmly and from
+    // how far hands are taken to partners they touch; a stage that loops until Next stage moving on by itself after so
+    // many times round or seconds (0 waits).
+    float tempo = 1.f, reachStrength = 1.f, reachDistance = 1.f;
+    int advanceLaps = 0;
+    float advanceSeconds = 0.f;
     std::string button = "Next stage";  // The buttons' wording where a section has none of its own.
 
     // What a section's button says.
@@ -303,6 +312,10 @@ struct Candidate {
 void fillParts(const Pack& pack, const std::vector<Candidate>& people, std::vector<int>& cast, const std::vector<bool>& fixed);
 
 // A pack folder holds pack.json, motions/, sounds/ and, when it has cameras, cameras/.
+// Told after this library reads or writes a pack's file (`wrote` true for a write): the mod keeps a fingerprint of each
+// file as it last saw it, so it can tell when someone else changed one. None by default; any thread.
+using FileObserver = void (*)(const std::filesystem::path& file, bool wrote);
+void observeFiles(FileObserver observer);
 bool savePack(const std::filesystem::path& folder, const Pack& pack, std::string& error);
 bool loadPack(const std::filesystem::path& folder, Pack& pack, std::string& error);
 // Writes a folder's pack to one file for sharing. Only files the pack uses are included.

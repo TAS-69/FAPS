@@ -289,6 +289,11 @@ void release(std::uintptr_t actor, const std::string& part) {
     if (actorAlive(actor)) showPart(actor, part, held.was);
 }
 
+void forget(std::uintptr_t actor, const std::string& part) {
+    std::lock_guard guard(lock);
+    if (holds.erase({actor, part})) publishPins();
+}
+
 void releaseAll() {
     std::map<std::pair<std::uintptr_t, std::string>, Held> all;
     {

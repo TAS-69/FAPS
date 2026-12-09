@@ -14,10 +14,12 @@
 #include "../game/compat.h"
 #include "../game/config.h"
 #include "../game/director.h"
+#include "../game/hud.h"
 #include "../game/pose.h"
 #include "../game/sound.h"
 #include "../game/triggers.h"
 #include "../game/objects.h"
+#include "../game/outsiders.h"
 #include "../game/wardrobe.h"
 #include "../game/watch.h"
 #include "../overlay/core/log.h"
@@ -49,6 +51,8 @@ bool blockInput = true;
 // How far, in metres, the cast lists look for characters.
 float castReach = 60.f;
 bool holdPlayer = true, freeCamera = true;
+// While the free camera has the view: the game's own HUD is hidden, and F.A.P.S's line of camera keys shows at the top.
+bool hideGameHud = true, showCameraHint = true;
 // While a scene plays the windows fade to see-through, all but the play and pause buttons, to this share of themselves.
 bool fadeWhilePlaying = true;
 float fadeOpacity = .2f;
@@ -99,7 +103,8 @@ int settingMade(const wchar_t* key) {
                                                          {L"FadeWhilePlaying", 1}, {L"FadeOpacity", 20},
                                                          {L"MmdCamera", 0},        {L"GameFieldOfView", 45},
                                                          {L"PackShots", 1},        {L"CameraTakeBack", 3},
-                                                         {L"ScreenEffects", 1}};
+                                                         {L"ScreenEffects", 1},    {L"HideGameHud", 1},
+                                                         {L"ShowCameraHint", 1}};
     for (const auto& [name, value] : made)
         if (std::wcscmp(name, key) == 0) return value;
     return 0;
@@ -171,6 +176,7 @@ void libraryList() {
                 library::Result result;
                 result.folder = installPack(file, library::packsFolder(), result.error);
                 if (!result.folder.empty()) loadPack(result.folder, result.pack, result.error);
+                result.whole = true;
                 return result;
             });
         });
@@ -214,53 +220,167 @@ void libraryList() {
     inputText("##search", search, "Search");
     auto wanted = search;
     for (auto& c : wanted) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    // One tab for each kind of file the packs were made from, after All; within it, the player's own folders, each folding
+    // away, then the packs in no folder. A search looks through the tab open (All: everything) and opens every folder with
+    // something found.
+    static const char* const kinds[]{"FBX", "GLB", "glTF", "MMD", "Skyrim HKX", "SexLab", "SexLab P+", "OStim", "Studio"};
+    // Packs made before F.A.P.S kept their source: an MMD camera tells of an MMD dance; the rest are earlier imports.
+    const auto groupOf = [](const auto& item) {
+        if (!item.pack.source.empty()) return item.pack.source;
+        return std::string(item.pack.cameras.empty() ? "Earlier imports" : "MMD");
+    };
+    std::vector<std::string> groups;
+    for (const auto* kind : kinds)
+        if (std::any_of(s.items.begin(), s.items.end(), [&](const auto& item) { return groupOf(item) == kind; })) groups.push_back(kind);
+    for (const auto& item : s.items)
+        if (std::find(groups.begin(), groups.end(), groupOf(item)) == groups.end()) groups.push_back(groupOf(item));
+    static std::string tab = "All";
+    if (tab != "All" && std::find(groups.begin(), groups.end(), tab) == groups.end()) tab = "All";
+    auto& lib = packFolders();
+    // What a folder's menu asked for: a folder made or named, or taken away.
+    static struct { int kind = 0; std::string path, name; } asked;  // 1 new, 2 rename, 3 delete
+    const auto ask = [&](int kind, const std::string& path) {
+        asked.kind = kind;
+        asked.path = path;
+        asked.name = kind == 2 ? folders::nameOf(path) : std::string();
+    };
+    // A little in from the window's edge, so the first tab is easy to hit (in game a first click on All missed it).
+    ImGui::Indent(6.f * s.scale);
+    if (ImGui::BeginTabBar("##kinds", ImGuiTabBarFlags_FittingPolicyScroll)) {
+        for (std::size_t i = 0; i <= groups.size(); ++i) {
+            const std::string& label = i ? groups[i - 1] : std::string("All");
+            if (ImGui::BeginTabItem(label.c_str())) {
+                tab = label;
+                ImGui::EndTabItem();
+            }
+        }
+        if (ImGui::TabItemButton("+##newfolder", ImGuiTabItemFlags_Trailing)) ask(1, "");
+        tip("A folder of your own. Drag packs into it, or right-click a pack: Move to folder.");
+        ImGui::EndTabBar();
+    }
+    ImGui::Unindent(6.f * s.scale);
     if (ImGui::BeginChild("library", {0, 184.f * s.scale}, ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened)) {
         skin::backdrop(ImGui::GetWindowDrawList(), 0, ImGui::GetWindowDrawList()->VtxBuffer.Size);
-        // One list for each kind of file the packs were made from, each folding away; a search opens every list with
-        // something found.
-        static const char* const kinds[]{"FBX", "GLB", "glTF", "MMD", "Skyrim HKX", "SexLab", "SexLab P+", "OStim", "Studio"};
-        std::vector<std::string> groups(std::begin(kinds), std::end(kinds));
-        // Packs made before F.A.P.S kept their source: an MMD camera tells of an MMD dance; the rest are earlier imports.
-        const auto groupOf = [](const auto& item) {
-            if (!item.pack.source.empty()) return item.pack.source;
-            return std::string(item.pack.cameras.empty() ? "Earlier imports" : "MMD");
-        };
-        for (const auto& item : s.items)
-            if (std::find(groups.begin(), groups.end(), groupOf(item)) == groups.end()) groups.push_back(groupOf(item));
         const auto matches = [&](const auto& item) {
+            if (tab != "All" && groupOf(item) != tab) return false;
             if (wanted.empty()) return true;
             auto name = item.pack.name;
             for (auto& c : name) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
             return name.find(wanted) != name.npos;
         };
-        for (const auto& group : groups) {
-            int count = 0;
-            for (const auto& item : s.items) count += groupOf(item) == group && matches(item);
-            if (!count) continue;
-            if (!wanted.empty()) ImGui::SetNextItemOpen(true);
-            const auto title = group + " (" + std::to_string(count) + ")##" + group;
-            if (!ImGui::CollapsingHeader(title.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) continue;
-            for (const auto& item : s.items) {
-                if (groupOf(item) != group || !matches(item)) continue;
-                ImGui::PushID(item.folder.u8string().c_str());
-                if (ImGui::Selectable(item.pack.name.c_str(), item.folder == s.chosen, ImGuiSelectableFlags_AllowDoubleClick)) {
-                    s.choose(item.folder);
-                    if (ImGui::IsMouseDoubleClicked(0)) s.play(0.);
-                }
-                const auto people = item.pack.roles.size();
-                char detail[64];
-                std::snprintf(detail, sizeof detail, "%s%s", clock(item.pack.duration()).c_str(),
-                    people > 1 ? ("  x" + std::to_string(people)).c_str() : "");
-                const auto width = ImGui::CalcTextSize(detail).x;
-                ImGui::SameLine(ImGui::GetContentRegionMax().x - width - 4.f * s.scale);
-                ImGui::TextColored(quiet, "%s", detail);
-                ImGui::PopID();
+        const auto moveTo = [&](const std::string& key, const std::string& path) {
+            if (folders::move(lib, key, path)) savePackFolders();
+        };
+        const auto packRow = [&](const library::Item& item) {
+            const auto key = packKey(item);
+            ImGui::PushID(item.folder.u8string().c_str());
+            if (ImGui::Selectable(item.pack.name.c_str(), item.folder == s.chosen, ImGuiSelectableFlags_AllowDoubleClick)) {
+                s.choose(item.folder);
+                if (ImGui::IsMouseDoubleClicked(0)) s.play(0.);
             }
+            if (ImGui::BeginDragDropSource()) {
+                ImGui::SetDragDropPayload("FAPS_PACK", key.c_str(), key.size() + 1);
+                ImGui::TextUnformatted(item.pack.name.c_str());
+                ImGui::EndDragDropSource();
+            }
+            if (ImGui::BeginPopupContextItem("pack")) {
+                if (ImGui::BeginMenu("Move to folder")) {
+                    const auto now = folders::folderOf(lib, key);
+                    if (ImGui::MenuItem("No folder", nullptr, now.empty())) moveTo(key, "");
+                    for (const auto& folder : lib.folders) {
+                        const auto depth = static_cast<std::size_t>(std::count(folder.begin(), folder.end(), '/'));
+                        const auto label = std::string(depth * 3, ' ') + folders::nameOf(folder) + "##" + folder;
+                        if (ImGui::MenuItem(label.c_str(), nullptr, now == folder)) moveTo(key, folder);
+                    }
+                    if (ImGui::MenuItem("New folder...")) ask(1, "");
+                    ImGui::EndMenu();
+                }
+                ImGui::EndPopup();
+            }
+            const auto people = item.pack.roles.size();
+            char detail[64];
+            std::snprintf(detail, sizeof detail, "%s%s", clock(item.pack.duration()).c_str(),
+                people > 1 ? ("  x" + std::to_string(people)).c_str() : "");
+            const auto width = ImGui::CalcTextSize(detail).x;
+            ImGui::SameLine(ImGui::GetContentRegionMax().x - width - 4.f * s.scale);
+            ImGui::TextColored(quiet, "%s", detail);
+            ImGui::PopID();
+        };
+        const auto dropInto = [&](const std::string& path) {
+            if (!ImGui::BeginDragDropTarget()) return;
+            if (const auto* payload = ImGui::AcceptDragDropPayload("FAPS_PACK"))
+                moveTo(std::string(static_cast<const char*>(payload->Data)), path);
+            ImGui::EndDragDropTarget();
+        };
+        const auto countIn = [&](const std::string& path) {
+            int n = 0;
+            for (const auto& item : s.items) n += matches(item) && folders::within(folders::folderOf(lib, packKey(item)), path);
+            return n;
+        };
+        std::function<void(const std::string&)> drawFolder = [&](const std::string& path) {
+            const int count = countIn(path);
+            if (!wanted.empty() && !count) return;
+            if (!wanted.empty()) ImGui::SetNextItemOpen(true);
+            const auto title = folders::nameOf(path) + " (" + std::to_string(count) + ")##folder:" + path;
+            const bool open = ImGui::TreeNodeEx(title.c_str(), ImGuiTreeNodeFlags_Framed | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DefaultOpen);
+            dropInto(path);
+            if (ImGui::BeginPopupContextItem(("folder:" + path).c_str())) {
+                if (ImGui::MenuItem("New folder inside...")) ask(1, path);
+                if (ImGui::MenuItem("Rename...")) ask(2, path);
+                if (ImGui::MenuItem("Delete folder...")) ask(3, path);
+                ImGui::EndPopup();
+            }
+            if (!open) return;
+            for (const auto& inside : folders::children(lib, path)) drawFolder(inside);
+            for (const auto& item : s.items)
+                if (matches(item) && folders::folderOf(lib, packKey(item)) == path) packRow(item);
+            ImGui::TreePop();
+        };
+        for (const auto& top : folders::children(lib, "")) drawFolder(top);
+        for (const auto& item : s.items)
+            if (matches(item) && folders::folderOf(lib, packKey(item)).empty()) packRow(item);
+        // While a pack is dragged: a place to drop it out of any folder.
+        if (const auto* payload = ImGui::GetDragDropPayload(); payload && payload->IsDataType("FAPS_PACK") && !lib.folders.empty()) {
+            ImGui::Selectable("Drop here: no folder", false, ImGuiSelectableFlags_Disabled);
+            dropInto("");
         }
         if (s.items.empty()) ImGui::TextWrapped("Import an animation to begin. You can also put files in bin64\\FAPS\\Drop animations here.");
+        // A folder made, named or taken away.
+        if (asked.kind) {
+            ImGui::OpenPopup("folder ask");
+            if (ImGui::BeginPopup("folder ask")) {
+                if (asked.kind == 3) {
+                    ImGui::Text("Delete the folder \"%s\"?", folders::nameOf(asked.path).c_str());
+                    ImGui::TextColored(quiet, "Its packs stay in your library, in no folder; folders inside it go too.");
+                    if (skin::button("Delete it", {0, 0}, skin::Candy::coral)) {
+                        if (folders::remove(lib, asked.path)) savePackFolders();
+                        asked.kind = 0;
+                    }
+                } else {
+                    ImGui::TextUnformatted(asked.kind == 1 ? (asked.path.empty() ? "A new folder" : ("A new folder in " + folders::nameOf(asked.path)).c_str())
+                                                           : "The folder's new name");
+                    ImGui::SetNextItemWidth(240.f * s.scale);
+                    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+                    const bool entered = inputText("##foldername", asked.name, "Name") && ImGui::IsKeyPressed(ImGuiKey_Enter);
+                    if (skin::button(asked.kind == 1 ? "Make it" : "Rename it", {0, 0}, skin::Candy::coral) || entered) {
+                        std::string made;
+                        const bool done = asked.kind == 1 ? folders::add(lib, asked.path, asked.name, made) : folders::rename(lib, asked.path, asked.name, made);
+                        if (done) {
+                            savePackFolders();
+                            asked.kind = 0;
+                        } else s.say(folders::tidyName(asked.name).empty() ? "A folder needs a name." : "There's a folder of that name there already.", true);
+                    }
+                }
+                ImGui::SameLine();
+                if (skin::button("Cancel")) asked.kind = 0;
+                if (!asked.kind) ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            } else asked.kind = 0;
+        }
     }
     ImGui::EndChild();
 }
+
 
 // What a character wears and carries, part by part. Hex Appeal's witches go through Hex Appeal; everyone else's parts are
 // hidden by FAPS itself, and other mods that offer it are asked first.
@@ -278,12 +398,14 @@ void outfitPopup(std::uintptr_t actor) {
     if (skin::button("Show underwear")) stage::runNow("outfit.underwear", actor, "0");
     ImGui::SameLine();
     if (skin::button("Hide weapons")) stage::runNow("outfit.gear", actor, "1");
+    ImGui::SameLine();
+    if (skin::button("Show weapons")) stage::runNow("outfit.gear", actor, "0");
     const auto parts = wardrobe::parts(actor);
     if (parts.empty()) {
         ImGui::TextColored(quiet, "Their parts cannot be read on this game version.");
         return;
     }
-    ImGui::TextColored(quiet, "Ticked parts show. Scenes keep their changes while they play; here a change lasts until the game changes it.");
+    ImGui::TextColored(quiet, "Ticked parts show. What you hide here stays hidden until you show it here again; what you show, the game has as before.");
     if (ImGui::BeginChild("parts", {520.f * studio().scale, 300.f * studio().scale}, ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened)) {
         for (const auto group : {wardrobe::Group::outfit, wardrobe::Group::underwear, wardrobe::Group::gear, wardrobe::Group::other, wardrobe::Group::body}) {
             if (std::none_of(parts.begin(), parts.end(), [&](const auto& p) { return p.group == group; })) continue;
@@ -480,12 +602,40 @@ void transportButtons(bool nextLine) {
         ImGui::TextColored(quiet, "Now: %s%s%s", scene.sectionName.c_str(), scene.nextSectionName.empty() ? "" : "    Next: ", scene.nextSectionName.c_str());
 }
 
+// Where the main, Play and Settings windows first open, side by side at this interface size (pixels at 100%). When the
+// size changes, a window nobody dragged goes to its place at the new size, so the wider windows don't overlap; one
+// dragged by hand stays where it was put.
+struct FirstPlace {
+    float scale = 0.f;    // the size it was last put in its place at
+    ImVec2 put{}, now{};  // where it was put then, and where it stands
+};
+std::map<std::string, FirstPlace> firstPlaces;
+void placeFirst(const char* window, float x, float y) {
+    const float scale = studio().scale;
+    auto& place = firstPlaces[window];
+    const ImVec2 want{x * scale, y * scale};
+    if (place.scale <= 0.f) {
+        ImGui::SetNextWindowPos(want, ImGuiCond_FirstUseEver);
+        place = {scale, want, want};
+        return;
+    }
+    if (std::fabs(place.scale - scale) < 1e-4f) return;
+    const bool untouched = std::fabs(place.now.x - place.put.x) < 2.f && std::fabs(place.now.y - place.put.y) < 2.f;
+    place.scale = scale;
+    if (!untouched) return;
+    ImGui::SetNextWindowPos(want, ImGuiCond_Always);
+    place.put = place.now = want;
+}
+// Inside the window, each frame it shows: where it stands now.
+void notePlace(const char* window) { firstPlaces[window].now = ImGui::GetWindowPos(); }
+
 void drawPlay() {
     auto& s = studio();
     const auto display = ImGui::GetIO().DisplaySize;
-    ImGui::SetNextWindowPos({(24.f + 448.f + 14.f) * s.scale, 24.f * s.scale}, ImGuiCond_FirstUseEver);
+    placeFirst("###faps-play", 24.f + 448.f + 14.f, 24.f);
     ImGui::SetNextWindowSizeConstraints({460.f * s.scale, 0}, {460.f * s.scale, (std::max)(200.f, display.y - 40.f)});
     if (skin::begin("###faps-play", "Play", &s.playOpen, 1, ImGuiWindowFlags_AlwaysAutoResize)) {
+        notePlace("###faps-play");
         libraryList();
         if (!s.chosen.empty()) {
             ImGui::PushFont(s.title);
@@ -659,6 +809,45 @@ void drawAdvanced() {
         // mark, from wherever the game keeps them.
         bool moves = config::number(L"Debug", L"MoveNpcs", 1) != 0;
         if (ImGui::Checkbox("Move NPCs to their marks", &moves)) config::write(L"Debug", L"MoveNpcs", moves ? L"1" : L"0");
+        // A short move also writes the scene node the game draws from and the control's own record; off, it moves only
+        // the body (transform sync and physics), as a far move does.
+        bool firm = config::number(L"Debug", L"FirmMoves", 1) != 0;
+        if (ImGui::Checkbox("Short moves write the scene node and control", &firm)) config::write(L"Debug", L"FirmMoves", firm ? L"1" : L"0");
+        // The short moves as they were before 0.6.75 (anyone 5 cm off moved, up to eight times), to try their writes again.
+        // Every write into the game's uploads (faces, holds, hair and clothing following the body, and putting back what
+        // was written); off, bodies are posed by the helper step alone.
+        bool uploads = config::number(L"Debug", L"UploadWrites", 1) != 0;
+        if (ImGui::Checkbox("Write poses into the game's uploads (faces, hair, clothing)", &uploads))
+            config::write(L"Debug", L"UploadWrites", uploads ? L"1" : L"0");
+        // Who is posed (into the game's locals and uploads), and whether NPCs are held by the AI hold event.
+        int poseWho = std::clamp(config::number(L"Debug", L"PoseWho", 2), 0, 2);
+        const char* poseWhoNames[]{"nobody", "the player only", "everyone"};
+        if (ImGui::Combo("Pose", &poseWho, poseWhoNames, 3)) config::write(L"Debug", L"PoseWho", std::to_wstring(poseWho));
+        // Posing before the helper bones: only for characters the game drew that lately, and only into the local pose
+        // buffer they had when drawn.
+        int injectMs = std::clamp(config::number(L"Debug", L"InjectDrawnMs", 1000), 20, 5000);
+        if (ImGui::SliderInt("Pose only if drawn within (ms)", &injectMs, 20, 5000)) config::write(L"Debug", L"InjectDrawnMs", std::to_wstring(injectMs));
+        bool sameBuffer = config::number(L"Debug", L"InjectSameBuffer", 0) != 0;
+        if (ImGui::Checkbox("Pose only into the buffer last drawn with", &sameBuffer))
+            config::write(L"Debug", L"InjectSameBuffer", sameBuffer ? L"1" : L"0");
+        bool holdNpcs = config::number(L"Debug", L"HoldNpcs", 1) != 0;
+        if (ImGui::Checkbox("Hold NPCs (AI hold event)", &holdNpcs)) config::write(L"Debug", L"HoldNpcs", holdNpcs ? L"1" : L"0");
+        // The directed camera: its cuts glided instead of jumping, and how far the free camera may go from where it began.
+        int cutGlideMs = config::number(L"Debug", L"CameraCutGlideMs", 0);
+        if (ImGui::SliderInt("MMD camera cuts glide over (ms, 0 cut)", &cutGlideMs, 0, 3000))
+            config::write(L"Debug", L"CameraCutGlideMs", std::to_wstring(cutGlideMs));
+        int keepAwayCm = config::number(L"Debug", L"CameraKeepAwayCm", 0);
+        if (ImGui::SliderInt("Directed camera keeps from heads (cm, 0 as made)", &keepAwayCm, 0, 3000))
+            config::write(L"Debug", L"CameraKeepAwayCm", std::to_wstring(keepAwayCm));
+        int cameraReach = config::number(L"Debug", L"CameraReach", 60);
+        if (ImGui::SliderInt("Free camera reach (m)", &cameraReach, 2, 60)) config::write(L"Debug", L"CameraReach", std::to_wstring(cameraReach));
+        bool oldShort = config::number(L"Debug", L"OldShortMoves", 0) != 0;
+        if (ImGui::Checkbox("Short moves as before 0.6.75 (5 cm, up to 8 times)", &oldShort))
+            config::write(L"Debug", L"OldShortMoves", oldShort ? L"1" : L"0");
+        // The item and scene node routes (carried objects with their physics off); read when the game starts.
+        bool routes = config::number(L"Debug", L"ObjectRoutes", 1) != 0;
+        if (ImGui::Checkbox("Route the item and scene node updates (restart to apply)", &routes))
+            config::write(L"Debug", L"ObjectRoutes", routes ? L"1" : L"0");
         ImGui::TreePop();
     }
 #endif
@@ -711,18 +900,77 @@ void drawAdvanced() {
         if (ImGui::SmallButton((std::string("Defaults##") + g.group).c_str())) stage::resetSimulation(g.group, true);
         ImGui::TreePop();
     }
+    // How each kind of animation plays (core/tuning.h): one group each for game and imported clips, Skyrim, MMD. Saved
+    // in [Anim], [Skyrim] and [Mmd]; a scene playing takes a change on when it is let go.
+    if (ImGui::TreeNode("Animation")) {
+        ImGui::PushStyleColor(ImGuiCol_Text, quiet);
+        ImGui::TextWrapped("How each kind of animation plays, on top of what its pack says. As made, every pack plays exactly as "
+                           "it always has. Packs themselves never change: these are yours.");
+        ImGui::PopStyleColor();
+        for (std::size_t g = 0; g < tuning::groupCount; ++g) {
+            const auto group = static_cast<tuning::Group>(g);
+            if (!ImGui::TreeNode(tuning::section(group), "%s", tuning::title(group))) continue;
+            const auto values = tuning::current(group);
+            for (const auto& f : tuning::fields()) {
+                if (!tuning::inGroup(f, group)) continue;
+                const auto id = std::string(f.label) + "##tune-" + tuning::section(group) + "-" + f.name;
+                std::string fallbackText = f.fallback >= .5f ? "on" : "off";
+                if (*f.format) {
+                    char made[48];
+                    std::snprintf(made, sizeof made, f.format, f.fallback);
+                    fallbackText = made;
+                }
+                const auto hover = std::string(f.tip) + "\n\nAs made: " + fallbackText + (*f.format ? ". Right-click to put it back." : ".");
+                if (!*f.format) {
+                    bool on = values.on(f.key);
+                    if (ImGui::Checkbox(id.c_str(), &on)) stage::setTuning(group, f.key, on ? 1.f : 0.f, true);
+                    tip(hover.c_str());
+                    continue;
+                }
+                float value = values[f.key];
+                ImGui::SetNextItemWidth(180.f * s.scale);
+                if (ImGui::SliderFloat(id.c_str(), &value, f.low, f.high, f.format, ImGuiSliderFlags_AlwaysClamp))
+                    stage::setTuning(group, f.key, value, false);
+                if (ImGui::IsItemDeactivatedAfterEdit()) stage::setTuning(group, f.key, value, true);
+                tip(hover.c_str());
+                if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) stage::setTuning(group, f.key, f.fallback, true);
+            }
+            if (ImGui::SmallButton((std::string("Reset this group##tune-") + tuning::section(group)).c_str())) stage::resetTuning(group);
+            tip("Every setting in this group back to as made (or to FAPS.ini's, where it sets one).");
+            ImGui::TreePop();
+        }
+        ImGui::TreePop();
+    }
     // Other mods FAPS goes with, none needed.
     if (ImGui::TreeNode("Other mods")) {
         for (const auto& line : compat::describe()) ImGui::TextWrapped("%s", line.c_str());
+        ImGui::TreePop();
+    }
+    // Who has touched F.A.P.S this session: its files, its code, its hooks, its SDK (game/outsiders.h). FAPS.log has each
+    // one as it happened, with what changed.
+    if (ImGui::TreeNode("Other mods touching F.A.P.S")) {
+        const auto lines = outsiders::summary();
+        ImGui::PushStyleColor(ImGuiCol_Text, quiet);
+        ImGui::TextWrapped("%s", lines.empty() ? "None this session: nothing else has changed F.A.P.S's packs, settings or code, hooked "
+                                                 "a call after it, or used its SDK."
+                                               : "This session, as FAPS.log tells it in full (lines starting [outside]):");
+        ImGui::PopStyleColor();
+        for (const auto& line : lines) ImGui::BulletText("%s", line.c_str());
+        bool watchMods = config::number(L"Settings", L"WatchOtherMods", 1) != 0;
+        if (ImGui::Checkbox("Watch other mods' file writes (restart to apply)", &watchMods))
+            config::save(L"Settings", L"WatchOtherMods", watchMods ? 1 : 0, 1);
+        tip("F.A.P.S notes which mod in the game writes into its folder, so the log can say who changed a pack. Off, a change "
+            "is still noticed and told, without the name. Its own code and hooks are checked either way.");
         ImGui::TreePop();
     }
 }
 
 void drawSettings() {
     auto& s = studio();
-    ImGui::SetNextWindowPos({(24.f + 448.f + 14.f + 460.f + 14.f) * s.scale, 24.f * s.scale}, ImGuiCond_FirstUseEver);
+    placeFirst("###faps-settings", 24.f + 448.f + 14.f + 460.f + 14.f, 24.f);
     ImGui::SetNextWindowSizeConstraints({400.f * s.scale, 0}, {400.f * s.scale, 2000.f});
     if (skin::begin("###faps-settings", "Settings", &s.settingsOpen, 3, ImGuiWindowFlags_AlwaysAutoResize)) {
+        notePlace("###faps-settings");
         ImGui::SetNextItemWidth(180.f * s.scale);
         float percent = userScale * 100.f;
         ImGui::SliderFloat("Interface size", &percent, 75.f, 200.f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp);
@@ -758,6 +1006,13 @@ void drawSettings() {
             "With a window open, hold the right mouse button to look.");
         ImGui::TextColored(quiet, "Camera: %s", camera::status().c_str());
         ImGui::BeginDisabled(!freeCamera);
+        if (ImGui::Checkbox("Hide the game's HUD while you film", &hideGameHud)) saveSetting(L"HideGameHud", hideGameHud);
+        tip("While the free camera has the view, the game's minimap, quest trackers, prompts and markers step out of the "
+            "shot, the way they do at the barber. They're back the moment the scene stops. Off, the game keeps its HUD up.");
+        ImGui::TextColored(quiet, "Game HUD: %s", hud::status().c_str());
+        if (ImGui::Checkbox("Show the camera keys at the top", &showCameraHint)) saveSetting(L"ShowCameraHint", showCameraHint);
+        tip("The little line at the top of the screen while you film: who has the camera, and the keys that fly it. Off, "
+            "nothing of F.A.P.S's is left on screen while the scene plays with every window closed.");
         if (ImGui::Checkbox("MMD cameras direct the free camera", &mmdCamera)) saveSetting(L"MmdCamera", mmdCamera);
         tip("A pack with an MMD camera on its Camera lane films the scene itself: the free camera follows it, framing the "
             "character it is set to follow. Off, you fly the camera yourself. The Play window has the same switch.");
@@ -820,9 +1075,10 @@ void drawSettings() {
 
 void drawMain() {
     auto& s = studio();
-    ImGui::SetNextWindowPos({24.f * s.scale, 24.f * s.scale}, ImGuiCond_FirstUseEver);
+    placeFirst("###faps", 24.f, 24.f);
     ImGui::SetNextWindowSizeConstraints({448.f * s.scale, 0}, {448.f * s.scale, 2000.f});
     if (skin::begin("###faps", nullptr, &s.mainOpen, 0, ImGuiWindowFlags_AlwaysAutoResize)) {
+        notePlace("###faps");
         std::string status;
         if (!stage::rigsReady(status)) ImGui::TextColored(quiet, "%s", status.c_str());
         std::string routes;
@@ -1261,6 +1517,34 @@ bool inputText(const char* label, std::string& value, const char* hint) {
     return edited;
 }
 
+folders::Library& packFolders() {
+    static folders::Library library;
+    static bool read = false;
+    if (!read) {
+        read = true;
+        std::ifstream in(config::folder() / L"FAPS" / L"Folders.json", std::ios::binary);
+        library = folders::read(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+    }
+    return library;
+}
+
+void savePackFolders() {
+    std::error_code ignored;
+    const auto dir = config::folder() / L"FAPS";
+    std::filesystem::create_directories(dir, ignored);
+    const auto file = dir / L"Folders.json", temporary = dir / L"Folders.json.tmp";
+    {
+        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+        out << folders::write(packFolders());
+        if (!out) return;
+    }
+    std::filesystem::rename(temporary, file, ignored);
+}
+
+std::string packKey(const library::Item& item) {
+    return item.pack.id.empty() ? "folder:" + item.folder.filename().u8string() : item.pack.id;
+}
+
 void tip(const char* text) {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_NoNavOverride)) ImGui::SetTooltip("%s", text);
 }
@@ -1284,6 +1568,8 @@ void configure(const std::filesystem::path& bin) {
     castReach = static_cast<float>(std::clamp(setting(L"CastReach"), 10, 200));
     holdPlayer = setting(L"HoldPlayer") != 0;
     freeCamera = setting(L"FreeCamera") != 0;
+    hideGameHud = setting(L"HideGameHud") != 0;
+    showCameraHint = setting(L"ShowCameraHint") != 0;
     fadeWhilePlaying = setting(L"FadeWhilePlaying") != 0;
     fadeOpacity = std::clamp(setting(L"FadeOpacity"), 5, 100) / 100.f;
     mmdCamera = setting(L"MmdCamera") != 0;
@@ -1295,6 +1581,7 @@ void configure(const std::filesystem::path& bin) {
     sound::setMaster(volume);
     stage::setAudioOffset(audioOffset);
     stage::setPartnerContacts(partners);
+    stage::loadTuning();
     // The library of FAPS Studio 0.1 moves to its new name, piece by piece, over nothing that is there.
     const auto old = bin / L"FAPS Studio", home = bin / L"FAPS";
     std::error_code ignored;
@@ -1522,15 +1809,18 @@ void PollToggle() {
             }
         }
     }
-    hudShown = !s.anyOpen() && s.scene.open && (s.scene.waiting || s.scene.pending) && !triggers::promptHidden();
+    // A scene that leaves the player to the game (SDK play_pack_ex) never shows its prompt: its trigger key still works.
+    hudShown = !s.anyOpen() && s.scene.open && !s.scene.flags.playerFree && (s.scene.waiting || s.scene.pending) && !triggers::promptHidden();
     // A scene holds the player and, when wanted, hands the camera over to fly; Stop gives both back.
     // Only while the scene plays: a finished scene, or a game asked to close, gives keys, mouse and camera back.
     if (State::Get().closeRequested.exchange(false) && s.scene.open) {
         LOG("The game is closing: the scene stops and gives the keys back.");
+        hud::hide(false);
         stage::close();
         s.scene.open = false;
     }
-    const bool perform = s.scene.open && !s.scene.finished && (holdPlayer || freeCamera) && playerActor();
+    // Nor does it hold the player or take the camera, whatever HoldPlayer and FreeCamera say.
+    const bool perform = s.scene.open && !s.scene.finished && !s.scene.flags.playerFree && (holdPlayer || freeCamera) && playerActor();
     if (perform != performing) {
         performing = perform;
         if (performing && freeCamera) camera::start();
@@ -1538,6 +1828,9 @@ void PollToggle() {
     }
     if (performing && !freeCamera && camera::active()) camera::stop();
     if (performing && freeCamera && !camera::active()) camera::start();
+    // The game's HUD steps aside only while the free camera has the view: stopped, handed back or closing, it is back
+    // from the next frame.
+    hud::hide(hideGameHud && performing && freeCamera && camera::active());
     if (s.anyOpen() && drops.valid() && drops.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         try {
             const auto results = drops.get();
@@ -1558,6 +1851,12 @@ void PollToggle() {
             if (result.folder.empty()) s.say(result.error.empty() ? "That did not work." : result.error, true);
             else {
                 s.say(result.note);
+                // A pack installed over the one being edited replaces it whole: it is read again (edits not saved yet go
+                // with it), not merged into the Studio's copy, which kept its own clips and sounds beside the installed.
+                if (result.whole && result.folder == s.chosen) {
+                    s.dirty = false;
+                    s.chosen.clear();
+                }
                 const bool same = result.folder == s.chosen;
                 if (same) {
                     // The pack being edited gained something; anything edited meanwhile stays.
@@ -1627,7 +1926,7 @@ void Render() {
     } else if (hudShown) drawHud();
     // Escape with every window closed stops the scene, so the game's own menus are always one key away.
     if (performing && !s.anyOpen() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) stage::close();
-    if (performing && freeCamera && !s.anyOpen()) drawCameraHint();
+    if (performing && freeCamera && showCameraHint && !s.anyOpen()) drawCameraHint();
     // While a scene plays, the windows fade to see-through - all but their play and pause buttons - so the scene shows.
     // They come back while the mouse moves over them or anything in them is in use, and when the scene pauses or ends.
     {
@@ -1741,6 +2040,8 @@ bool uiSetting(const char* key, float& value) {
     else if (k == "CastReach") value = castReach;
     else if (k == "HoldPlayer") value = holdPlayer ? 1.f : 0.f;
     else if (k == "FreeCamera") value = freeCamera ? 1.f : 0.f;
+    else if (k == "HideGameHud") value = hideGameHud ? 1.f : 0.f;
+    else if (k == "ShowCameraHint") value = showCameraHint ? 1.f : 0.f;
     else if (k == "FadeWhilePlaying") value = fadeWhilePlaying ? 1.f : 0.f;
     else if (k == "FadeOpacity") value = fadeOpacity * 100.f;
     else if (k == "MmdCamera") value = mmdCamera ? 1.f : 0.f;
@@ -1774,6 +2075,12 @@ bool setUiSetting(const char* key, float value) {
     } else if (k == "FreeCamera") {
         freeCamera = value >= .5f;
         saveSetting(L"FreeCamera", freeCamera);
+    } else if (k == "HideGameHud") {
+        hideGameHud = value >= .5f;
+        saveSetting(L"HideGameHud", hideGameHud);
+    } else if (k == "ShowCameraHint") {
+        showCameraHint = value >= .5f;
+        saveSetting(L"ShowCameraHint", showCameraHint);
     } else if (k == "FadeWhilePlaying") {
         fadeWhilePlaying = value >= .5f;
         saveSetting(L"FadeWhilePlaying", fadeWhilePlaying);

@@ -26,6 +26,8 @@ bool hold(std::uintptr_t actor, const std::string& part, bool visible, bool* was
 // Game thread. Lets go of one part, or of every part of a character, putting back what was there.
 void release(std::uintptr_t actor, const std::string& part);
 void releaseAll();
+// Game thread. Stops keeping a part as it was held, leaving it as it is now: the game has it again.
+void forget(std::uintptr_t actor, const std::string& part);
 // Game thread, every frame: puts back what the game showed or hid again by itself.
 void tick();
 

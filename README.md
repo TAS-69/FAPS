@@ -39,6 +39,23 @@ The full guide, with simple and advanced pages for every feature and the SDK, is
 
 ![For mod authors](docs/showcase/11-sdk.jpg)
 
+### New in 1.0.4
+
+- **Tabs and folders in Play** - your packs by kind in tabs, and folders of your own (folders in folders too) to sort them
+  however you like. Drag a pack in, or right-click it.
+- **Animation settings for each kind** - speed, blends, travel and more, one group each for game and imported clips,
+  Skyrim and MMD, in Settings > Advanced.
+- **A clean shot** - while you film with the free camera, the game's HUD steps out of the way, and the line of camera
+  keys at the top can be switched off too.
+- **Other mods touching F.A.P.S** - when another mod rewrites your packs or settings, patches F.A.P.S or hooks what it
+  hooks, the log says who and what.
+- **SDK 4** - for mods that want F.A.P.S's bodies and holds while the player simply plays: walk hand in hand with someone,
+  the player still in charge of their keys and camera. My **Hold Hands** example mod is built on it, and it's on the
+  [Discord](https://discord.gg/fAFPPEDgpQ) with its source and a guide, free for anyone to carry on.
+- Plus a pile of fixes: the rare crash a little while into a scene with NPCs is found and fixed, Hide weapons now stays
+  hidden, the window opens with Hex Appeal 1.1.8, thousands more of the game's own animations import, and more. All of
+  it is in the [changelog](CHANGELOG.md).
+
 ### New in 1.0.2
 
 | | |
@@ -97,7 +114,7 @@ should work the same way, although they have not been tested with F.A.P.S yet.
 ## Install
 
 1. Close Crimson Desert.
-2. In DMM, **Mods > Import** the `FAPS-1.0.2.zip` file.
+2. In DMM, **Mods > Import** the `FAPS-1.0.4.zip` file.
 3. Under **ASI Mods**, make sure **FAPS** is switched on.
 4. Start the game and press **numpad Enter**.
 
@@ -137,9 +154,12 @@ mod combination has been tested, the
 Almost everything the windows do, another mod can do through the SDK in `SDK\faps.h`: play packs, press triggers,
 cast characters, add holds and facial expressions while a scene plays, read and change every setting by name, register
 your own timeline actions and listen for events. SDK 3 (1.0.2) adds the camera (rigs of your own, cuts to a pack's
-shots), carried objects and screen effects. It is plain C with nothing to link. See the
+shots), carried objects and screen effects. SDK 4 (1.0.4) adds scenes that leave the player to the game and walk along
+with their cast, a hand held from outside the scene, and steps for a walking NPC. It is plain C with nothing to link. See the
 [SDK quick start](https://github.com/TAS-69/FAPS/wiki/SDK-Quick-Start) and the
-[full reference](https://github.com/TAS-69/FAPS/wiki/SDK-Reference).
+[full reference](https://github.com/TAS-69/FAPS/wiki/SDK-Reference). For a full worked mod (an interaction-wheel prompt,
+a walk-along scene, the lot), the Hold Hands example and its source are on the
+[Discord](https://discord.gg/fAFPPEDgpQ), free to pick up; I'm not maintaining it myself.
 
 ## Building from source
 

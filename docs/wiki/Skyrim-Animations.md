@@ -10,8 +10,12 @@ people trip over, so this page goes through it.
 ## The short version
 
 1. Get **`skeleton.hkx`** from [XP32 Maximum Skeleton Special Extended (XPMSSE)](https://www.nexusmods.com/skyrimspecialedition/mods/1988).
-   It has to be the **Special Edition** one (XPMSSE), not the old Legendary Edition XP32.
-2. Put its **`character assets`** folder (the folder that holds `skeleton.hkx`) in the folder where you keep your Skyrim
+   It has to be the **Special Edition** one (XPMSSE), not the old Legendary Edition XP32. In the XPMSSE download it's in
+   **`Skeleton Rig\HDT\meshes\actors\character\character assets\skeleton.hkx`**.
+   Careful: the download has more than one folder called `character assets`. The one under `Skeleton Meshes\...` only
+   holds `skeleton.nif` and `skeletonbeast.nif`, the 3D model, and that isn't what F.A.P.S needs. Take the one with
+   **`skeleton.hkx`** in it.
+2. Put that **`character assets`** folder (the one holding `skeleton.hkx`) in the folder where you keep your Skyrim
    packs, for example `D:\Skyrim packs\character assets\skeleton.hkx`. Every pack inside that folder finds it.
 3. In game, open **Play** (numpad `*`), click **Import animation** and pick the pack's **scene file** (not its clips):
 
@@ -34,7 +38,10 @@ folder, or import straight from the downloaded archive once it is unpacked.
 - **F.A.P.S 1.0.2** or newer.
 - **The animation pack**, as it came: a SexLab Animation Loader (SLAL) pack, an OStim NG pack, a SexLab P+ file together
   with the SexLab pack it patches, or single clips. Special Edition (and Anniversary Edition) files only: Legendary
-  Edition files are 32-bit and are refused until they are converted for Special Edition.
+  Edition files are 32-bit and are refused until they are converted for Special Edition. Many SLAL packs (Billyy's, for
+  one) come in an LE and an SE download: take the **SE** one.
+- **People, not creatures.** Creature packs (horses, wolves, draugr and the like) are refused: F.A.P.S plays animations
+  made for people.
 - **Skyrim's skeleton**: a loose `skeleton.hkx` in a folder called `character assets`, from XPMSSE.
 
 ## Why the skeleton is needed

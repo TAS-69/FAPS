@@ -342,22 +342,54 @@
 
     static void CountNotGameWindow() { g_frameStats.notGameWindow.fetch_add(1, std::memory_order_relaxed); }
 
-    static void LogFrameGenerationModules()
+    // The frame-generation libraries loaded now, and which frame generation they make up when that can be told: the
+    // game loads Streamline's interposer whatever the card, and may load more than one maker's frame generation (AMD's
+    // and Intel's side by side, say), with its own settings choosing which runs.
+    struct FrameGenerationLoaded
+    {
+        std::string libraries;  // "a.dll, b.dll"; empty for none
+        std::string kind;       // "AMD FSR frame generation" when one maker's alone is loaded; empty otherwise
+    };
+    static FrameGenerationLoaded FrameGenerationNow()
     {
         static const char* const kModules[] = {
             "sl.interposer.dll", "sl.dlss_g.dll", "nvngx_dlssg.dll",
             "amd_fidelityfx_loader_dx12.dll", "amd_fidelityfx_framegeneration_dx12.dll",
             "libxess_fg.dll" };
-        std::string loaded;
+        FrameGenerationLoaded now;
         for (const char* m : kModules)
             if (GetModuleHandleA(m))
-                loaded += (loaded.empty() ? "" : ", ") + std::string(m);
+                now.libraries += (now.libraries.empty() ? "" : ", ") + std::string(m);
+        const bool dlss = GetModuleHandleA("sl.dlss_g.dll") || GetModuleHandleA("nvngx_dlssg.dll");
+        const bool fsr = GetModuleHandleA("amd_fidelityfx_framegeneration_dx12.dll") != nullptr;
+        const bool xess = GetModuleHandleA("libxess_fg.dll") != nullptr;
+        if (int(dlss) + int(fsr) + int(xess) == 1)
+            now.kind = dlss ? "DLSS frame generation" : fsr ? "AMD FSR frame generation" : "Intel XeSS frame generation";
+        return now;
+    }
+    // "frame-generation libraries are loaded (a.dll, b.dll)" or "AMD FSR frame generation is loaded (...)", for log lines.
+    static std::string FrameGenerationText()
+    {
+        const auto now = FrameGenerationNow();
+        if (now.libraries.empty())
+            return "no frame-generation library is loaded";
+        return (now.kind.empty() ? std::string("frame-generation libraries are") : now.kind + " is") + " loaded (" + now.libraries + ")";
+    }
+
+    static void LogFrameGenerationModules()
+    {
+        const auto now = FrameGenerationNow();
         static std::string s_last = "?";
-        if (loaded == s_last)
+        if (now.libraries == s_last)
             return;
-        s_last = loaded;
-        LOG("[frames] frame generation libraries loaded: %s.",
-            loaded.empty() ? "none" : loaded.c_str());
+        s_last = now.libraries;
+        if (now.libraries.empty())
+            LOG("[frames] frame generation libraries loaded: none.");
+        else if (!now.kind.empty())
+            LOG("[frames] frame generation libraries loaded: %s (%s).", now.libraries.c_str(), now.kind.c_str());
+        else
+            LOG("[frames] frame generation libraries loaded: %s (the game's own settings choose which, if any, runs).",
+                now.libraries.c_str());
     }
 
 

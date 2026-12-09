@@ -1,4 +1,4 @@
-# F.A.P.S SDK 2
+# F.A.P.S SDK 4
 
 The SDK for mod authors who want to use F.A.P.S from their own mod: play packs, press triggers, cast characters, add
 holds and facial expressions while a scene plays, read and change every setting, add their own actions to the Studio,
@@ -16,6 +16,7 @@ package is for people writing their own ASI mods; the same files are also in the
 | `examples/own_trigger_button.c` | Your own Next button in place of F.A.P.S's on-screen one |
 | `examples/live_hold.c` | SDK 2: a hold and a facial expression added while a scene plays, settings by name, events |
 | `examples/follow_camera.c` | SDK 3: a camera of your own that follows the player, and a cut to the pack's close-up |
+| `examples/walk_along.c` | SDK 4: the player takes an NPC's hand and they walk along together, the player still playing |
 | `LICENSE.txt` | Zero-Clause BSD |
 
 ## Using it
@@ -39,7 +40,7 @@ The full guide is on the wiki:
 - [SDK quick start](https://github.com/TAS-69/FAPS/wiki/SDK-Quick-Start): finding F.A.P.S, threads, versions
 - [SDK reference](https://github.com/TAS-69/FAPS/wiki/SDK-Reference): every call
 - [SDK events](https://github.com/TAS-69/FAPS/wiki/SDK-Events): what you can listen to, and in what order
-- [SDK examples](https://github.com/TAS-69/FAPS/wiki/SDK-Examples): the four examples explained, plus recipes
+- [SDK examples](https://github.com/TAS-69/FAPS/wiki/SDK-Examples): the five examples explained, plus recipes
 
 ## Versions
 
@@ -48,6 +49,7 @@ The full guide is on the wiki:
 | 1 | test builds | Actions, packs, triggers, state, listeners, library, playback, windows, characters, bodies, outfits |
 | 2 | 1.0.0 | Settings by name, live holds and expressions, sections, simulated bodies, spots and faces, event listeners |
 | 3 | 1.0.2 | The camera (who has the view, rigs of your own, cuts to shots), carried objects, screen effects |
+| 4 | 1.0.4 | Scenes that leave the player to the game and walk along with their cast, a hand held from outside the scene, the scene's speed, whether F.A.P.S would cast someone, where a character stands, steps for a walking NPC, a listener once a frame |
 
 ## Licence
 

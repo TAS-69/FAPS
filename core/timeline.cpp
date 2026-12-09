@@ -16,6 +16,8 @@ void Timeline::load(std::shared_ptr<const Pack> pack) {
     playing_ = finished_ = pending_ = started_ = false;
     time_ = done_ = looped_ = 0.;
     lapped_ = false;
+    laps_ = 0;
+    inSection_ = 0.;
     queued_.clear();
     section_ = sectionAt(0.);
 }
@@ -33,6 +35,8 @@ void Timeline::seek(double seconds) {
     pending_ = finished_ = false;
     started_ = false;
     lapped_ = false;
+    laps_ = 0;
+    inSection_ = 0.;
     queued_.clear();
 }
 
@@ -52,10 +56,13 @@ Lap Timeline::lap() const {
 }
 
 double Timeline::rate() const {
-    if (!pack_ || section_ < 0) return 1.;
+    double tempo = pack_ && pack_->tempo != 1.f ? std::clamp(static_cast<double>(pack_->tempo), .05, 10.) : 1.;
+    if (rate_ != 1.) tempo *= rate_;
+    if (!pack_ || section_ < 0) return tempo;
     const auto& section = pack_->sections[static_cast<std::size_t>(section_)];
     const double span = section.end - section.start;
-    return section.speedAt(span > 1e-6 ? static_cast<float>((time_ - section.start) / span) : 0.f);
+    const double speed = section.speedAt(span > 1e-6 ? static_cast<float>((time_ - section.start) / span) : 0.f);
+    return tempo == 1. ? speed : speed * tempo;
 }
 
 void Timeline::trigger() {
@@ -76,9 +83,20 @@ void Timeline::collect(double from, double to, std::vector<const Event*>& out) c
 
 Timeline::Step Timeline::advance(double seconds) {
     Step step;
+    // A stage waiting for Next stage moves on by itself after so long, when the pack's kind says so. A stage whose button
+    // lets the time round play out (SexLab's) is pressed during its last time round, so it goes round just so many times.
+    if (pack_ && playing_ && !finished_ && waiting()) {
+        inSection_ += std::clamp(std::isfinite(seconds) ? seconds : 0., 0., .5);
+        const int laps = pack_->advanceLaps - (waitingFor()->finish ? 1 : 0);
+        if ((pack_->advanceSeconds > 0.f && inSection_ >= pack_->advanceSeconds) || (pack_->advanceLaps > 0 && laps_ >= laps))
+            trigger();
+    }
     step.fired.swap(queued_);
     if (!pack_ || !playing_ || finished_ || duration_ <= 0.) return step;
     double left = std::clamp(std::isfinite(seconds) ? seconds : 0., 0., .5);
+    // Outside stages the clock runs at the pack's tempo alone (and the rate set from outside).
+    double tempo = pack_->tempo != 1.f ? std::clamp(static_cast<double>(pack_->tempo), .05, 10.) : 1.;
+    if (rate_ != 1.) tempo *= rate_;
     const auto reach = [&](double to) {
         if (to <= done_) return;
         collect(done_, to, step.fired);
@@ -88,9 +106,9 @@ Timeline::Step Timeline::advance(double seconds) {
     for (int guard = 0; guard < 64; ++guard) {
         started_ = true;
         if (section_ < 0) {
-            const double to = (std::min)(time_ + left, duration_);
+            const double to = (std::min)(time_ + left * tempo, duration_);
             reach(to);
-            left -= to - time_;
+            left -= tempo == 1. ? to - time_ : (to - time_) / tempo;
             time_ = to;
             if (time_ < duration_ || left <= 0.) break;
         } else {
@@ -112,6 +130,7 @@ Timeline::Step Timeline::advance(double seconds) {
                 if (stays && section.mode == Section::Mode::loop) {
                     looped_ += time_ - section.start;
                     lapped_ = true;
+                    ++laps_;
                     time_ = done_ = section.start;
                     step.wrapped = true;
                     if (left <= 0.) break;
@@ -126,13 +145,15 @@ Timeline::Step Timeline::advance(double seconds) {
             if (section_ + 1 < static_cast<int>(pack_->sections.size())) {
                 ++section_;
                 lapped_ = false;
+                laps_ = 0;
+                inSection_ = 0.;
                 if (left <= 0.) break;
                 continue;
             }
             // After the last section the timeline plays out to its end.
-            const double to = (std::min)(time_ + left, duration_);
+            const double to = (std::min)(time_ + left * tempo, duration_);
             reach(to);
-            left -= to - time_;
+            left -= tempo == 1. ? to - time_ : (to - time_) / tempo;
             time_ = to;
             if (time_ < duration_) break;
         }
@@ -140,6 +161,8 @@ Timeline::Step Timeline::advance(double seconds) {
             time_ = done_ = 0.;
             section_ = sectionAt(0.);
             lapped_ = false;
+            laps_ = 0;
+            inSection_ = 0.;
             pending_ = false;
             step.wrapped = true;
             if (left <= 0.) break;
@@ -209,6 +232,23 @@ std::vector<RoleLayer> roleAt(const Pack& pack, int role, double seconds,
         if (clip.role != role || now < clip.start || now > end(clip) || (now == end(clip) && now < finish)) continue;
         if (!motion(clip.motion)) continue;
         (overlays(clip) ? over : layers).push_back({&clip, at(clip, now), 1.f, overlays(clip)});
+    }
+    // In a hairline gap between clips that meet - stage times kept to four decimals, so one clip ends at 1.6666 and the
+    // next starts at 1.6667 - the nearer clip holds its edge frame. With none, the character was drawn in the game's own
+    // pose for that frame: a one-frame pop at stage changes and at a pack's last moment.
+    if (layers.empty() && over.empty()) {
+        constexpr float hairline = .02f;  // as clips that meet are told (neighbour, below)
+        const Clip* nearest = nullptr;
+        float gap = hairline;
+        for (const auto& clip : pack.clips) {
+            if (clip.role != role || !motion(clip.motion) || overlays(clip)) continue;
+            const float off = now < clip.start ? clip.start - now : now - end(clip);
+            if (off >= 0.f && off <= gap) {
+                gap = off;
+                nearest = &clip;
+            }
+        }
+        if (nearest) layers.push_back({nearest, at(*nearest, std::clamp(now, nearest->start, end(*nearest))), 1.f, false});
     }
     if (layers.empty()) {
         layers.swap(over);
@@ -341,7 +381,29 @@ bool sampleRole(const Pack& pack, int role, const std::vector<RoleLayer>& layers
     std::array<XMVECTOR, sCount> turns{};
     std::array<XMVECTOR, sFingers> places{};
     std::array<XMVECTOR, sCount> rests{};
-    auto facing = XMVectorZero();
+    // Two clips blending (a crossfade, a stage change): which way round each joint turns from one clip's pose to the
+    // other's is decided once, by the clips' poses where the crossfade begins, not again every frame. Poses nearly half a
+    // turn apart (a kiss into all fours) flipped between the two ways round as the newer clip moved, and the body shook
+    // through the whole blend, up to half a metre a frame.
+    std::size_t blending = 0;
+    float meetAt = 0.f;  // where the crossfade began: the latest start among them
+    for (const auto& layer : layers)
+        if (!layer.overlay && layer.weight > 0.f && motion(layer.clip->motion)) {
+            ++blending;
+            meetAt = (std::max)(meetAt, layer.clip->start);
+        }
+    const auto secondsAt = [](const Clip& clip, const Motion& source, float moment) {
+        const float length = source.duration();
+        const float t = clip.in + (moment - clip.start) * clip.speed;
+        return clip.loop && length > 1e-3f ? std::fmod((std::max)(t, 0.f), length) : std::clamp(t, 0.f, length);
+    };
+    std::array<XMVECTOR, sCount> firstReference{};
+    std::array<bool, sCount> referenced{};
+    // The facing, as turns from the first clip's: two clips facing opposite ways turn the body round one way, steadily,
+    // where adding their directions as arrows met in nothing half way and the body snapped round.
+    float firstYaw = 0.f, yawTurned = 0.f;
+    bool yawSeen = false;
+    constexpr float fullTurn = 6.28318531f;
     const auto& home = pack.roles[static_cast<std::size_t>(std::clamp(role, 0, int(pack.roles.size()) - 1))];
     for (auto& t : turns) t = XMVectorZero();
     for (auto& p : places) p = XMVectorZero();
@@ -351,6 +413,8 @@ bool sampleRole(const Pack& pack, int role, const std::vector<RoleLayer>& layers
         if (!source || layer.weight <= 0.f || layer.overlay) continue;
         MotionSample sample;
         sampleMotion(*source, layer.seconds, sample);
+        MotionSample reference;
+        if (blending > 1) sampleMotion(*source, secondsAt(*layer.clip, *source, meetAt), reference);
         const float unit = 1.f / source->leg, w = layer.weight;
         // The motion's own start is the role's spot; travel carries on from there.
         auto origin = source->places[sPelvis];
@@ -360,6 +424,13 @@ bool sampleRole(const Pack& pack, int role, const std::vector<RoleLayer>& layers
             const float part = std::clamp(layer.seconds / (std::max)(1e-3f, source->duration()), 0.f, 1.f);
             drift = {(last[0] - origin[0]) * part, 0.f, (last[2] - origin[2]) * part};
         }
+        if (layer.clip->travel != 1.f) {
+            // Its kind's travel setting: the hips' way across the floor shortened or lengthened, the body round them as
+            // animated.
+            const float keep = 1.f - layer.clip->travel;
+            const auto& hips = sample.place[sPelvis];
+            drift = {drift[0] + (hips[0] - origin[0] - drift[0]) * keep, 0.f, drift[2] + (hips[2] - origin[2] - drift[2]) * keep};
+        }
         for (int slot = 0; slot < sFingers; ++slot) {
             const auto& p = sample.place[slot];
             places[slot] += XMVectorSet((p[0] - origin[0] - drift[0]) * unit, p[1] * unit, (p[2] - origin[2] - drift[2]) * unit, 0) * w;
@@ -368,7 +439,20 @@ bool sampleRole(const Pack& pack, int role, const std::vector<RoleLayer>& layers
             rests[slot] += XMVectorSet(source->rest[slot][0], source->rest[slot][1], source->rest[slot][2], 0) * (unit * w);
             if (!sample.has[slot]) continue;
             auto q = XMVectorSet(sample.turn[slot][0], sample.turn[slot][1], sample.turn[slot][2], sample.turn[slot][3]);
-            if (XMVectorGetX(XMVector4Dot(q, turns[slot])) < 0.f) q = -q;
+            if (blending > 1 && reference.has[slot]) {
+                const auto r = XMVectorSet(reference.turn[slot][0], reference.turn[slot][1], reference.turn[slot][2], reference.turn[slot][3]);
+                // This clip's turn the same way round as its own where the crossfade began, then that the same way round
+                // as the first clip's there.
+                if (XMVectorGetX(XMVector4Dot(q, r)) < 0.f) q = -q;
+                if (!referenced[slot]) {
+                    firstReference[slot] = r;
+                    referenced[slot] = true;
+                } else if (XMVectorGetX(XMVector4Dot(r, firstReference[slot])) < 0.f) {
+                    q = -q;
+                }
+            } else if (XMVectorGetX(XMVector4Dot(q, turns[slot])) < 0.f) {
+                q = -q;
+            }
             turns[slot] += q * w;
             turnTotal[slot] += w;
         }
@@ -376,7 +460,8 @@ bool sampleRole(const Pack& pack, int role, const std::vector<RoleLayer>& layers
         float yaw = XMConvertToRadians(home.yaw + clip.yaw), x = home.x + clip.x, z = home.z + clip.z;
         if (clip.shared) {
             // Where the file puts this character, in the space it shares with the others.
-            const auto spot = XMVector3Transform(XMVectorSet(origin[0], 0, origin[2], 0), XMMatrixRotationY(source->yaw)) * sharedScale;
+            auto spot = XMVector3Transform(XMVectorSet(origin[0], 0, origin[2], 0), XMMatrixRotationY(source->yaw)) * sharedScale;
+            if (clip.spacing != 1.f) spot *= clip.spacing;  // its kind's spacing setting
             const auto turned = XMVector3Transform(spot, XMMatrixRotationY(yaw));
             x += XMVectorGetX(turned);
             z += XMVectorGetZ(turned);
@@ -386,7 +471,11 @@ bool sampleRole(const Pack& pack, int role, const std::vector<RoleLayer>& layers
         out.z += z * w;
         out.lift += clip.lift * w;
         out.leg += source->leg * w;
-        facing += XMVectorSet(std::sin(yaw), 0, std::cos(yaw), 0) * w;
+        if (!yawSeen) {
+            firstYaw = yaw;
+            yawSeen = true;
+        }
+        yawTurned += std::remainder(yaw - firstYaw, fullTurn) * w;
         total += w;
         if (w > strongest) {
             strongest = w;
@@ -421,7 +510,7 @@ bool sampleRole(const Pack& pack, int role, const std::vector<RoleLayer>& layers
     out.z *= share;
     out.lift *= share;
     out.leg *= share;
-    out.yaw = std::atan2(XMVectorGetX(facing), XMVectorGetZ(facing));
+    out.yaw = std::remainder(firstYaw + yawTurned * share, fullTurn);
     out.weight = (std::min)(1.f, total);
     for (const auto& layer : layers) {
         const auto* source = motion(layer.clip->motion);

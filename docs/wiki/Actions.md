@@ -61,7 +61,7 @@ mod that hides equipment through the game's own data, such as Item Hider - stays
 
 **If the game closes or crashes mid-scene.** Closing the game stops the scene and puts everything back. Until a change is
 put back it is also written to `bin64\FAPS\Put back.txt`, so after a crash the next session puts it back a few seconds
-after the world is up: outfit parts, and Hex Appeal's outfits, options and hidden outfit or underwear. Another mod's own
+after you're back in the world (not during the loading screen): outfit parts, and Hex Appeal's outfits, options and hidden outfit or underwear. Another mod's own
 actions are up to that mod.
 
 **Another mod's way of doing it.** A mod with its own outfit or item hiding can take these actions over through the SDK

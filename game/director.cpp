@@ -4,6 +4,7 @@
 #include <DirectXMath.h>
 
 #include "director.h"
+#include "config.h"
 
 #include "../sdk/include/faps.h"
 
@@ -55,6 +56,24 @@ State state;
 
 void tell(std::uint32_t event, std::uint32_t detail) { stage::note(event, detail); }
 
+}
+
+// Dev builds: [Debug] CameraCutGlideMs (0, cuts as cuts) glides an MMD camera's own cuts over that long, so the view
+// never jumps metres in one frame - for telling whether the game's own reaction to jumps of the view bears on the
+// crashes seen with the camera directed. Read again at most once a second.
+float cutGlide() {
+#ifndef FAPS_RELEASE
+    static unsigned long long readAt = 0;
+    static float glide = 0.f;
+    const auto now = GetTickCount64();
+    if (!readAt || now - readAt > 1000) {
+        readAt = now;
+        glide = std::clamp(config::number(L"Debug", L"CameraCutGlideMs", 0), 0, 3000) / 1000.f;
+    }
+    return glide;
+#else
+    return 0.f;
+#endif
 }
 
 void update(float seconds, const camera::Controls& controls, bool touched, const Options& options) {
@@ -143,8 +162,8 @@ void update(float seconds, const camera::Controls& controls, bool touched, const
             if (s.last == Who::user) g = (std::max)(g, .8f);
             g = (std::max)(g, s.nextGlide);
             s.nextGlide = 0.f;
-            // An MMD camera's own cuts are cuts.
-            if (mmdCut) g = 0.f;
+            // An MMD camera's own cuts are cuts (in dev builds, [Debug] CameraCutGlideMs glides them instead).
+            if (mmdCut) g = cutGlide();
             V3 eye, forward, up;
             if (g > 0.f && camera::view(eye, forward, up)) {
                 s.gliding = true;

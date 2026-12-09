@@ -44,4 +44,25 @@ ENDM
 FrameEntry FapsFrameEntry0, FapsFrameNext0
 FrameEntry FapsFrameEntry1, FapsFrameNext1
 
+; The game draws its HUD (minimap, trackers, prompts, markers) through renderHud(renderer, pass, first, last), which
+; starts with cmp r8d,r9d / je: an empty range (last = first) draws nothing. While FapsHideHud is set the range is
+; emptied. The entry touches no stack, so whatever comes next (the game, or another mod's route, such as Kliffhanger's
+; during dialogue) still sees the game's own return address and arguments. Follows Kliffhanger's KhHud (by TAS-69).
+PUBLIC FapsHudEntry
+PUBLIC FapsHudNext
+PUBLIC FapsHideHud
+
+.data
+FapsHudNext QWORD 0
+FapsHideHud BYTE 0
+
+.code
+FapsHudEntry PROC
+    cmp BYTE PTR [FapsHideHud], 0
+    je draw
+    mov r9d, r8d
+draw:
+    jmp QWORD PTR [FapsHudNext]
+FapsHudEntry ENDP
+
 END

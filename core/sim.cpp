@@ -620,7 +620,7 @@ SimReport solveGroup(std::vector<SimBody*>& bodies, const std::vector<SimHold>& 
         for (int s = 1; s < sFingers; ++s) {
             const auto i = static_cast<std::size_t>(s);
             if (!body.has_[i]) continue;
-            const float k = jointDamping;  // (a leading body's joints, its animation's but for what gives, never change from it)
+            const float k = jointDamping * std::clamp(body.limbDamping, 0.f, 4.f);  // (a leading body's joints, its animation's but for what gives, never change from it)
             const auto change = [&](int c) {
                 const auto at = static_cast<std::size_t>(c);
                 return k * ((num.joint[i][at] - was.joint[i][at]) - (anim.joint[i][at] - animWas.joint[i][at]));

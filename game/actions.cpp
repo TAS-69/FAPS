@@ -143,12 +143,21 @@ int witchOfActor(std::uintptr_t actor) {
 
 // FAPS's own: hides or shows every part of some groups, and keeps them so while the scene plays.
 void ownParts(std::uintptr_t actor, std::initializer_list<wardrobe::Group> groups, bool hidden, bool restore, bool keep = true);
-bool once = false;  // runNow: nothing held, nothing put back
+// runNow (the Outfit panel): nothing is put back. A part hidden there is held hidden until shown there again (the game shows
+// a character's weapons again within a second by itself); shown there, F.A.P.S lets go of it and the game has it.
+bool once = false;
 // Parts FAPS hid itself, by character. Showing an outfit skips what is not showing, so as not to show what the game
 // keeps hidden on purpose (empty slots, what Item Hider hides), but what FAPS hid it shows again.
 std::mutex ownHiddenLock;
 std::set<std::pair<std::uintptr_t, std::string>> ownHidden;
 // A part just hidden (or shown) by FAPS; `wasShowing`: whether it showed before. Hiding what already hid adds nothing.
+// The Outfit panel's change to one part: hidden is held hidden; shown is let go of and shown.
+bool panelPart(std::uintptr_t actor, const std::string& part, bool visible, bool* was = nullptr) {
+    if (!visible) return wardrobe::hold(actor, part, false, was);
+    wardrobe::forget(actor, part);
+    return showPart(actor, part, true, was);
+}
+
 void noteOwn(std::uintptr_t actor, const std::string& part, bool hidden, bool wasShowing) {
     std::lock_guard lock(ownHiddenLock);
     if (!hidden) ownHidden.erase({actor, part});
@@ -281,13 +290,19 @@ bool byHandler(const std::string& id, std::uintptr_t actor, const std::string& v
 }
 
 void ownParts(std::uintptr_t actor, std::initializer_list<wardrobe::Group> groups, bool hidden, bool restore, bool keep) {
-    keep = keep && !once;
     int changed = 0;
     for (const auto& part : wardrobe::parts(actor)) {
         if (std::find(groups.begin(), groups.end(), part.group) == groups.end()) continue;
         // Showing an outfit shows what it is made of, not what the game keeps hidden on purpose (empty slots) - but
         // what FAPS hid, it shows again.
         if (!hidden && !part.visible && !hidByUs(actor, part.name)) continue;
+        if (once) {
+            if (panelPart(actor, part.name, !hidden)) {
+                ++changed;
+                noteOwn(actor, part.name, hidden, part.visible);
+            }
+            continue;
+        }
         if (!keep) {
             if (showPart(actor, part.name, !hidden)) {
                 ++changed;
@@ -357,7 +372,7 @@ void run(const std::string& id, std::uintptr_t actor, const std::string& value, 
         const bool visible = id == "part.show";
         bool was = false;
         if (once) {
-            if (!showPart(actor, value, visible, &was))
+            if (!panelPart(actor, value, visible, &was))
                 LOG("The outfit part %s could not be %s: %s.", value.c_str(), visible ? "shown" : "hidden", partTrouble(actor, value, visible).c_str());
             else noteOwn(actor, value, !visible, was);
             return;

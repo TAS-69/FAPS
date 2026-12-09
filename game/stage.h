@@ -4,6 +4,7 @@
 #include "../core/sim.h"
 #include "../core/pack.h"
 #include "../core/timeline.h"
+#include "../core/tuning.h"
 #include "world.h"
 
 #include <cstdint>
@@ -35,8 +36,18 @@ struct Cast {
     std::string id;  // the character's game name, for remembering their girth
 };
 
+// How a scene is played (the SDK's play_pack_ex). As made, none of it: a scene holds the player and lays itself out.
+struct PlayFlags {
+    // The scene never takes the player: keys, mouse, camera and HUD stay the game's, and no trigger prompt shows.
+    bool playerFree = false;
+    // Each role is drawn where the game has its character now, facing their way: no marks, nobody moved at the start
+    // or at the end, every clip in place, and the ending a stay.
+    bool walkAlong = false;
+};
+
 // UI thread. Everything the stage needs is copied, so the caller may go on editing.
-void open(std::shared_ptr<const Pack> pack, std::shared_ptr<const std::filesystem::path> folder, std::vector<Cast> cast);
+void open(std::shared_ptr<const Pack> pack, std::shared_ptr<const std::filesystem::path> folder, std::vector<Cast> cast,
+          PlayFlags flags = {});
 // The same pack edited: keeps the time, the cast and what plays.
 void edit(std::shared_ptr<const Pack> pack);
 void setCast(std::size_t role, const Cast& cast);
@@ -61,6 +72,7 @@ struct Status {
     std::string message;     // what is in the way, if anything
     std::vector<bool> shown; // per role: drawn with the scene's pose
     std::vector<float> lockGaps;  // per lock of the pack: metres between its parts' surfaces now; negative inside, NaN when it is not holding
+    PlayFlags flags;              // how it was asked to play
 };
 Status status();
 
@@ -123,6 +135,29 @@ std::uint32_t addHold(int holderRole, const std::string& holderSpot, int heldRol
                       float strength = 1.f);
 bool releaseHold(std::uint32_t id, float blendOut);
 int releaseAddedHolds(float blendOut);
+// A hold whose holder is a character outside the scene (the player): `actor`'s `actorSpot` holds role `heldRole`'s
+// `heldSpot`, read each frame from where the game draws them. `reach`: their arm reaches too, posed alone over the
+// game's own pose. An id as addHold's; 0 when it cannot be (no scene, a child either side, unknown spots).
+std::uint32_t holdFromOutside(int heldRole, const std::string& heldSpot, std::uintptr_t actor, const std::string& actorSpot, float blendIn,
+                              float seconds, float strength, bool reach);
+// The scene's speed from now on, on top of everything else (0.1 to 4; 1 as authored). False with no scene.
+bool setRate(double rate);
+// Whether F.A.P.S would cast this character: 1 yes, 0 never (a child by id or by legs, not a person, the player,
+// gone), -1 not known yet (not drawn and measured: they're watched till they are). Cached; cheap; any thread.
+int castable(std::uintptr_t actor);
+// Game thread: a character cast in a walk-along scene stepped to `place` (horizontal; the height is the game's),
+// facing `yaw`, at most 0.6 m from where the game has them, once a frame. False when refused.
+bool stepCharacter(std::uintptr_t actor, const Vec3& place, float yaw);
+// SDK 4's character_place: where F.A.P.S stepped them this frame or the last while the game takes the steps, else where the
+// game has them (held back by a wall, a crowd). The game draws a body a frame behind what is written into it, so a mod
+// stepping someone from where it read them saw them a frame back each time, overshot, and came back: steps went 4 cm on
+// and 1 cm back, every other frame (HH-01 B on 0.6.96).
+bool characterPlace(std::uintptr_t actor, Vec3& place, float& yaw);
+// Called once a frame on the game's thread before anyone is posed, with nothing of F.A.P.S held, `seconds` since the
+// last. The same callback and user are one listener; 16 at most.
+using FrameListener = void (*)(void* user, float seconds);
+bool addFrameListener(FrameListener callback, void* user);
+bool removeFrameListener(FrameListener callback, void* user);
 // Objects carried (core/pack.h, Attachment) added while the scene plays: role `role`'s carrying bone `object` put on
 // role `other`'s `to` (a carrying bone or a body spot), `move` metres and `turn` degrees (yaw, pitch, roll) from it,
 // coming in over `blendIn`, for `seconds` (0 or less: till released). Returns its id, 0 when it could not be added.
@@ -171,6 +206,12 @@ std::vector<std::pair<std::uint32_t, std::uint32_t>> takeEvents();
 std::vector<std::pair<std::uint32_t, std::uint32_t>> takeEndedEvents();
 
 void setPartnerContacts(bool on);
+// Settings > Advanced > Animation: how each kind of animation plays (core/tuning.h), from Settings.ini over FAPS.ini.
+// A change shows at once and is saved when `save`; a scene playing takes it on then, as if its pack were edited.
+void loadTuning();
+void setTuning(tuning::Group group, tuning::Key key, float value, bool save);
+// The group's values back to FAPS.ini's, or as made.
+void resetTuning(tuning::Group group);
 // Settings > Screen effects: off, no scene's effects are put together at all (screenLook stays neutral).
 void setScreenEffects(bool on);
 void setAudioOffset(float milliseconds);

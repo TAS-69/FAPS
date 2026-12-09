@@ -6,6 +6,7 @@
 #include "json.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <array>
 #include <cmath>
@@ -973,6 +974,14 @@ bool readPackText(const std::string& text, Pack& pack, std::string& error) {
     return true;
 }
 
+namespace {
+std::atomic<FileObserver> fileObserver{nullptr};
+void told(const std::filesystem::path& file, bool wrote) {
+    if (const auto observer = fileObserver.load(std::memory_order_acquire)) observer(file, wrote);
+}
+}
+void observeFiles(FileObserver observer) { fileObserver.store(observer, std::memory_order_release); }
+
 bool savePack(const std::filesystem::path& folder, const Pack& pack, std::string& error) {
     std::error_code failed;
     std::filesystem::create_directories(folder / L"motions", failed);
@@ -989,12 +998,14 @@ bool savePack(const std::filesystem::path& folder, const Pack& pack, std::string
     failed.clear();
     std::filesystem::rename(temporary, target, failed);
     if (failed) error = "The pack could not be saved.";
+    else told(target, true);
     return !failed;
 }
 
 bool loadPack(const std::filesystem::path& folder, Pack& pack, std::string& error) {
     std::vector<char> bytes;
     if (!readAll(folder / L"pack.json", bytes, 16 * 1024 * 1024)) { error = "pack.json could not be read."; return false; }
+    told(folder / L"pack.json", false);
     return readPackText(std::string(bytes.begin(), bytes.end()), pack, error);
 }
 
@@ -1045,16 +1056,37 @@ std::filesystem::path installPack(const std::filesystem::path& file, const std::
     Pack pack;
     if (!readPackText(std::string(bytes.data() + manifest->offset, manifest->size), pack, error)) return {};
     auto base = safeName(pack.name);
-    std::filesystem::path folder;
+    std::filesystem::path folder, free;
     std::error_code failed;
-    // The same pack again replaces itself; another pack of the same name gets its own folder.
-    for (int n = 1; n < 1000; ++n) {
-        folder = library / std::filesystem::u8path(n == 1 ? base : base + " " + std::to_string(n));
-        if (!std::filesystem::exists(folder, failed)) break;
+    // The same pack again replaces itself, wherever it is in the library: the Studio of F.A.P.S 1.0.3 and before put
+    // every pack it made in a folder named "Pack", "Pack 2"... whatever its name, and its export installed beside it was
+    // a second copy of it, with the same id. Another pack of the same name gets a folder of its own.
+    const auto samePack = [&](const std::filesystem::path& where) {
         Pack there;
         std::string ignored;
-        if (!pack.id.empty() && loadPack(folder, there, ignored) && there.id == pack.id) break;
+        return !pack.id.empty() && loadPack(where, there, ignored) && there.id == pack.id;
+    };
+    for (int n = 1; n < 1000; ++n) {
+        const auto named = library / std::filesystem::u8path(n == 1 ? base : base + " " + std::to_string(n));
+        if (!std::filesystem::exists(named, failed)) {
+            free = named;
+            break;
+        }
+        if (samePack(named)) {
+            folder = named;
+            break;
+        }
     }
+    if (folder.empty() && !pack.id.empty())
+        for (std::filesystem::directory_iterator it(library, failed), last; !failed && it != last; it.increment(failed)) {
+            std::error_code ignored;
+            if (it->is_directory(ignored) && samePack(it->path())) {
+                folder = it->path();
+                break;
+            }
+        }
+    if (folder.empty()) folder = free;
+    if (folder.empty()) { error = "The library has no room for another pack of that name."; return {}; }
     std::filesystem::create_directories(folder / L"motions", failed);
     std::filesystem::create_directories(folder / L"sounds", failed);
     if (std::any_of(items.begin(), items.end(), [](const Item& item) { return item.name.rfind("cameras/", 0) == 0; }))
@@ -1062,9 +1094,12 @@ std::filesystem::path installPack(const std::filesystem::path& file, const std::
     for (const auto& item : items) {
         const std::vector<char> data(bytes.begin() + static_cast<std::ptrdiff_t>(item.offset), bytes.begin() + static_cast<std::ptrdiff_t>(item.offset + item.size));
         if (crc32(data) != item.crc) { error = "The pack file is damaged."; return {}; }
-        std::ofstream out(folder / std::filesystem::u8path(item.name), std::ios::binary | std::ios::trunc);
-        out.write(data.data(), static_cast<std::streamsize>(data.size()));
-        if (!out) { error = "The pack could not be unpacked."; return {}; }
+        {
+            std::ofstream out(folder / std::filesystem::u8path(item.name), std::ios::binary | std::ios::trunc);
+            out.write(data.data(), static_cast<std::streamsize>(data.size()));
+            if (!out) { error = "The pack could not be unpacked."; return {}; }
+        }
+        told(folder / std::filesystem::u8path(item.name), true);
     }
     return folder;
 }

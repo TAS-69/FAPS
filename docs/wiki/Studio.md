@@ -33,7 +33,7 @@ The toolbar's rows wrap to the window's width, so nothing is ever hidden off the
 | **Play** / **Pause** | Plays the pack on the cast, from the playhead |
 | **\|<** | Back to the start |
 | **+ Animation** | An FBX, GLB, glTF, VMD or VPD file, at the playhead, on the selected character. An MMD face or camera file adds its faces or its camera. See [MMD motions and cameras](MMD-Motions-and-Cameras) |
-| **+ Game clip** | One of the game's own animations: type at least three letters to search (for example `phw dance`), then click one |
+| **+ Game clip** | One of the game's own animations: type at least three letters to search (for example `phw dance`), then click one. The few that can't play in F.A.P.S (a bow's string, a clip for another skeleton) say why when you click them |
 | **+ Sound** | A WAV, MP3, M4A, AAC, WMA or FLAC file, at the playhead |
 | **+ Action** | An outfit change, a part hidden, or anything another mod offers, at the playhead. See [Actions](Actions) |
 | **+ Expression** | A face for the selected character at the playhead. See [Expressions](Expressions) |

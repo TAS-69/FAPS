@@ -22,6 +22,8 @@ Hover over any control for a moment to see what it does. The keys in use are lis
 | **Block game input while F.A.P.S is open** | on/off (on) | The game gets no keys, mouse or controller from you while F.A.P.S is open, so reaching for a window never turns the camera. Close F.A.P.S with its key to play. Off, the mouse turns the game's camera away from the windows | `BlockGameInput` |
 | **Hold the player still while a scene plays** | on/off (on) | The game gets no keys or mouse from you until the scene stops, so nobody walks or swings mid-dance | `HoldPlayer` |
 | **Free camera while a scene plays** | on/off (on) | Fly the view anywhere: mouse to look, WASD to move, Space and Ctrl for up and down, Shift faster, Alt slower | `FreeCamera` |
+| **Hide the game's HUD while you film** | on/off (on) | While the free camera has the view, the game's minimap, quest trackers, prompts and markers step out of the shot, the way they do at the barber. They're back the moment the scene stops. Needs the free camera | `HideGameHud` |
+| **Show the camera keys at the top** | on/off (on) | The line at the top of the screen while you film: who has the camera, and the keys that fly it. Off, nothing of F.A.P.S's is left on screen while the scene plays with every window closed. Needs the free camera | `ShowCameraHint` |
 | **MMD cameras direct the free camera** | on/off (off) | A pack with an MMD camera on its Camera lane films the scene itself. Needs the free camera. See [MMD motions and cameras](MMD-Motions-and-Cameras) | `MmdCamera` |
 | **Camera shots direct the free camera** | on/off (on) | A pack's placed shots film the scene. Needs the free camera. See [Cameras and shots](Cameras-and-Shots) | `PackShots` |
 | **Camera comes back after** | never, 1 to 30 s (3 s) | Moving or looking takes the camera from a shot; it goes back once you leave it still this long | `CameraTakeBack` (0 is never) |
@@ -30,7 +32,9 @@ Hover over any control for a moment to see what it does. The keys in use are lis
 | **Windows fade while a scene plays** | on/off (on) | Every window but its Play/Pause button turns see-through while a scene plays | `FadeWhilePlaying` |
 | **Faded windows show** | 5% to 100% (20%) | How much of a faded window still shows | `FadeOpacity` |
 
-Under the camera switch, **Camera:** says whether the free camera is ready on this game version.
+Under the camera switch, **Camera:** says whether the free camera is ready on this game version, and **Game HUD:**
+whether F.A.P.S can hide the game's HUD on it ("starts with the first scene you film", "ready", "hidden now", or
+"unavailable" and why).
 
 ### Windows fade while a scene plays
 
@@ -83,11 +87,13 @@ The three "follows" and "gives" settings are stored the other way round in the I
 
 ## Advanced
 
-Rotation limits, the solver, buffers and thresholds, easing and blending, fitting, faces, and the list of other mods
-F.A.P.S has seen. Each has its own page: [Advanced settings](Advanced-Settings).
+Rotation limits, the solver, buffers and thresholds, easing and blending, fitting, faces, how each kind of animation
+plays (game and imported clips, Skyrim, MMD), the list of other mods F.A.P.S has seen, and the mods that have touched
+F.A.P.S this session. Each has its own page: [Advanced settings](Advanced-Settings).
 
 ## For other mods
 
 Every setting on this page and in Advanced can be read and changed by name, with `Settings.<key>` for the window's
-own (`Settings.Volume`) and `Simulation.<key>` for the rest (`Simulation.Speed`). See
+own (`Settings.Volume`) and `Simulation.<key>` for the rest (`Simulation.Speed`). The Animation groups are the
+exception for now: they're the player's own, in `Settings.ini` only. See
 [SDK reference: settings](SDK-Reference#settings).

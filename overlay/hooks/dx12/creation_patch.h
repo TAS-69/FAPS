@@ -119,6 +119,7 @@
         {
             g_factoryInPlace = true;
             g_factoryOwnTramp = oFactoryCreateSwapChainForHwnd;
+            ::ml::hooks::NoteHookPlaced("DXGI's CreateSwapChainForHwnd", fn, reinterpret_cast<const void*>(&hkFactoryCreateSwapChainForHwnd));
             LOG("FG: CreateSwapChainForHwnd detoured in place in %s. The factory slot is preserved.",owner);
             WatchCreationDetour();
         }

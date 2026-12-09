@@ -12,6 +12,7 @@
 #include "../game/triggers.h"
 #include "../core/spots.h"
 #include "../core/holds.h"
+#include <functional>
 #include "../game/world.h"
 
 #include <cstdarg>
@@ -52,6 +53,13 @@ struct Person {
     bool watched = false;  // as the game's, a build is known only for a character being watched
     int moves = 0, firmMoves = 0;
     std::uint32_t key = 0;  // the game's key for who they are (4 Damiane, 1 Kliff); 0 for an NPC of no account
+    bool drawn = true;      // the game draws (and updates) them; an NPC it has set aside is in its list but not drawn
+    std::string id = "NHW_Adult_Pretend";  // the game's id for them
+    // The ground under them, as the game settles a walker on it each frame (groundFrame), and where it draws them: a frame
+    // behind what was last written into the body, as the game does (HH-01 B: a step read back a frame later read 4 cm short).
+    std::function<float(float x, float z)> ground;
+    Vec3 drawnAt{}, wasAt{};
+    float wallX = 1e9f;  // the game keeps them short of a wall across x (a step past it is held back)
 };
 std::map<std::uintptr_t, Person> people;
 std::vector<std::string> ran;
@@ -91,7 +99,7 @@ std::vector<XMVECTOR> drawn(const Person& p, std::vector<XMVECTOR>* turns = null
             m.r[3] = place ? XMVectorSet((*place)[0], (*place)[1], (*place)[2], 1) : matrix(locals[bone]).r[3];
             locals[bone] = matrix(m);
         };
-        set(p.pose->fit.root, p.pose->fit.rootTurn, &p.pose->fit.rootPlace);
+        if (!p.pose->jointsOnly) set(p.pose->fit.root, p.pose->fit.rootTurn, &p.pose->fit.rootPlace);
         // A joint placed against its parent (a carried object's bone) sits there; the rest keep their build's length.
         for (const auto& joint : p.pose->fit.joints) set(joint.bone, joint.local, joint.placed ? &joint.place : nullptr);
     }
@@ -153,7 +161,17 @@ bool readPlacement(std::uintptr_t actor, Placement& place) {
     carryOutMoves();
     if (!actorAlive(actor)) return false;
     place = people[actor].place;
+    if (people[actor].ground) place.position = people[actor].drawnAt;
     return true;
+}
+// The game's own frame for those on the ground: drawn where they stood, then settled onto the ground under them.
+void groundFrame() {
+    for (auto& [actor, p] : people) {
+        if (!p.ground) continue;
+        p.drawnAt = p.wasAt;
+        p.place.position[1] = p.ground(p.place.position[0], p.place.position[2]);
+        p.wasAt = p.place.position;
+    }
 }
 bool readDrawnPlacement(std::uintptr_t actor, Placement& place) { return readPlacement(actor, place); }
 // As the game does with an NPC: a short move that leaves their other records behind is put back.
@@ -172,6 +190,14 @@ bool moveCharacter(std::uintptr_t actor, const Vec3& position, float yaw, bool f
     people[actor].place.rotation = yawed(yaw);
     return true;
 }
+bool stepBody(std::uintptr_t actor, float x, float z, float yaw) {
+    if (!actorAlive(actor)) return false;
+    ++people[actor].moves;
+    people[actor].place.position[0] = (std::min)(x, people[actor].wallX);
+    people[actor].place.position[2] = z;
+    people[actor].place.rotation = yawed(yaw);
+    return true;
+}
 float facingOf(const Quat& r) { const auto f = XMVector3Rotate(XMVectorSet(0, 0, -1, 0), q(r)); return std::atan2(-XMVectorGetX(f), -XMVectorGetZ(f)); }
 void holdCharacter(std::uintptr_t actor, bool held) { people[actor].held = held; }
 void releaseHolds() { for (auto& [id, p] : people) p.held = false; }
@@ -186,8 +212,11 @@ bool actorGirth(std::uintptr_t actor, Girth& girth) {
     girth = measureGirth(*people[actor].binding->rig, people[actor].build);
     return true;
 }
+std::uint64_t actorSeenAgo(std::uintptr_t actor) {
+    return actorAlive(actor) && people[actor].watched && people[actor].drawn ? 0 : ~0ull;
+}
 bool actorBuild(std::uintptr_t actor, std::shared_ptr<const Binding>& binding, std::vector<Matrix>& locals) {
-    if (!actorAlive(actor) || !people[actor].watched) return false;
+    if (!actorAlive(actor) || !people[actor].watched || !people[actor].drawn) return false;
     auto& p = people[actor];
     binding = p.binding;
     locals = p.build;
@@ -197,11 +226,34 @@ bool actorBuild(std::uintptr_t actor, std::shared_ptr<const Binding>& binding, s
             m.r[3] = place ? XMVectorSet((*place)[0], (*place)[1], (*place)[2], 1) : matrix(locals[bone]).r[3];
             locals[bone] = matrix(m);
         };
-        set(p.pose->fit.root, p.pose->fit.rootTurn, &p.pose->fit.rootPlace);
+        if (!p.pose->jointsOnly) set(p.pose->fit.root, p.pose->fit.rootTurn, &p.pose->fit.rootPlace);
         // A joint placed against its parent (a carried object's bone) sits there; the rest keep their build's length.
         for (const auto& joint : p.pose->fit.joints) set(joint.bone, joint.local, joint.placed ? &joint.place : nullptr);
     }
     return true;
+}
+// The game's own pose: their build as it stands, before any pose of the scene's, and where they stand.
+bool actorOwnPose(std::uintptr_t actor, std::shared_ptr<const Binding>& binding, std::vector<Matrix>& locals, Placement& stood) {
+    if (!actorAlive(actor) || !people[actor].watched || !people[actor].drawn || !people[actor].binding) return false;
+    binding = people[actor].binding;
+    locals = people[actor].build;
+    stood = people[actor].place;
+    return true;
+}
+void wantOwnPose(std::uintptr_t, bool) {}
+bool characterId(std::uintptr_t actor, std::string& id) {
+    if (!actorAlive(actor)) return false;
+    id = people[actor].id;
+    return !id.empty();
+}
+bool humanId(const std::string& id) {
+    for (const auto* other : {"Animal_", "Monster_", "Vehicle_", "Horse", "Gimmick"}) if (id.rfind(other, 0) == 0) return false;
+    return true;
+}
+bool childId(const std::string& id) {
+    std::string lower(id);
+    for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return lower.find("child") != std::string::npos;
 }
 void setPose(std::uintptr_t actor, std::shared_ptr<const BodyPose> pose) { people[actor].pose = std::move(pose); }
 bool poseShown(std::uintptr_t actor) { return people[actor].pose != nullptr; }

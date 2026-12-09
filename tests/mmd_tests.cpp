@@ -160,6 +160,47 @@ int main(int argc, char** argv) {
         const auto shinRest = minus(restAt(MmdJoint::leftAnkle), restAt(MmdJoint::leftKnee));
         check(std::abs(degreesBetween(shinNow, shinRest) - 60.f) < 1.f, "with IK off, the knee key bends the leg");
     }
+    // ---- Reading choices (Settings > Advanced > Animation > MMD) ----------------------------------
+    {
+        // The squat again, read with the leg IK off: the feet go down with the body; with the centre at half, the body
+        // drops half as far; as made, the very same pose as without options.
+        Vmd vmd;
+        vmd.bones = {{L"センター", 0, zero, identity}, {L"センター", 30, {0, -2, 0}, identity},
+                     {L"左足ＩＫ", 0, zero, identity}, {L"右足ＩＫ", 0, zero, identity}};
+        const auto motion = read(vmd);
+        const auto squatRest = mmdRest(motion);
+        MmdPose plain, made;
+        poseMmd(motion, squatRest, 30.f, plain);
+        poseMmd(motion, squatRest, 30.f, made, MmdOptions{});
+        check(std::memcmp(&plain, &made, sizeof plain) == 0, "the reading choices as made pose exactly as without them");
+        MmdOptions noIk;
+        noIk.legIk = false;
+        poseMmd(motion, squatRest, 30.f, pose, noIk);
+        const float ankleDrop = squatRest.at(MmdJoint::leftAnkle)[1] - pose.place[at(MmdJoint::leftAnkle)][1];
+        std::printf("leg IK off: the left ankle drops %.3f units with the centre\n", ankleDrop);
+        check(std::abs(ankleDrop - 2.f) < .01f, "with Leg IK off, the feet go down with the body");
+        MmdOptions half;
+        half.centre = .5f;
+        poseMmd(motion, squatRest, 30.f, pose, half);
+        check(std::abs(pose.place[at(MmdJoint::leftHip)][1] - (squatRest.at(MmdJoint::leftHip)[1] - 1.f)) < 1e-3f,
+              "Centre and groove at half: the centre carries the body half as far");
+    }
+    {
+        // A twist key that is not about the limb: locked, only its turn about the arm counts and the elbow (on that axis) stays;
+        // unlocked, the whole turn swings it.
+        Vmd vmd;
+        vmd.bones = {{L"左腕捩", 0, zero, axisTurn(0, 1, 0, 40)}};
+        const auto motion = read(vmd);
+        MmdPose locked, free;
+        poseMmd(motion, rest, 0.f, locked);
+        MmdOptions unlocked;
+        unlocked.twistLock = false;
+        poseMmd(motion, rest, 0.f, free, unlocked);
+        const float lockedMove = distance(locked.place[at(MmdJoint::leftElbow)], restAt(MmdJoint::leftElbow));
+        const float freeMove = distance(free.place[at(MmdJoint::leftElbow)], restAt(MmdJoint::leftElbow));
+        std::printf("arm twist: the elbow moves %.3f units locked, %.3f unlocked\n", lockedMove, freeMove);
+        check(lockedMove < .01f && freeMove > .1f, "Arm twist correction off lets a twist key turn the arm as written");
+    }
 
     // ---- Arms ------------------------------------------------------------------------------------
     const auto armDirection = [&](const MmdPose& p) { return minus(p.place[at(MmdJoint::leftElbow)], p.place[at(MmdJoint::leftArm)]); };

@@ -93,8 +93,11 @@ void tick() {
         load();
         if (left.empty()) return;
         const auto now = GetTickCount64();
-        // A world that is up: a player, and characters being drawn (a loading screen has a player but draws none).
-        if (!playerActor() || now - lastCharacterDrawn() > 1500) {
+        // A world that is up: the player in the game's list of actors and drawn, frame after frame, for a few seconds.
+        // Characters being drawn alone was too weak a sign: a loading world uploads their models too, and a crashed
+        // session's changes were put back in the loading tunnel, 30 s before the world showed.
+        const auto player = playerActor();
+        if (!player || !actorAlive(player) || now - lastPlayerDrawn() > 1500) {
             worldSince = 0;
             return;
         }

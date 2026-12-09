@@ -79,6 +79,10 @@ public:
 
     // Takes the character's build from the game's local pose. False when the pose is not usable.
     bool measure(const std::vector<Matrix>& locals);
+    // Stands the measured body in the game's own pose: each joint turned as `locals` has it, the root where it has it.
+    // For a character F.A.P.S doesn't pose (one holding a role's hand from outside the scene): where their parts are,
+    // and their own pose to reach one arm from. False until measured.
+    bool takePose(const std::vector<Matrix>& locals);
     bool measured() const { return measured_; }
     const std::string& problem() const { return problem_; }  // why the last measure was refused
     void girth(const Girth& value) { girth_ = value; }

@@ -43,5 +43,7 @@ int wmain(int argc, wchar_t** argv) {
     for (std::uint32_t i = 0; i < a.partSwitchSiteCount; ++i) show("partSwitch site", a.partSwitchSites[i]);
     show("itemTransform", a.itemTransform);
     show("nodeWorld", a.nodeWorld);
+    show("renderHud", a.renderHud);
+    show("HUD site", a.hudSite);
     return a.ready && a.missing.empty() ? 0 : 1;
 }

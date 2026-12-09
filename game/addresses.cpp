@@ -382,6 +382,16 @@ Addresses resolve(const Image& image) {
                            "48 85 C0 74 6B 80 78 15 00 75 65");
     a.nodeWorldCache = find.one("4C 8B DC 49 89 73 10 49 89 7B 18 55 49 8D 6B A1 48 81 EC 90 00 00 00 83 B9 44 02 00 00 00 41 0F B6 F0 48 8B FA");
     if (!want("carried items", {a.itemTransform, a.nodeWorld, a.nodeWorldCache})) a.itemTransform = a.nodeWorld = a.nodeWorldCache = 0;
+    // renderHud starts by comparing its range: cmp r8d,r9d; je (nothing to draw), then keeps first and last (r14d, r13d).
+    // The game calls it from one place; with any other number of callers it is left alone.
+    a.renderHud = find.one("45 3B C1 0F 84 ?? ?? ?? ?? 48 89 5C 24 10 44 89 44 24 18 48 89 4C 24 08 55 56 57 41 54 41 55 41 56 41 57 "
+                           "48 81 EC ?? ?? ?? ?? 45 8B E9 45 8B F0");
+    {
+        std::uint32_t sites[2]{};
+        const auto count = a.renderHud ? find.callers(static_cast<std::uint32_t>(a.renderHud), sites, 2) : 0;
+        a.hudSite = count == 1 ? sites[0] : 0;
+    }
+    if (!want("HUD hiding", {a.renderHud, a.hudSite})) a.renderHud = a.hudSite = 0;
 
     // The game registers its AI events by name, and each registration ends by filling that event's 16-byte record:
     // lea r14,[name] ... lea rcx,[record]; mov r8b,1; call. All the names wanted are looked up in one pass over the code.

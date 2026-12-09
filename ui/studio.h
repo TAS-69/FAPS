@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../core/folders.h"
 #include "../game/library.h"
 #include "../game/stage.h"
 
@@ -77,6 +78,12 @@ bool picking();
 
 bool inputText(const char* label, std::string& value, const char* hint = nullptr);
 void tip(const char* text);
+
+// The player's own folders for their packs (core/folders.h), kept in bin64\FAPS\Folders.json, never in a pack.
+folders::Library& packFolders();
+void savePackFolders();
+// The key a pack is filed by: its id, or its folder's name for a pack without one.
+std::string packKey(const library::Item& item);
 
 void drawStudio();
 

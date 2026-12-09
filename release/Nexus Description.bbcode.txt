@@ -11,13 +11,26 @@ The full guide, with simple and advanced pages for every feature and the SDK, is
 
 Questions, help and pack sharing also happen on the [url=https://discord.gg/fAFPPEDgpQ][b][color=#FFCD5C]Mostly Stable HQ Discord[/color][/b][/url]: [b]#faps-support[/b] for help, [b]#faps-bug-reports[/b] for bugs and [b]#faps-packs[/b] to share what you make. The Posts and Bugs tabs here work too.
 
-[size=4][color=#F75C7C][b]Fixed in 1.0.3[/b][/color][/size]
+[size=4][color=#F75C7C][b]New in 1.0.4[/b][/color][/size]
 [list]
-[*][b]Faces that fit[/b] - expressions no longer swell faces. Each one now goes on over the face of the head the character actually wears, so Damiane keeps her own face while she smiles, blinks and sings along. Checked on Damiane, Kliff, a female soldier, a witch, a few townsfolk and one rather patient ogre.[/*]
-[*][b]MMD faces[/b] - a smirk, smiling brows or an eye smile now moves only its own part of the face, as it does in MMD, instead of the game's whole smug or happy face for the entire song. Dances imported with 1.0.2 keep their old faces until imported again.[/*]
-[*][b]Blinks and lip sync[/b] - a blink held shut no longer squeezes the whole face, and a smile's cheeks now give way when the mouth opens.[/*]
-[*][b]Studio[/b] - [b]+ Animation[/b] keeps an MMD file's faces and camera, and a face block can keep to the brows, the eyes or the mouth.[/*]
+[*][b]Tabs and folders[/b] - the Play window sorts your packs by kind in tabs under the search bar (FBX, MMD, SexLab and the rest), and you can make your own folders, folders inside folders too. Drag a pack in, or right-click it and Move to folder. Your folders never touch the packs, so nothing you share changes.[/*]
+[*][b]Animation settings for each kind[/b] - in [b]Settings > Advanced > Animation[/b], separate controls for game and imported clips, Skyrim and MMD: speed, blends, how far a walk carries the body, fitting, hand reach and face strength, plus Skyrim's stages moving on by themselves after so many rounds and MMD's camera distance, blinks and lip sync. Left alone, every pack plays exactly as before.[/*]
+[*][b]A clean shot[/b] - while you film with the free camera, the game's HUD (minimap, quest trackers, markers) steps out of the way, and the line of camera keys at the top can be switched off too.[/*]
+[*][b]Who touched my packs?[/b] - when another mod changes your packs, your settings or F.A.P.S itself, [b]FAPS.log[/b] says which mod, what it changed and when, and Settings lists it under [b]Other mods touching F.A.P.S[/b]. So if a pack suddenly loops forever, you'll know whether it was me.[/*]
+[*][b]About 6,300 more of the game's own animations[/b] go into a pack now, the plain adult walks and idles among them.[/*]
+[*][b]SDK 4[/b] - walk-along scenes that leave the player their keys, mouse and camera, holding someone's hand while the player simply walks, and a fifth example. My [b]Hold Hands[/b] example mod is built on it: [b][Hold hands][/b] on the interaction wheel, and an NPC or your spouse walks along holding your hand. It's on the Discord as a free example and template for anyone to pick up.[/*]
 [/list]
+[size=4][color=#F75C7C][b]Fixed in 1.0.4[/b][/color][/size]
+[list]
+[*][b]The crash in scenes with NPCs[/b] - the rare crash a little while into a scene, usually a dance with several people as the camera moved away from them (an MMD camera directing the view included), is found and fixed.[/*]
+[*][b]Hex Appeal[/b] - with Hex Appeal 1.1.8 installed, the F.A.P.S window opens again.[/*]
+[*][b]Packs made in the Studio[/b] no longer come back as two copies when installed from their own export.[/*]
+[*][b]Duets[/b] - dancers no longer grab at each other and get dragged together when they pass close, and an MMD duet imported as two files keeps its spacing.[/*]
+[*][b]Smoother scenes[/b] - no more shaking through a stage change between very different poses, no pop into the game's standing pose for a frame, no shaking as a hold lets go, and a scene played over and over no longer creeps across the floor.[/*]
+[*][b]Hide weapons[/b] in the Outfit panel now stays hidden (it lasted about a second), with a [b]Show weapons[/b] button to match.[/*]
+[*]Plus the windows keep their places when you change [b]Interface size[/b], and the full list is in the changelog.[/*]
+[/list]
+1.0.3 fixed expressions so they fit every face; 1.0.2 brought Skyrim, MMD and the rest below.
 [size=4][color=#F75C7C][b]New in 1.0.2[/b][/color][/size]
 [list]
 [*][b]Skyrim animations[/b] - Skyrim Special Edition HKX clips, and whole SexLab, OStim and SexLab P+ scenes from the packs you already have: each actor a character, each stage looping until you press Next.[/*]
@@ -43,7 +56,8 @@ Questions, help and pack sharing also happen on the [url=https://discord.gg/fAFP
 [*][b]Out of the way[/b] - while a scene plays, every window but Play and Pause fades, and comes back when the mouse moves over it.[/*]
 [*][b]Every setting in game[/b] - a switch or slider for everything, each group with a Defaults button. Your settings survive updates.[/*]
 [*][b]Share packs[/b] - export one .fapspack file with everything inside; install other people's in one click.[/*]
-[*][b]SDK for mod authors[/b] - plain C, nothing to link: play packs, press triggers, add holds and expressions live, change any setting, add your own timeline actions, listen for events, and since SDK 3 direct the camera, carried objects and screen effects.[/*]
+[*][b]Library[/b] - tabs by kind and your own folders in Play, search, and one-click install and removal.[/*]
+[*][b]SDK for mod authors[/b] - plain C, nothing to link: play packs, press triggers, add holds and expressions live, change any setting, add your own timeline actions, listen for events, since SDK 3 direct the camera, carried objects and screen effects, and since SDK 4 walk along with the player.[/*]
 [/list]
 [size=4][color=#F75C7C][b]What it does NOT include[/b][/color][/size]
 F.A.P.S does NOT include any animations, outfits, bodies or game files. It does not change any game files on disk either; everything happens in memory while the game runs. MMD files are read for their motion, faces and camera only: no MMD models, physics or props. Skyrim animations and SexLab/OStim scenes are read from the packs you already have, on Skyrim Special Edition's own skeleton: no Skyrim animations, packs or files are included, and creatures, props and SexLab's sounds are not carried over yet.
@@ -89,10 +103,10 @@ While a scene plays: the mouse looks, [b]WASD[/b] moves the camera, [b]Space[/b]
 [size=4][color=#F75C7C][b]Compatibility[/b][/color][/size]
 F.A.P.S finds every game address it uses by signature when the game starts, and checks them before touching anything. It was built and tested on [b]Crimson Desert 2.06.01 (Steam)[/b]. On another build, if anything is missing, F.A.P.S changes nothing in the game and tells you; bin64\FAPS.log has the details.
 
-Although not every animation, rig and mod combination has been tested, the [url=https://github.com/TAS-69/FAPS/blob/main/docs/stress-test-0.6.0/NOTES.md]stress test notes[/url] list what has been, with screenshots. Known limits: the floor is taken as flat ground under the first character (slopes and stairs are not followed yet), and please stop a scene before dismissing a summoned character who is in it. A stage change between very different poses (standing to lying) can still snap for a frame or two. And, very rarely, the game has crashed a little while into a scene with an NPC in it; I am still chasing that one, and if it happens to you, your FAPS.log now has more to tell me. If a scene was playing when the game closed, whatever it changed (outfits included) is put back the next time you load in.
+Although not every animation, rig and mod combination has been tested, the [url=https://github.com/TAS-69/FAPS/blob/main/docs/stress-test-0.6.0/NOTES.md]stress test notes[/url] list what has been, with screenshots. Known limits: the floor is taken as flat ground under the first character (slopes and stairs are not followed yet), and please stop a scene before dismissing a summoned character who is in it. The rare crash a little while into a scene with NPCs in it is fixed in 1.0.4; if the game ever does crash on you, your FAPS.log has plenty to tell me. If a scene was playing when the game closed, whatever it changed (outfits included) is put back the next time you load in. Frame generation: AMD FSR's is tested and fine, Nvidia's DLSS frame generation hasn't been tested yet (no Nvidia card here). And if you use another author's F.A.P.S add-on that rewrites your packs (Intimate Vision does, at every start), FAPS.log will now tell you exactly what it changed.
 
 [size=4][color=#F75C7C][b]For mod authors[/b][/color][/size]
-Almost everything the windows do, another mod can do through the SDK: faps.h and four examples, in the main download's SDK folder and as a separate [b]F.A.P.S SDK[/b] download under Optional files. It is plain C with nothing to link, and mods built against an older SDK keep working. See the [url=https://github.com/TAS-69/FAPS/wiki/SDK-Quick-Start]SDK quick start[/url] and the [url=https://github.com/TAS-69/FAPS/wiki/SDK-Reference]full reference[/url]. Questions about building on it go in [b]#faps-sdk[/b] on the [url=https://discord.gg/fAFPPEDgpQ]Discord[/url].
+Almost everything the windows do, another mod can do through the SDK: faps.h and five examples, in the main download's SDK folder and as a separate [b]F.A.P.S SDK[/b] download under Optional files. It is plain C with nothing to link, and mods built against an older SDK keep working. SDK 4 (1.0.4) adds scenes that walk along with the player while they simply play, holding someone's hand from outside a scene, the scene's speed and a per-frame listener. For a full worked mod, my [b]Hold Hands[/b] example (wheel prompt, walk-along, the lot) is on the [url=https://discord.gg/fAFPPEDgpQ]Discord[/url] with its source and a guide, free for anyone to carry on. See the [url=https://github.com/TAS-69/FAPS/wiki/SDK-Quick-Start]SDK quick start[/url] and the [url=https://github.com/TAS-69/FAPS/wiki/SDK-Reference]full reference[/url]. Questions about building on it go in [b]#faps-sdk[/b] on the [url=https://discord.gg/fAFPPEDgpQ]Discord[/url].
 
 [size=4][color=#F75C7C][b]Source, licence and credits[/b][/color][/size]
 The source is on [url=https://github.com/TAS-69/FAPS]GitHub[/url]. My own F.A.P.S code is released under the Zero-Clause BSD licence: use it, change it, ship it, no need to ask. Credit is welcome but not required.

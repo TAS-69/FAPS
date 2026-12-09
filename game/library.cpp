@@ -21,6 +21,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <stdexcept>
 
 namespace faps::library {
 namespace {
@@ -216,9 +217,18 @@ void setHome(const std::filesystem::path& value) {
 }
 
 const std::filesystem::path& home() { return homeFolder; }
-std::filesystem::path packsFolder() { return homeFolder / L"Packs"; }
-std::filesystem::path exportsFolder() { return homeFolder / L"Exports"; }
-std::filesystem::path dropFolder() { return homeFolder / L"Drop animations here"; }
+namespace {
+// The library's folder, bin64\FAPS, once F.A.P.S has started. Before that - or in a process that isn't the game - nothing
+// is read or written: a path taken from an empty home lands wherever that process stands, and a mod calling the SDK in
+// the game's crash reporter made bin64\Packs and bin64\Removed that way.
+const std::filesystem::path& base() {
+    if (homeFolder.empty()) throw std::runtime_error("F.A.P.S hasn't started yet.");
+    return homeFolder;
+}
+}
+std::filesystem::path packsFolder() { return base() / L"Packs"; }
+std::filesystem::path exportsFolder() { return base() / L"Exports"; }
+std::filesystem::path dropFolder() { return base() / L"Drop animations here"; }
 
 std::vector<Item> scan() {
     std::vector<Item> items;
@@ -242,7 +252,10 @@ Result newPack(const std::string& name) {
     pack.name = name.empty() ? "New pack" : name;
     pack.roles = {{"Character 1"}};
     pack.source = "Studio";
-    return finish(freeFolder(pack.name), std::move(pack));
+    // Its folder first: in one call, the pack could be moved into finish before its name was read for the folder, and
+    // every new pack was put in "Pack", "Pack 2"...
+    const auto folder = freeFolder(pack.name);
+    return finish(folder, std::move(pack));
 }
 
 namespace {
@@ -1088,7 +1101,7 @@ Result addSound(Item item, const std::filesystem::path& path, float at) {
 std::vector<Result> importDropped() {
     std::vector<Result> results;
     std::error_code error;
-    const auto record = homeFolder / L"Dropped.txt";
+    const auto record = base() / L"Dropped.txt";
     std::set<std::string> taken;
     {
         std::ifstream in(record, std::ios::binary);
@@ -1132,7 +1145,7 @@ bool removePack(const std::filesystem::path& folder, std::string& error) {
         return false;
     }
     std::error_code failed;
-    const auto removed = homeFolder / L"Removed";
+    const auto removed = base() / L"Removed";
     std::filesystem::create_directories(removed, failed);
     auto target = removed / folder.filename();
     for (int n = 2; std::filesystem::exists(target, failed); ++n) target = removed / (folder.filename().wstring() + L" " + std::to_wstring(n));
@@ -1164,8 +1177,9 @@ Girth girthOf(const std::string& character) {
 }
 
 namespace {
-// With girthLock held.
+// With girthLock held. Before F.A.P.S has started (or outside the game) the sizes are kept for now and not saved.
 void saveBodies() {
+    if (homeFolder.empty()) return;
     std::string text = "{\n";
     bool first = true;
     std::set<std::string> names;
@@ -1183,7 +1197,7 @@ void saveBodies() {
         text += row;
         first = false;
     }
-    std::ofstream(homeFolder / L"Bodies.json", std::ios::binary | std::ios::trunc) << text << "\n}\n";
+    std::ofstream(base() / L"Bodies.json", std::ios::binary | std::ios::trunc) << text << "\n}\n";
 }
 }
 

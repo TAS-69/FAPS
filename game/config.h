@@ -49,14 +49,24 @@ inline int number(const wchar_t* section, const wchar_t* key, int fallback) {
     return value.empty() ? fallback : _wtoi(value.c_str());
 }
 
+// Told after this mod writes Settings.ini, so it can keep a fingerprint of the file as it last wrote it and tell a
+// change someone else made from its own. None by default.
+inline void (*settingsWritten)() = nullptr;
+
 inline void remove(const wchar_t* section, const wchar_t* key) {
     std::error_code ignored;
-    if (std::filesystem::exists(own(), ignored)) WritePrivateProfileStringW(section, key, nullptr, own().c_str());
+    if (!std::filesystem::exists(own(), ignored)) return;
+    WritePrivateProfileStringW(section, key, nullptr, own().c_str());
+    // A section left with nothing in it goes too, header and all.
+    wchar_t left[4]{};
+    if (GetPrivateProfileSectionW(section, left, 4, own().c_str()) == 0) WritePrivateProfileStringW(section, nullptr, nullptr, own().c_str());
+    if (settingsWritten) settingsWritten();
 }
 inline void write(const wchar_t* section, const wchar_t* key, const std::wstring& value) {
     std::error_code ignored;
     std::filesystem::create_directories(folder() / L"FAPS", ignored);
     WritePrivateProfileStringW(section, key, value.c_str(), own().c_str());
+    if (settingsWritten) settingsWritten();
 }
 
 // Saves a whole number: kept in Settings.ini while it differs from FAPS.ini's (or the fallback, when FAPS.ini has none).

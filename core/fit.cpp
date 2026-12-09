@@ -371,6 +371,28 @@ bool Fit::measure(const std::vector<Matrix>& locals) {
     return true;
 }
 
+bool Fit::takePose(const std::vector<Matrix>& locals) {
+    if (!measured_) return false;
+    const auto n = binding_->core.size();
+    if (locals.size() != binding_->rig->bones.size() || q_.size() != n || rest_.size() != n) return false;
+    for (std::size_t c = 0; c < n; ++c) {
+        const auto& values = locals[binding_->core[c]];
+        XMFLOAT4X4 matrix(values.data());
+        XMVECTOR scale, turn, place;
+        const bool finite = std::all_of(values.begin(), values.end(), [](float v) { return std::isfinite(v) && std::abs(v) < 1e4f; });
+        // A joint the game has squashed away keeps the turn it was measured with.
+        if (!finite || !splitJoint(XMLoadFloat4x4(&matrix), scale, turn, place)) {
+            turn = XMLoadFloat4(&rest_[c]);
+            place = XMLoadFloat3(&offset_[c]);
+        }
+        const int parent = binding_->parent[c];
+        XMStoreFloat4(&q_[c], XMQuaternionNormalize(parent < 0 ? turn : XMQuaternionMultiply(turn, XMLoadFloat4(&q_[parent]))));
+        if (parent < 0) XMStoreFloat3(&rootPlace_, place);
+    }
+    forward();
+    return true;
+}
+
 XMVECTOR Fit::at(int slot) const {
     const int c = binding_->at[slot];
     if (c >= 0) return XMVectorSetW(XMLoadFloat4x4(&m_[c]).r[3], 0.f);

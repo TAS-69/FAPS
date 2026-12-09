@@ -489,6 +489,148 @@ int wmain(int argc, wchar_t** argv) {
         stage::tick();
     }
 
+    // ---- Dancers who come close ---------------------------------------------------------------------------
+    // MMD duets, each dancer's motion a file of its own, side by side about a metre apart with their hands at their hips.
+    // A hand reaches a partner only where it touches them in the file and stays: one that only comes near them, or
+    // passes them in an instant, is left to its dance, and so are hands inside a partner set through them. (Every hand
+    // within 14 cm once reached, and pulled the dancers together: in a duet imported one dance at a time, limbs grabbed
+    // at each other as the dancers came close.) Hands held in the file are still brought together.
+    {
+        // The two near hands touch for half a second (touch), come within 4 to 8 cm and stay there (nearby), touch for an
+        // instant as the dancers dart in and out (dart); or, holding hands, the dancers stand still with their arms out
+        // as MMD's rest has them and the near hands meet between them (hold).
+        enum class Kind { touch, nearby, dart, hold };
+        const auto dancer = [&](float side, Kind kind) {
+            Vmd d;
+            const auto key = [&](std::uint32_t frame, float x) {
+                for (const wchar_t* bone : {L"センター", L"左足ＩＫ", L"右足ＩＫ"}) d.bones.push_back({bone, frame, {x * side, 0, 0}, identity});
+            };
+            key(0, 6.f);
+            if (kind == Kind::touch) { key(30, 2.6f); key(36, 2.6f); key(66, 6.f); }
+            if (kind == Kind::nearby) { key(30, 3.1f); key(60, 3.1f); key(90, 6.f); }
+            if (kind == Kind::dart) { key(30, 6.f); key(34, 2.6f); key(38, 6.f); }
+            key(120, 6.f);
+            const float down = kind == Kind::hold ? 0.f : -40.f;
+            d.bones.push_back({L"左腕", 0, zero, axisTurn(0, 0, 1, down)});
+            d.bones.push_back({L"右腕", 0, zero, axisTurn(0, 0, 1, -down)});
+            return d;
+        };
+        const auto duetFolder = std::filesystem::temp_directory_path() / L"faps-mmd-duet-test";
+        std::filesystem::remove_all(duetFolder, ignored);
+        std::filesystem::create_directories(duetFolder / L"motions", ignored);
+        const std::pair<Kind, const wchar_t*> kinds[]{{Kind::touch, L"touch"}, {Kind::nearby, L"near"}, {Kind::dart, L"dart"}, {Kind::hold, L"hold"}};
+        bool imported = true;
+        for (const auto& [kind, name] : kinds)
+            for (const int role : {0, 1}) {
+                const auto file = std::wstring(name) + (role ? L"2" : L"1");
+                write(duetFolder / (file + L".vmd"), dancer(role ? 1.f : -1.f, kind).bytes());
+                const auto read = importMotion(duetFolder / (file + L".vmd"));
+                imported = imported && read.motions.size() == 1;
+                if (read.motions.size() == 1) writeMotion(duetFolder / L"motions" / (file + L".motion"), *read.motions[0]);
+            }
+        check(imported, "the duets' dances import");
+        // Together: in the space their files share, as "Together, in sync" imports them. Apart: each imported on its own
+        // onto its character, the second "Left" as far as a player set it.
+        const auto duetPack = [&](const wchar_t* name, bool together, float left) {
+            Pack d;
+            d.id = together ? "duet" : "duet-apart";
+            d.name = "Duet";
+            d.roles = {{"Character 1"}, {"Character 2", together ? 0.f : left}};
+            for (int role = 0; role < 2; ++role) {
+                Clip c;
+                c.role = role;
+                c.motion = std::filesystem::path(std::wstring(name) + (role ? L"2" : L"1") + L".motion").u8string();
+                c.name = role ? "E2" : "E1";
+                c.length = 4.f;
+                c.shared = together;
+                d.clips.push_back(c);
+            }
+            d.tidy();
+            return d;
+        };
+        struct Frame { std::array<XMVECTOR, 4> hands; std::array<XMVECTOR, 2> hips; };
+        const auto run = [&](const Pack& d, bool contacts) {
+            stage::setPartnerContacts(contacts);
+            people.clear();
+            people[1] = {{{100, 20, -50}, {1, 1, 1}, yawed(.3f)}, woman, build(*woman->rig, 1.05f, 1.f, 1.05f)};
+            people[2] = {{{101, 20, -50}, {1, 1, 1}, yawed(.3f)}, man, build(*man->rig, 1.f, 1.f, 1.f)};
+            std::vector<stage::Cast> cast(2);
+            cast[0].actor = 1;
+            cast[1].actor = 2;
+            fakeNow = 10.;
+            stage::open(std::make_shared<const Pack>(d), std::make_shared<const std::filesystem::path>(duetFolder), cast);
+            stage::play();
+            std::vector<Frame> frames;
+            bool finite = true;
+            for (int i = 0; i < 230; ++i) {
+                fakeNow += 1. / 60.;
+                stage::tick();
+                if (!people[1].pose || !people[2].pose) continue;
+                for (const auto* p : {&people[1], &people[2]}) {
+                    for (const auto& j : p->pose->fit.joints)
+                        finite = finite && std::isfinite(j.local[0]) && std::isfinite(j.local[1]) && std::isfinite(j.local[2]) && std::isfinite(j.local[3]);
+                    finite = finite && std::isfinite(p->pose->fit.rootPlace[0]) && std::isfinite(p->pose->fit.rootPlace[2]);
+                }
+                frames.push_back({{joint(people[1], sLHand), joint(people[1], sRHand), joint(people[2], sLHand), joint(people[2], sRHand)},
+                                  {joint(people[1], sPelvis), joint(people[2], sPelvis)}});
+            }
+            stage::close();
+            fakeNow += 1. / 60.;
+            stage::tick();
+            stage::setPartnerContacts(true);
+            check(finite, "dancers who come close are posed with finite turns and places");
+            return frames;
+        };
+        // How far partner reach takes a hand, and a dancer, from where the dance alone has them.
+        // `through`: a hand's, on the frames their hips are within 20 cm of each other (bodies set through each other).
+        struct Moved { float hand = 0.f, dancer = 0.f, closest = 1e9f, through = 0.f; };
+        const auto moved = [&](const Pack& d) {
+            const auto with = run(d, true), without = run(d, false);
+            Moved m;
+            for (std::size_t i = 0; i < (std::min)(with.size(), without.size()); ++i) {
+                const float apart = flat(without[i].hips[0] - without[i].hips[1]);
+                for (std::size_t k = 0; k < 4; ++k) {
+                    m.hand = (std::max)(m.hand, length(with[i].hands[k] - without[i].hands[k]));
+                    // Against their own hips: the arm reaching, not the dancer moved.
+                    const auto& hips = k < 2 ? with[i].hips[0] : with[i].hips[1];
+                    const auto& alone = k < 2 ? without[i].hips[0] : without[i].hips[1];
+                    if (apart < .2f) m.through = (std::max)(m.through, length((with[i].hands[k] - hips) - (without[i].hands[k] - alone)));
+                }
+                for (std::size_t k = 0; k < 2; ++k) m.dancer = (std::max)(m.dancer, flat(with[i].hips[k] - without[i].hips[k]));
+                m.closest = (std::min)(m.closest, apart);
+            }
+            return m;
+        };
+        const auto say = [](const char* what, const Moved& m) {
+            std::printf("dancers who %s: hips %.2f m apart at the closest; partner reach moves a hand %.1f cm (%.1f through each other) and a "
+                        "dancer %.1f cm\n", what, m.closest, m.hand * 100.f, m.through * 100.f, m.dancer * 100.f);
+        };
+        if (imported) {
+            const auto nearby = moved(duetPack(L"near", true, 0.f)), dart = moved(duetPack(L"dart", true, 0.f)),
+                       touch = moved(duetPack(L"touch", true, 0.f));
+            const auto through = moved(duetPack(L"touch", false, .08f)), wide = moved(duetPack(L"touch", false, .88f));
+            say("come near and stay, hands not touching", nearby);
+            say("dart in, hands touching for an instant", dart);
+            say("come in, hands touching for half a second", touch);
+            say("come in, imported one at a time, Left 0.08", through);
+            say("come in, imported one at a time, Left 0.88", wide);
+            check(nearby.hand < .01f && nearby.dancer < .01f, "hands that only come near a partner are left to the dance");
+            check(dart.hand < .02f && dart.dancer < .01f, "and so are hands that touch them for an instant");
+            check(through.through < .01f, "dancers set through each other do not reach for each other there");
+            // Holding hands: the near hands meet, whatever their arms.
+            const auto with = run(duetPack(L"hold", true, 0.f), true), without = run(duetPack(L"hold", true, 0.f), false);
+            const auto nearest = [](const Frame& f) {
+                float best = 1e9f;
+                for (std::size_t a = 0; a < 2; ++a)
+                    for (std::size_t b = 2; b < 4; ++b) best = (std::min)(best, length(f.hands[a] - f.hands[b]));
+                return best;
+            };
+            const float held = with.empty() ? 1e9f : nearest(with.back()), loose = without.empty() ? 1e9f : nearest(without.back());
+            std::printf("dancers holding hands: wrists %.1f cm apart with partner reach, %.1f cm without\n", held * 100.f, loose * 100.f);
+            check(held < loose - .03f, "hands held in the file are brought together");
+        }
+    }
+
     // ---- Faces on the game's own faces -------------------------------------------------------------------
     // An MMD morph moves one part of the face, and so does its block on the game's face: a smirk the smug face's mouth,
     // the rest of the face left as the game has it. Damiane wears her own expressions, as the game makes them for her,
@@ -897,6 +1039,76 @@ int wmain(int argc, wchar_t** argv) {
         });
         check(packs == 1 && together, "a dance dropped with its camera and faces makes one pack with all three");
         check(library::importDropped().empty(), "dropped files are taken once");
+
+        // A pack made in the Studio, exported and installed back: one pack, the one made, as it was. F.A.P.S 1.0.3 and
+        // before put every new Studio pack in a folder named "Pack" (the pack was moved into the call that made its
+        // folder before its name was read), so installing its export, which looks for a folder named after the pack,
+        // put a second copy beside it, both with the same id; the Studio then took one copy's clips and sounds into the
+        // other, everything twice.
+        {
+            auto studio = library::newPack("Studio test pack");
+            check(studio.folder.filename() == L"Studio test pack", "a new pack's folder is named after it");
+            studio = library::addAnimation({studio.folder, studio.pack}, a / L"motion.vmd", 0, 0.f);
+            studio = library::addSound({studio.folder, studio.pack}, a / L"song.wav", 0.f);
+            auto made = studio.pack;
+            const bool built = !studio.folder.empty() && made.clips.size() == 1 && made.sounds.size() == 1;
+            check(built, "the Studio pack has its clip and its sound");
+            if (built) {
+                made.clips[0].loop = true;
+                made.clips[0].length = 8.f;
+                made.sounds[0].loop = false;
+                std::string why;
+                savePack(studio.folder, made, why);
+                const auto file = library::exportsFolder() / L"Studio test pack.fapspack";
+                check(exportPack(studio.folder, made, file, why), "the Studio pack exports");
+                const auto sameId = [&] {
+                    std::vector<library::Item> found;
+                    for (auto& item : library::scan())
+                        if (item.pack.id == made.id) found.push_back(std::move(item));
+                    return found;
+                };
+                const auto installed = installPack(file, library::packsFolder(), why);
+                auto copies = sameId();
+                check(installed == studio.folder && copies.size() == 1, "installing its export replaces it, not a second copy beside it");
+                check(copies.size() == 1 && packText(copies[0].pack) == packText(made), "and it comes back as it was exported");
+                // A pack a 1.0.3 Studio made sits in a "Pack" folder: installing its export replaces that one too.
+                const auto older = library::packsFolder() / L"Pack 7";
+                std::error_code moved;
+                std::filesystem::rename(studio.folder, older, moved);
+                const auto again = installPack(file, library::packsFolder(), why);
+                copies = sameId();
+                check(!moved && again == older && copies.size() == 1, "a pack in an older Studio's \"Pack\" folder is replaced by its own export");
+                check(copies.size() == 1 && copies[0].pack.clips.size() == 1 && copies[0].pack.sounds.size() == 1 && copies[0].pack.clips[0].loop &&
+                      !copies[0].pack.sounds[0].loop && std::abs(copies[0].pack.duration() - made.duration()) < 1e-3f,
+                      "one clip and one sound, the clip looped and the sound not, as long as it was");
+                // A player's export came back with every sound's Loop ticked. Every switch of a sound (Loop, Plays through
+                // loops, Keeps the time) and a clip's Loop, each way round, comes back as it was exported and installed,
+                // read again from disk as at the next start, and the pack as long as it was.
+                int lost = 0;
+                for (int flags = 0; flags < 16; ++flags) {
+                    auto varied = made;
+                    varied.sounds[0].loop = (flags & 1) != 0;
+                    varied.sounds[0].through = (flags & 2) != 0;
+                    varied.sounds[0].clock = (flags & 4) != 0;
+                    varied.clips[0].loop = (flags & 8) != 0;
+                    savePack(older, varied, why);
+                    const auto out = library::exportsFolder() / L"Studio flags.fapspack";
+                    const bool exported = exportPack(older, varied, out, why);
+                    const auto into = exported ? installPack(out, library::packsFolder(), why) : std::filesystem::path();
+                    const auto back = sameId();
+                    const bool same = into == older && back.size() == 1 && packText(back[0].pack) == packText(varied) &&
+                                      back[0].pack.sounds[0].loop == varied.sounds[0].loop && back[0].pack.sounds[0].through == varied.sounds[0].through &&
+                                      back[0].pack.sounds[0].clock == varied.sounds[0].clock && back[0].pack.clips[0].loop == varied.clips[0].loop &&
+                                      std::abs(back[0].pack.clips[0].length - varied.clips[0].length) < 1e-4f &&
+                                      std::abs(back[0].pack.duration() - varied.duration()) < 1e-3f;
+                    if (!same) {
+                        ++lost;
+                        std::printf("  sound loop %d through %d clock %d, clip loop %d: came back otherwise\n", flags & 1, (flags >> 1) & 1, (flags >> 2) & 1, (flags >> 3) & 1);
+                    }
+                }
+                check(lost == 0, "every switch of a sound and a clip comes back from export, install and a fresh start as it was");
+            }
+        }
         std::filesystem::remove_all(home, ignored);
     }
     // ---- Overlays: a hand pose laid over a dance ----------------------------------------------------

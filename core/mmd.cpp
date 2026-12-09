@@ -898,7 +898,7 @@ MmdRest mmdRest(const MmdMotion& motion) {
     return rest;
 }
 
-void poseMmd(const MmdMotion& motion, const MmdRest& rest, float frame, MmdPose& pose) {
+void poseMmd(const MmdMotion& motion, const MmdRest& rest, float frame, MmdPose& pose, const MmdOptions& options) {
     const auto& tracks = motion.tracks;
     const auto key = [&](B bone) { return sampleMmdTrack(tracks[at(bone)], frame); };
     std::array<XMVECTOR, mmdJointCount> turn{}, place{};
@@ -928,9 +928,9 @@ void poseMmd(const MmdMotion& motion, const MmdRest& rest, float frame, MmdPose&
             // The waist (腰) turns the body above the legs; the waist cancel above each leg keeps the leg's own way.
             if (joint == mmdSide(J::leftHip, side)) local = XMQuaternionMultiply(local, XMQuaternionInverse(waist));
             // Twist bones turn only about their limb (a model locks their axis), so only that part of a key counts.
-            if (joint == mmdSide(J::leftArmTwist, side))
+            if (options.twistLock && joint == mmdSide(J::leftArmTwist, side))
                 local = twistAbout(local, v3(rest.at(mmdSide(J::leftElbow, side))) - v3(rest.at(mmdSide(J::leftArm, side))));
-            if (joint == mmdSide(J::leftWristTwist, side))
+            if (options.twistLock && joint == mmdSide(J::leftWristTwist, side))
                 local = twistAbout(local, v3(rest.at(mmdSide(J::leftWrist, side))) - v3(rest.at(mmdSide(J::leftElbow, side))));
         }
         if (i >= at(J::leftFingers) && i < at(J::count)) {
@@ -947,7 +947,8 @@ void poseMmd(const MmdMotion& motion, const MmdRest& rest, float frame, MmdPose&
         // On a standard model only the root, centre and groove move; every other bone only turns, and MMD ignores
         // a position key on it (some motions carry them, from a model with stretchy bones).
         const bool moves = joint == J::root || joint == J::center || joint == J::groove;
-        const auto offset = moves ? v3(k.offset) : XMVectorZero();
+        const bool carries = options.centre != 1.f && (joint == J::center || joint == J::groove);
+        const auto offset = moves ? (carries ? v3(k.offset) * options.centre : v3(k.offset)) : XMVectorZero();
         const auto parent = rest.parent[i];
         if (parent < 0) {
             turn[i] = local;
@@ -967,7 +968,7 @@ void poseMmd(const MmdMotion& motion, const MmdRest& rest, float frame, MmdPose&
         const bool legKeyed = !tracks[at(bone(B::leftHip))].empty() || !tracks[at(bone(B::leftKnee))].empty() ||
             !tracks[at(bone(B::leftAnkle))].empty();
         const bool ikKeyed = !tracks[at(bone(B::leftIk))].empty() || !tracks[at(bone(B::leftIkParent))].empty();
-        if (!ikOn(motion, side, frame) || (!ikKeyed && legKeyed)) continue;
+        if (!options.legIk || !ikOn(motion, side, frame) || (!ikKeyed && legKeyed)) continue;
 
         const auto hipRest = v3(rest.position[pick(J::leftHip)]), kneeRest = v3(rest.position[pick(J::leftKnee)]);
         const auto ankleRest = v3(rest.position[pick(J::leftAnkle)]), toeRest = v3(rest.position[pick(J::leftToe)]);

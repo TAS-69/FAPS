@@ -3,6 +3,188 @@
 Release numbers only move when a release is published (1.0.0, 1.0.1 ... 1.0.9, 1.1.0). Local test builds carry their own
 dev number and say "dev" in `FAPS.log`, so the two never get mixed up.
 
+## 1.0.4 - Folders, hand in hand, and who changed your packs (2026-12-09)
+
+### Other mods touching F.A.P.S
+- When another mod changes F.A.P.S, `FAPS.log` now says so, says who, and says what. If a mod rewrites one of your
+  packs or `Settings.ini`, the log names the mod and lists what it changed, field by field, for example: "SomeMod.asi
+  wrote Packs\Duet\pack.json at 21:04:12: 1 sound's Loop turned on, 1 clip 10 s -> 120 s (Dance) and ending start ->
+  loop". A change made by a program outside the game, or between sessions while the game was closed, is caught too
+  (at start and on every library scan) and told the same way, just without a name to point at. F.A.P.S's own saves
+  never show up. So if a pack suddenly loops forever, you'll know whether it was me.
+- That includes a mod that doesn't touch the files itself but asks F.A.P.S to do it through the SDK. If a mod has
+  F.A.P.S save a pack or change a setting for it, the log says that mod did it, through which call, and what changed:
+  "SomeMod.asi had F.A.P.S save Packs\Duet\pack.json through the SDK (set_pack_json) at 21:04:12: ...". Only the
+  saves you make in F.A.P.S yourself go unremarked.
+- The same goes for F.A.P.S itself. If another mod patches F.A.P.S's own code, the log says where and where the patch now
+  jumps to (that mod, plus the offset). If another mod hooks a call F.A.P.S hooks too (DXGI's swapchain calls, the
+  camera, the HUD, the pose steps, the keyboard and mouse), you get one plain line saying so, whether its hook sits on
+  the call itself or lands on F.A.P.S's own hook. Both still run, and that's perfectly normal for mods sharing a call
+  (a body physics mod and F.A.P.S both watching the swapchain, say), so it isn't counted as F.A.P.S being patched. Mods
+  using the SDK are named once each, with the version they asked for.
+- All of it comes together in a short "Other mods touching F.A.P.S" summary in the log, at start and again after the
+  first minute, and the same list is in **Settings > Advanced > Other mods touching F.A.P.S**. Release builds keep these
+  lines, since they're the first thing to look at when something odd turns up.
+- A pack another mod adds to your library is named too. The first time F.A.P.S sees your library it reads it in the
+  background, so a big library doesn't slow the game's start.
+- To name a mod, F.A.P.S watches which mod in the game writes into its own folder, and nothing else. If you'd rather it
+  didn't, turn off **Watch other mods' file writes** in that same list (or set `WatchOtherMods=0`). Changes are still
+  told then, just without a name.
+
+### Animation settings for each kind
+- New in **Settings > Advanced > Animation**: three groups of settings, one for game and imported clips (FBX, GLB, glTF,
+  Studio packs), one for Skyrim (HKX, SexLab, SexLab P+, OStim) and one for MMD. They're saved as `[Anim]`, `[Skyrim]` and
+  `[Mmd]`. Left as they are, every pack plays exactly as it did before, and your packs themselves never change. These
+  settings are yours.
+- Every group has speed (sounds keep their pitch), blend in and out for clips left at the usual 0.25 s, travel (how far
+  the hips carry the body across the floor; 0 walks on the spot), floor fit, contacts and clearance, how firmly and
+  from how far hands reach partners, and face strength.
+- Skyrim also has Next stage by itself after so many times round or so many seconds (0 waits for Next stage, as SexLab
+  does), SexLab's actor offsets on or off with their scale, spacing between actors animated together, and a height to
+  raise or lower the whole scene.
+- MMD also has leg IK, arm twist correction, and how far the centre and groove bones move the body (all three for VMDs
+  imported from then on), plus lip sync strength, blinks on or off, and the camera's field of view, its distance, and
+  how near any head it may come.
+- Every control has a tooltip, right-click puts a slider back, and each group has a **Reset this group** button. Changes
+  reach a scene that's already playing when you let go of the slider.
+
+### Library
+- The Play window lists your packs by kind in tabs now, under the search bar: All, then FBX, MMD, SexLab and the rest,
+  whichever you have. No more scrolling past every MMD dance to get to your SexLab scenes.
+- And you can make folders of your own, folders inside folders too, to sort packs however you like. Drag a pack onto a
+  folder or right-click it and Move to folder; right-click a folder to rename it, delete it or make one inside it. They
+  fold away like the old lists did. Search looks through the tab you have open (All for everything). Your folders are
+  kept in `bin64\FAPS\Folders.json`, never in the packs, so nothing you share changes. The Studio's pack list shows
+  them too.
+
+### For mods: SDK 4
+- New calls at the end of the SDK table, for a mod that wants F.A.P.S's bodies and holds while the player simply plays:
+  a scene that leaves the player their keys, mouse, camera and HUD, and draws its characters wherever the game has
+  them (`play_pack_ex` with `FAPS_PLAY_PLAYER_FREE` and `FAPS_PLAY_WALK_ALONG`); the scene's speed (`set_rate`); a hold
+  whose holder is outside the scene, so the player can take someone's hand while walking on their own, their arm
+  reaching back if you like (`hold_character`, `FAPS_HOLD_REACH`); whether F.A.P.S would cast someone at all, the same
+  child checks it always runs (`castable`); where a character stands (`character_place`); a short step for an NPC
+  walking along (`step_character`); and a listener called once a frame (`add_frame_listener`). It's what my Hold Hands
+  example needs. Mods built for SDK 1 to 3 get the same table and see none of it. The SDK download has a fifth example,
+  `walk_along.c`: take someone's hand and walk off together in about seventy lines.
+- Holds and faces a mod adds while a scene plays now keep real seconds: a stage going round no longer cuts them off
+  where it starts over, and a change of speed doesn't stretch their blends.
+
+### Cameras
+- While the free camera has the view, the game's own HUD (minimap, quest trackers, prompts, markers) steps out of the
+  shot, the way it does at the barber, so the minimap stops photobombing your dances. It's back from the next frame
+  when the scene stops or the camera goes back to the game. **Settings > Hide the game's HUD while you film** keeps the
+  HUD if you'd rather, and **Game HUD** under it says whether hiding works on your game version. Another mod that hides
+  the HUD too goes on doing so alongside: whichever of them hides it, it's hidden.
+- **Settings > Show the camera keys at the top** turns off the line at the top of the screen that says who has the
+  camera and which keys fly it, for a shot with nothing of F.A.P.S's in it.
+- For mods using the SDK: both switches are in the settings list as `Settings.HideGameHud` and
+  `Settings.ShowCameraHint`, read and set like the window's others.
+
+### Fixes
+- "Hide weapons" in the Outfit panel hid them for about a second, then the shield was back on Kliff's arm like nothing
+  happened. The game puts weapons back by itself, and the panel only hid them once. Anything you hide in the Outfit panel
+  now stays hidden until you show it there again, the way a scene's changes always have. There's a **Show weapons**
+  button now too.
+- The game starts a crash reporter alongside itself, and the ASI loader quietly loads every mod into that too, F.A.P.S
+  included. F.A.P.S never did anything there itself, but its SDK still answered, so another mod asking it to make a pack
+  from inside the crash reporter got one made in the wrong place. Now F.A.P.S does nothing at all outside the game, and
+  its SDK answers nobody there. If you've got a `Packs` or `Removed` folder sitting straight in `bin64` (not in
+  `bin64\FAPS`), that's where they came from; they're not used and can go.
+- Some 6,300 of the game's own animations wouldn't go into a pack: "Unsupported game clip" or "format not supported".
+  Among them the plain adult walks and idles, which made "just walk normally" oddly hard to ask for. Two things
+  were wrong. A lot of the game's clips leave out a bit of the header F.A.P.S expected, so it read their bones
+  from the wrong place. And the NPC clips move a few twist bones the player's skeleton doesn't have, so F.A.P.S gave up on
+  the lot. Both read now; the extra bones are skipped. Clips that still can't play (a bow's string, about 1,600 with a
+  layout of their own) say why in the Studio.
+- A mod adding a file or game clip through the SDK that F.A.P.S refuses now gets the reason in `FAPS.log`, once per clip:
+  `[sdk] HoldHands.asi's add_game_clip(...) was refused: ...`. Before, the call just returned 0 and nobody knew why.
+- With Hex Appeal 1.1.8 (and the game's Streamline layer) loaded, the F.A.P.S window could never open: Num Enter did nothing
+  and nothing was drawn. Hex Appeal puts its own wrapper round the game's swapchain, and F.A.P.S, seeing Hex Appeal
+  loaded, left the swapchain alone and drew through a hook on Hex Appeal's wrapper that no frame ever passed. The
+  key that opens the window is listened for there too. F.A.P.S now wraps the swapchain with Hex Appeal loaded as it
+  does without it, outside Hex Appeal's wrapper, so each frame reaches F.A.P.S and then Hex Appeal. Behind that it also
+  hooks DXGI's own Present under any other mod's wrapper, drawing once a frame whichever way the frame goes out.
+  `FAPS.log` says which way the first frame came, and says every 10 seconds if none has come yet. Checked with AMD
+  FSR frame generation on; I couldn't try DLSS frame generation on my AMD card. The log no longer claims DLSS just
+  because the game loads Streamline: it names the frame generation when it can tell, and lists the libraries when
+  it can't.
+- A pack made in the Studio and installed from its own export came back as two: a second pack of the same name, with
+  the same id, beside the first. The Studio put every pack it made in a folder named "Pack", "Pack 2"...
+  whatever the pack was called, so installing its export, which looks for the pack under its own name, added a second
+  copy of it beside it; and installing over the pack open in the Studio took the installed clips and sounds into the
+  Studio's own copy instead of replacing it. Now a new pack's folder is named after it, installing a
+  pack replaces the pack with the same id wherever it is in the library (packs made by an earlier Studio included), and
+  a pack installed over the one being edited is read again as it was exported.
+- If your library already holds two copies of a pack you made, remove the one that is wrong (or both) and install its
+  `.fapspack` again: from now on it stays one pack.
+- In duets, dancers' arms grabbed at each other as the dancers came close, and the dancers were dragged together.
+  **Hands reach partners** took every hand that came within about 14 cm of a partner in the animation as touching them,
+  so a hand that only came near a partner, or swung past their hand or hip, reached for them, and an arm that came up
+  short pulled its dancer in. Now a hand reaches only where it touches its partner in the animation, and for longer
+  than an instant. Two dancers placed through each other (two dances imported one at a time and set too close) don't
+  reach for each other at all. Hands held in the animation still meet, whatever the arms.
+- A duet made of two dances (an MMD duet's E1 and E2) keeps its spacing when you import both files at once and choose
+  **Together, in sync**: each dancer stands where the file puts them. Imported one at a time, each dance starts on its
+  character's own spot, and the two are only as far apart as you place them.
+- When the game rebuilt a posed character's skeleton in the same place in memory mid-scene (a body part reloaded or
+  streamed in again), F.A.P.S could go on posing them by the skeleton it had learnt before. It wrote the pose into the
+  wrong joints, which garbles the body. With fewer joints in the new skeleton, it also wrote past the end of them, into
+  memory that belongs to the game, which can crash it some time later. F.A.P.S now checks, before every write, that a
+  character's skeleton is still the one it learnt. It learns a rebuilt skeleton again from the next frame the game
+  draws, and it leaves alone any character the game isn't drawing at that moment.
+- A scene played again after you travelled sent its cast back to where it was first played. Its place in the world
+  stayed where you started it, so anyone who took a part at the new place was moved to the old one, hundreds of metres
+  away and outside what the game had loaded, again and again for 12 seconds. NPCs moved that far can come apart (their
+  body in one place, the rest of them in another). A scene whose first character is now more than 40 m from where it
+  was laid out is laid out again where they stand. And nobody is ever moved more than 80 m to their place.
+- NPCs are moved to their places far less often. Every move rewrites a character's body in the game, and two crashes
+  at a camp came after an NPC whose move didn't take was moved again and again: one moved 8 times in 12 seconds
+  while the game wasn't even drawing them, one 16 times. Now an NPC near the scene whom the game isn't drawing (out of
+  the camera's view, or gone into a tent) gets a moment to be drawn where they stand, then is moved once, and not
+  again until the game draws them. The scene waits for them before it starts, so nobody pops in partway through. A
+  long move is sent once more after 3 seconds instead of every 0.7 seconds, since the game carries it out in its own
+  time. And someone already within half a metre of their place isn't moved at all: the pose puts them exactly there
+  anyway.
+- While a character wears an expression (as in every MMD dance with faces), or is held by a lock, F.A.P.S writes their
+  pose into the game's list of skin matrices every frame, for their body and for every part with a skeleton of its
+  own (hair, boots, clothing). It wrote each part's joints in order from where its matrices start, assuming room for
+  all of them. A part with room for fewer would have had its last joints written over the next part's matrices, or
+  past the end of them. F.A.P.S now writes a part only where its matrices have room for every joint, and leaves any
+  other part as the game has it (and says so in `FAPS.log`).
+- The game could crash during a scene, usually a dance with several people, when the camera moved away from them:
+  the free camera flown about, or an MMD camera directing the view. F.A.P.S went on posing NPCs for up to a second
+  after the game had stopped drawing them, into wherever their pose had been kept. Away from the camera the game moves
+  that, or lets it go, and the pose landed in memory the game was using for something else. It now poses a character
+  only while the game is drawing them, and only into the pose they're being drawn with.
+- Bringing someone a step or two to their place also rewrites where the game draws them from. F.A.P.S now does that
+  only when those records read as that character's (standing where the character does). Otherwise it moves just
+  their body, as it does for longer moves.
+- A stage change between very different poses (a kiss into all fours) shook the bodies through the blend, up to half
+  a metre a frame. Where two poses turn a joint nearly half a turn apart, the blend chose afresh every frame which way
+  round to turn it, and as the new stage moved, the choice flipped back and forth. Each blend now picks the way round
+  once, where it begins, and keeps it: the same Kiss-to-Doggy change goes from 553 mm a frame of shaking to a steady
+  turn. The same goes for the blend after Next stage moves on at once, and for a character turning to face the other
+  way between two clips.
+- For one frame at a stage change, both characters could pop up in the game's own standing pose and straight back.
+  Packs keep their stage times to four decimals, so in a SexLab scene of 0.8333 s stages one stage's clip ended at
+  1.6666 s and the next began at 1.6667: in that hair's breadth no clip played, and a frame that landed in it had no
+  pose from the scene at all. A gap that small now holds the nearer clip's edge.
+- A held limb could shake as its hold let go: a lifted ankle, handed back from the hold to the animation, vibrated by
+  up to 2.5 cm a frame for a moment. While a hold comes or goes, the held body's limbs are now damped more, up to half
+  as much again at the halfway point. Once a hold is fully on or off, it feels as it did.
+- Played again and again without walking off, a scene crept. The bodies placed round you nudge you a little, and a
+  dance can carry you along with it (Roly Poly, a metre a play), and the next play was laid out round wherever you'd
+  ended up: everyone's marks wandered off, always the same way, over four metres in five plays. A scene is now laid
+  out round the same spot as before while you stand within half a metre of where you stood the first time, or within
+  30 cm of where the last play left you. Walk off, and it's laid out round where you stand. `FAPS.log` says which.
+- Changing **Interface size** grew every window in place, so the main window covered Play and Play slid under
+  Settings. A window you haven't dragged now moves to its place at the new size; one you've dragged stays put.
+- After a crash, F.A.P.S puts back what the last scene changed (an outfit, hidden parts) once the world is up. It took
+  any character being drawn as the sign, and the game loads characters' models in the loading tunnel too, so the
+  put-back could run half a minute before the world showed. It now waits until you yourself are drawn and in the
+  game's list of characters, not just anyone.
+
 ## 1.0.3 - Expressions that fit every face
 
 ### Fixes

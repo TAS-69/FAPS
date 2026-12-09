@@ -1,5 +1,6 @@
 /* The SDK as another mod sees it: plain C against faps.h, loading the built FAPS.asi outside the game (where it stays
- * idle), so the table, its size and the plain exports are checked without the game. sdk_tests.exe <FAPS.asi> */
+ * idle), so the table, its size and the plain exports are checked without the game. Outside the game the SDK answers no
+ * one unless FAPS_SDK_OUTSIDE_GAME_FOR_TESTS=1, which run_sdk_tests.cmd sets. sdk_tests.exe <FAPS.asi> */
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>

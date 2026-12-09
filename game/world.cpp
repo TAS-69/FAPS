@@ -16,6 +16,7 @@
 #include <cstring>
 #include <cwchar>
 #include <mutex>
+#include <set>
 #include <string>
 #include <unordered_map>
 
@@ -436,7 +437,14 @@ namespace {
 // An NPC leads with its transform sync and its physics body follows; both must agree on where they are first.
 // Where an NPC's place is kept: the transform sync and the physics body (moved together), the turn's columns and
 // quaternion, and - for a short move - the scene node the game draws from and the control's own record.
-struct Body { std::uintptr_t position[2], columns, rotation; float tile[2]; std::uintptr_t drawn, drawnTurn, kept; };
+struct Body {
+    std::uintptr_t position[2], columns, rotation;
+    float tile[2];
+    std::uintptr_t drawn, drawnTurn, kept;
+    // The scene node reads as this character's: a whole transform (a turn, a sane size) standing where the control
+    // says they stand. Only then are its records written by a short move.
+    bool sceneAgrees = false;
+};
 
 // Whether an object still looks like one of the game's: its first 8 bytes, its class's table, lie in the game's image.
 // The allocator takes those bytes over as soon as an object is freed, though the rest of it reads as before - so a
@@ -483,6 +491,16 @@ bool locateBody(std::uintptr_t actor, Body& body, const char*& why) {
         if (!read(at, local) || !(std::abs(local[0] + body.tile[0] - world[0]) < 1.f) || !(std::abs(local[1] - world[1]) < 1.f) ||
             !(std::abs(local[2] + body.tile[1] - world[2]) < 1.f)) return false;
     }
+    {
+        struct { float scale[3], rotation[4], position[3]; std::int16_t tile[2]; } node{};
+        body.sceneAgrees = read(scene + 0x9c, node);
+        float norm = 0.f;
+        for (const float q : node.rotation) norm += q * q;
+        body.sceneAgrees = body.sceneAgrees && std::isfinite(norm) && std::abs(norm - 1.f) < .05f;
+        const float at[3]{node.position[0] + node.tile[0] * 1000.f, node.position[1], node.position[2] + node.tile[1] * 1000.f};
+        for (int i = 0; i < 3 && body.sceneAgrees; ++i)
+            body.sceneAgrees = node.scale[i] > .01f && node.scale[i] < 20.f && std::isfinite(at[i]) && std::abs(at[i] - world[i]) < 1.f;
+    }
     why = nullptr;
     if (tabled[0].load() < 0) {
         for (int i = 0; i < 3; ++i) tabled[i].store(classTable(objects[i]) ? 1 : 0);
@@ -521,6 +539,19 @@ bool moveCharacter(std::uintptr_t actor, const Vec3& position, float yaw, bool f
     }
     const float local[3]{position[0] - body.tile[0], position[1], position[2] - body.tile[1]};
     for (const float v : local) if (!std::isfinite(v) || std::abs(v) > 4000.f) return false;
+    // Never far: a body written hundreds of metres off, outside what the game has loaded, is left there apart from the
+    // rest of the character (scenes never move anyone more than 80 m; this is the last check).
+    {
+        Placement here;
+        if (readPlacement(actor, here)) {
+            const float dx = position[0] - here.position[0], dz = position[2] - here.position[2];
+            if (!(dx * dx + dz * dz <= 100.f * 100.f)) {
+                static std::atomic<int> told{0};
+                if (told.fetch_add(1) < 10) LOG("A character was not moved %.0f m: too far.", std::sqrt(dx * dx + dz * dz));
+                return false;
+            }
+        }
+    }
     const float c = std::cos(yaw), s = std::sin(yaw);
     const float half[4]{0.f, std::sin(yaw / 2), 0.f, std::cos(yaw / 2)};
     const float first[3]{c, 0.f, -s}, third[4]{s, s, 0.f, c};
@@ -530,13 +561,69 @@ bool moveCharacter(std::uintptr_t actor, const Vec3& position, float yaw, bool f
     // A long move is taken as a teleport, and the game brings the rest of the character along in its own time. A short
     // one is not: the game puts the body back where its control and scene node still have them. So for a short move
     // those two are moved as well, and every record of where they stand agrees.
-    if (moved && firm) {
+    // The scene node is written only when it reads as theirs: standing where the control says, a whole transform. Taken
+    // on trust, a node that was not (another kind of node there, or one the game was rebuilding) had a turn and a place
+    // written over whatever it kept there.
+    bool firmWrites = firm;
+#ifndef FAPS_RELEASE
+    // Dev builds: [Debug] FirmMoves=0 writes no short move into the scene node and control (Advanced, Developer), for
+    // telling whether those writes bear on the crashes.
+    {
+        static unsigned long long readAt = 0;
+        static bool allowed = true;
+        const auto now = GetTickCount64();
+        if (!readAt || now - readAt > 1000) {
+            readAt = now;
+            allowed = config::number(L"Debug", L"FirmMoves", 1) != 0;
+        }
+        firmWrites = firmWrites && allowed;
+    }
+#endif
+    if (firmWrites && !body.sceneAgrees) {
+        firmWrites = false;
+        static std::atomic<int> told{0};
+        if (told.fetch_add(1) < 10)
+            LOG("A character's scene node does not read as theirs; a short move wrote only their body (not the scene node and control).");
+    }
+    if (moved && firmWrites) {
         const float world[3]{position[0], position[1], position[2]};
         moved = mem::write(body.kept, world, sizeof world) && mem::write(body.drawn, local, sizeof local) && mem::write(body.drawnTurn, half, sizeof half);
     }
     static std::atomic<int> told{0};
     if (told.fetch_add(1) < 60) DEV_LOG("[move] actor %llx moved to %.2f, %.2f, %.2f%s%s.", static_cast<unsigned long long>(actor), position[0], position[1], position[2],
-                                    firm ? " (a short move: control and scene node too)" : "", moved ? "" : " - a write failed");
+                                    firmWrites ? " (a short move: control and scene node too)" : firm ? " (a short move, body only)" : "", moved ? "" : " - a write failed");
+    return moved;
+}
+
+bool stepBody(std::uintptr_t actor, float x, float z, float yaw) {
+#ifndef FAPS_RELEASE
+    if (config::number(L"Debug", L"MoveNpcs", 1) == 0) return false;
+#endif
+    static std::atomic<int> told{0};
+    const auto* a = addresses();
+    Body body{};
+    const char* why = "not a character here";
+    if (!a || actor == playerActor() || !actorAlive(actor) || !locateBody(actor, body, why) || !std::isfinite(yaw) || !std::isfinite(x) ||
+        !std::isfinite(z)) {
+        if (told.fetch_add(1) < 40) DEV_LOG("[move] actor %llx not stepped: %s.", static_cast<unsigned long long>(actor), why ? why : "bad turn");
+        return false;
+    }
+    const float across[2]{x - body.tile[0], z - body.tile[1]};
+    for (const float v : across) if (!std::isfinite(v) || std::abs(v) > 4000.f) return false;
+    const float c = std::cos(yaw), s = std::sin(yaw);
+    const float half[4]{0.f, std::sin(yaw / 2), 0.f, std::cos(yaw / 2)};
+    const float first[3]{c, 0.f, -s}, third[4]{s, s, 0.f, c};
+    // Across only: x at +0, z at +8; the height at +4 stays the game's.
+    bool moved = true;
+    for (const auto at : body.position) moved = moved && mem::write(at, &across[0], sizeof(float)) && mem::write(at + 8, &across[1], sizeof(float));
+    moved = moved && mem::write(body.columns, first, sizeof first) && mem::write(body.columns + 28, third, sizeof third) &&
+            mem::write(body.rotation, half, sizeof half);
+    if (told.fetch_add(1) < 40) {
+        float height = 0.f;
+        read(body.position[0] + 4, height);
+        DEV_LOG("[move] actor %llx stepped to %.2f, %.2f; its height the game's (%.2f)%s.", static_cast<unsigned long long>(actor), x, z, height,
+                moved ? "" : " - a write failed");
+    }
     return moved;
 }
 
@@ -593,6 +680,14 @@ std::string whyNotNearby(std::uintptr_t actor, float metres) {
     if (child(id)) return "a child";
     return {};
 }
+
+bool characterId(std::uintptr_t actor, std::string& id) {
+    std::uint32_t key = 0;
+    id.clear();
+    return actor && readIdentity(actor, key, id) && !id.empty();
+}
+bool humanId(const std::string& id) { return human(id); }
+bool childId(const std::string& id) { return child(id); }
 
 std::uintptr_t drawnAs(std::uintptr_t actor) {
     const auto* a = addresses();
@@ -680,6 +775,10 @@ struct HoldEvent { std::size_t start, end; bool idsAtZero; };
 // The two settings, read again at most once a second (they change from the Advanced panel while a scene plays).
 std::wstring holdWith = L"wait";
 int holdRenewMs = 0;
+// [Debug] HoldNpcs=0: no AI hold is sent (NPCs' own AI runs under the pose), for telling whether the hold event bears
+// on a crash. A let-go is sent only for a hold that was.
+bool holdNpcs = true;
+std::set<std::uintptr_t> holdsNotSent;
 void readHoldSettings() {
     static unsigned long long readAt = 0;
     const auto now = GetTickCount64();
@@ -687,6 +786,7 @@ void readHoldSettings() {
     readAt = now;
     holdWith = config::text(L"Debug", L"HoldWith", L"wait");
     holdRenewMs = config::number(L"Debug", L"HoldRenewMs", 0);
+    holdNpcs = config::number(L"Debug", L"HoldNpcs", 1) != 0;
 }
 std::vector<HoldEvent> extraHoldEvents() {
     const auto& with = holdWith;
@@ -749,6 +849,13 @@ void tickHolds() {
     copyActors(actors);
     for (const auto& [actor, held] : due) {
         if (!player || actor == player || std::find(actors.begin(), actors.end(), actor) == actors.end() || !actorAlive(actor)) continue;
+        if (held && !holdNpcs) {
+            if (holdsNotSent.size() < 4096) holdsNotSent.insert(actor);
+            static std::atomic<int> told{0};
+            if (told.fetch_add(1) < 5) DEV_LOG("[hold] actor %llx not held: holds are off ([Debug] HoldNpcs=0).", static_cast<unsigned long long>(actor));
+            continue;
+        }
+        if (!held && holdsNotSent.erase(actor)) continue;
         static EventTrace trace;
         trace.handler = 0;
         Fault fault;

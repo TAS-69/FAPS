@@ -71,6 +71,11 @@ std::string status() { return "Item update not routed yet."; }
 void logUpdates(std::uintptr_t, int) {}
 void liftForAWhile(const std::vector<std::uintptr_t>&, float) {}
 }
+// The game's HUD (game/hud.h): nothing to hide here.
+namespace hud {
+void hide(bool) {}
+std::string status() { return "ready"; }
+}
 namespace camera {
 void prepare() {}
 bool start() { return true; }
@@ -100,7 +105,7 @@ const Motion* Motions::get(const std::string& name) {
     loaded_.emplace_back(name, motion);
     return motion.get();
 }
-void open(std::shared_ptr<const Pack>, std::shared_ptr<const std::filesystem::path>, std::vector<Cast>) { now.open = true; }
+void open(std::shared_ptr<const Pack>, std::shared_ptr<const std::filesystem::path>, std::vector<Cast>, PlayFlags) { now.open = true; }
 void edit(std::shared_ptr<const Pack>) {}
 void setCast(std::size_t, const Cast&) {}
 void play() {}
@@ -110,6 +115,13 @@ bool trigger(const std::string&) { return false; }
 void close() {}
 Status status() { return now; }
 void setPartnerContacts(bool) {}
+void loadTuning() {}
+void setTuning(tuning::Group group, tuning::Key key, float value, bool) {
+    auto values = tuning::current(group);
+    values[key] = value;
+    tuning::set(group, values);
+}
+void resetTuning(tuning::Group group) { tuning::set(group, tuning::Values()); }
 void setAudioOffset(float) {}
 void setScreenEffects(bool) {}
 ScreenLook screenLook() { return {}; }
@@ -399,6 +411,23 @@ int wmain(int argc, wchar_t** argv) {
     ui::showPanel(true);
     frames(4);
     shot(L"1-open.bmp");
+    // The Play window with folders of the player's own: one inside another, a pack in each, the rest in none.
+    {
+        auto& lib = ui::packFolders();
+        lib = {};
+        std::string top, inside;
+        folders::add(lib, "", "Favourites", top);
+        folders::add(lib, top, "Slow ones", inside);
+        for (const auto& item : s.items) {
+            if (item.pack.name == "Evening waltz") folders::move(lib, ui::packKey(item), inside);
+            if (item.pack.name == "Two step") folders::move(lib, ui::packKey(item), top);
+        }
+        s.playOpen = true;
+        frames(4);
+        shot(L"0-play-folders.bmp");
+        s.playOpen = false;
+        frames(2);
+    }
     s.settingsOpen = true;
     for (const auto& item : s.items) if (item.pack.name == "Evening waltz") s.choose(item.folder);
     Sleep(1100);

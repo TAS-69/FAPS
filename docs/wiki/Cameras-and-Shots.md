@@ -33,7 +33,18 @@ goes under the ground the scene stands on, nor more than 60 m from where the sce
 around where you are).
 
 At the top of the screen, while no window is open, a line says who is filming ("Filming: the shot "Close-up"") and,
-while you have taken it, who takes it back and when.
+while you have taken it, who takes it back and when. Turn off **Settings > Show the camera keys at the top** and it's
+gone, so nothing of F.A.P.S's is on screen.
+
+## The game's HUD
+
+While the free camera has the view, the game's own HUD (minimap, quest trackers, prompts, markers) steps out of the
+shot, the way it does at the barber. Stop the scene, or turn the free camera off, and it's back from the next frame. If
+you'd rather keep it, turn off **Settings > Hide the game's HUD while you film**.
+
+Another mod that hides the HUD too goes on doing so: whichever of them hides it, it's
+hidden, and each hands the game's HUD on to the other untouched. **Settings > Game HUD** says whether hiding works on
+your game version, and `FAPS.log` says so once, the first time a scene hands you the camera.
 
 ## Placed shots
 

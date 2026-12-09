@@ -11,6 +11,8 @@
 // bones), builds the pose and simulates what hangs from it. The game drives the rest as it does for its own clips.
 namespace faps {
 
+struct Placement;  // game/world.h
+
 // The skeletons poses can be fitted to. Call once, when they have been read from the game's files.
 void setBindings(std::vector<std::shared_ptr<const Binding>> bindings);
 // The heads the game puts on the skeleton at `rigPath` (see FaceHead): expressions go on over the face of the one a
@@ -47,6 +49,9 @@ struct BodyPose {
     // drawn, after the game's own physics has moved the bones they hang on, so they stay fixed to where they go.
     bool pinObjects = false;
     std::vector<int> objectBones;  // the rig bones carried objects hang on this frame
+    // Some joints alone: only those in `fit.joints` are posed, the root and everything else left exactly as the game
+    // posed them this frame (an arm reaching over the game's own walk).
+    bool jointsOnly = false;
 };
 
 // Follows a character: their skeleton and build become known once they are drawn.
@@ -62,6 +67,12 @@ void forgetActors();
 // What is known of a watched character: their skeleton and the game's local pose, in the skeleton's bone order.
 // False until they have been drawn.
 bool actorBuild(std::uintptr_t actor, std::shared_ptr<const Binding>& binding, std::vector<Matrix>& locals);
+// For a watched character asked for (wantOwnPose): the game's own local pose as it last posed them - this frame's or
+// the last, before any pose of F.A.P.S's goes on - in the rig's bone order, and where the character stood then. False
+// when they haven't been posed in the last quarter of a second. For someone holding a role's hand from outside a
+// scene, whose hand is read from it and whose arm is reached from it.
+bool actorOwnPose(std::uintptr_t actor, std::shared_ptr<const Binding>& binding, std::vector<Matrix>& locals, Placement& stood);
+void wantOwnPose(std::uintptr_t actor, bool wanted);
 // How full a character's body is drawn - from its bones' scale, which shaping mods (Instant Surgery and its remake, Hex
 // Appeal's bodies) set. False until a drawn frame has been read.
 bool actorGirth(std::uintptr_t actor, Girth& girth);
@@ -78,10 +89,20 @@ bool drawnJoint(std::uintptr_t actor, int rigBone, Vec3& world, unsigned& frame)
 // The same, with how the joint was turned in the world (x y z w).
 bool drawnBone(std::uintptr_t actor, int rigBone, Vec3& world, Quat& turn, unsigned& frame);
 unsigned drawnFrame();
-// When the game last drew any character (GetTickCount64): none are drawn on a loading screen.
+// When the game last drew any character (GetTickCount64). A loading world uploads models too, so this alone doesn't
+// say a world is up.
 unsigned long long lastCharacterDrawn();
+// When the game last drew the player (GetTickCount64).
+unsigned long long lastPlayerDrawn();
 
 // Called on the game thread once a frame, before characters are posed.
 void setFrameTick(void (*tick)());
+
+#ifdef FAPS_POSE_TESTS
+// Tests: the game's two pose steps as the game calls them (before its helper bones, and at the upload), on memory laid
+// out as the game's, each going on to `next` as the game's own would.
+std::uintptr_t helpersForTests(void* helpers, void* instance, std::uintptr_t (*next)(void*, void*));
+void uploadForTests(void* upload, void* model, void (*next)(void*, void*));
+#endif
 
 }

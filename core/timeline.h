@@ -33,8 +33,13 @@ public:
     // moves it with time().
     double flow() const { return time_ + looped_; }
     double duration() const { return duration_; }
-    // How fast the scene plays now: the current stage's speed at this point of it. 1 as authored.
+    // How fast the scene plays now: the current stage's speed at this point of it, times the pack's tempo and the rate set
+    // from outside. 1 as authored.
     double rate() const;
+    // The whole scene's speed from outside (the SDK's set_rate), on top of everything else, from now on: 1 as authored.
+    // Kept when the pack is loaded again (an edit); a new scene starts at 1. Changing it never jumps the clock.
+    void setRate(double rate) { rate_ = rate; }
+    double outsideRate() const { return rate_; }
 
     // The current section, or -1 in a pack without sections.
     int section() const { return section_; }
@@ -69,6 +74,9 @@ private:
     double looped_ = 0.;  // seconds the clock went back by loops going round
     bool playing_ = false, finished_ = false, pending_ = false, started_ = false;
     bool lapped_ = false;  // the current section has gone round since it was entered
+    double rate_ = 1.;       // set from outside (setRate)
+    int laps_ = 0;           // times the current section has gone round
+    double inSection_ = 0.;  // real seconds since the current section was entered
     int section_ = -1;
     std::vector<const Event*> queued_;
 };

@@ -53,6 +53,9 @@ struct MotionFile {
 };
 
 bool isMotionFile(const std::filesystem::path& path);
+// How VMDs and VPDs are read from now on (Settings > Advanced > Animation > MMD); as made until set. Any thread.
+struct MmdOptions;
+void setMmdImportOptions(const MmdOptions& options);
 // FBX, glTF, GLB, MikuMikuDance's VMD and VPD, and Skyrim's HKX.
 MotionFile importMotion(const std::filesystem::path& path);
 // A path Windows opens even past its old 260-character limit (\\?\ before it), as packs' deep folders need; shorter

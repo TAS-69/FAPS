@@ -150,7 +150,7 @@ The window says why. The common ones:
 | "An animation is longer than 30 minutes or has invalid times." | Trim it, or split it into several takes |
 | "No humanoid skeleton was found. Export the deform bones with recognisable names." | The joint names are not recognised: export the deform bones, named in a common convention (Mixamo or Unity names work well) |
 | "This VMD moves a camera, not a body..." / "This VMD only has face keys..." / "The file has no keys for a humanoid's bones." | See [MMD motions and cameras](MMD-Motions-and-Cameras#when-an-import-fails) |
-| "Skyrim's skeleton was not found..." | Put XPMSSE's `skeleton.hkx` where F.A.P.S finds it: see [Skyrim animations](Skyrim-Animations#step-1-put-the-skeleton-where-faps-finds-it) |
+| "Skyrim's skeleton was not found..." | Put XPMSSE's `skeleton.hkx` where F.A.P.S finds it (in the XPMSSE download it's under `Skeleton Rig\HDT\meshes\actors\character\character assets`; the `Skeleton Meshes` one only has `skeleton.nif`): see [Skyrim animations](Skyrim-Animations#step-1-put-the-skeleton-where-faps-finds-it) |
 | "This Havok file has 32-bit pointers, as Skyrim LE's do..." | A Skyrim LE file: convert it for Special Edition |
 | "This is a behaviour file, not an animation." / "This is a skeleton, not an animation." | Pick the clip itself (under `animations`) |
 | "The animation turns its bones in a compressed form F.A.P.S does not read yet..." | A rare compression; please report the file |

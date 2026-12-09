@@ -3,6 +3,8 @@
 #include "pose.h"
 
 #include "addresses.h"
+#include "outsiders.h"
+#include "config.h"
 #include "mem.h"
 #include "routes.h"
 #include "world.h"
@@ -49,11 +51,22 @@ struct Skeleton {
     std::shared_ptr<const Binding> binding;
     std::vector<int> jointOf;  // rig bone -> live joint, -1 when absent
     int root = -1;
+    std::uintptr_t bonesAt = 0, hashesAt = 0;  // where its joints and hashes were read from
 };
+
+// Whether the skeleton at `address` is still the one read there: as many joints, kept where they were. One let go and
+// built again in the same place - a part rebuilt, a model streamed in - is read afresh.
+bool unchanged(std::uintptr_t address, const Skeleton& bones) {
+    std::uint32_t count = 0;
+    return read(address + 0x50, count) && count == bones.count && pointer(address + 0x58) == bones.bonesAt &&
+           pointer(address + 0xa8) == bones.hashesAt;
+}
 
 struct Reference {
     std::uintptr_t actor = 0, skeleton = 0;
     std::shared_ptr<const Skeleton> bones;
+    std::uint64_t seen = 0;  // when an upload last showed it holding that skeleton
+    std::uintptr_t locals = 0;  // its local pose buffer ([[reference+0x88]]) then
 };
 
 struct Watched {
@@ -65,8 +78,13 @@ struct Watched {
     bool haveGirth = false;
     std::shared_ptr<const BodyPose> pose;
     std::uint64_t posedAt = 0, shownAt = 0, uploadedAt = 0;
-    unsigned uploads = 0, repaired = 0;  // since the last report
+    unsigned uploads = 0, missed = 0, repaired = 0;  // since the last report: frames, without the pose, put right
     std::uint64_t reportedAt = 0;
+    // The game's own pose as it last posed them, before F.A.P.S's, for those asked for (wantOwnPose).
+    bool wantsOwn = false;
+    std::vector<Matrix> own;  // rig order
+    std::uint64_t ownAt = 0;
+    Placement ownPlace;
 };
 
 SRWLOCK lock = SRWLOCK_INIT;  // guards the next four
@@ -85,6 +103,8 @@ struct Exclusive {
     ~Exclusive() { ReleaseSRWLockExclusive(&lock); }
 };
 
+std::atomic<unsigned> frameCount{0};  // the game's frames, counted at their start (FapsFrameTick)
+
 constexpr std::uint64_t poseLapse = 400;  // ms without a new pose before the game has the body back
 
 std::shared_ptr<const Skeleton> readSkeleton(std::uintptr_t address) {
@@ -96,6 +116,8 @@ std::shared_ptr<const Skeleton> readSkeleton(std::uintptr_t address) {
     std::vector<Row> rows(count);
     const auto bones = pointer(address + 0x58), hashes = pointer(address + 0xa8);
     if (!bones || !hashes || !mem::copy(rows.data(), hashes, count * sizeof(Row))) return {};
+    made->bonesAt = bones;
+    made->hashesAt = hashes;
     made->parents.resize(count);
     made->hashes.assign(count, 0);
     for (std::uint32_t i = 0; i < count; ++i)
@@ -142,10 +164,7 @@ std::shared_ptr<const Skeleton> readSkeleton(std::uintptr_t address) {
 std::shared_ptr<const Skeleton> skeletonAt(std::uintptr_t address) {
     {
         Shared guard;
-        if (const auto found = skeletons.find(address); found != skeletons.end()) {
-            std::uint32_t count = 0;
-            if (read(address + 0x50, count) && count == found->second->count) return found->second;
-        }
+        if (const auto found = skeletons.find(address); found != skeletons.end() && unchanged(address, *found->second)) return found->second;
     }
     Exclusive guard;
     auto made = readSkeleton(address);
@@ -339,7 +358,7 @@ void turnLocals(std::uintptr_t actor, const Skeleton& bones, const BodyPose& pos
         }
     }
     const int top = bones.root;
-    if (top >= 0 && static_cast<std::size_t>(top) < locals.size()) {
+    if (!pose.jointsOnly && top >= 0 && static_cast<std::size_t>(top) < locals.size()) {
         XMVECTOR scale, prior, where;
         if (splitJoint(load(locals[top]), scale, prior, where)) {
             auto result = XMMatrixScalingFromVector(scale) * XMMatrixRotationQuaternion(XMQuaternionSlerp(prior, quat(rootTurn), w));
@@ -365,6 +384,39 @@ void turnLocals(std::uintptr_t actor, const Skeleton& bones, const BodyPose& pos
     std::vector<bool> posed;
     poseRigidly(bones.parents, locals, joints, w, posed);
     for (std::size_t i = 0; i < locals.size(); ++i) changed[i] = changed[i] || posed[i];
+}
+
+// The game's own pose of a character asked for, as it posed them just now - before any of F.A.P.S's - and where they
+// stood: what a hold from outside a scene reads their hand from and reaches their arm from.
+void keepOwnPose(std::uintptr_t actor, const Skeleton& bones, const std::vector<Matrix>& locals, std::uint64_t now) {
+    {
+        Shared guard;
+        const auto found = watched.find(actor);
+        if (found == watched.end() || !found->second.wantsOwn) return;
+    }
+    if (!bones.binding || !bones.binding->rig) return;
+    Placement stood;
+    if (!readPlacement(actor, stood)) return;
+    const auto& rig = *bones.binding->rig;
+    std::vector<Matrix> own(rig.bones.size());
+    for (std::size_t i = 0; i < rig.bones.size(); ++i) {
+        const int joint = i < bones.jointOf.size() ? bones.jointOf[i] : -1;
+        if (joint >= 0 && static_cast<std::size_t>(joint) < locals.size() && locals[static_cast<std::size_t>(joint)][15] != 0.f) {
+            own[i] = locals[static_cast<std::size_t>(joint)];
+            continue;
+        }
+        const auto& bone = rig.bones[i];
+        auto rest = XMMatrixRotationQuaternion(XMQuaternionNormalize(XMVectorSet(bone.bind[0], bone.bind[1], bone.bind[2], bone.bind[3])));
+        rest.r[3] = XMVectorSet(bone.rest[0], bone.rest[1], bone.rest[2], 1);
+        store(own[i], rest);
+    }
+    Exclusive guard;
+    const auto found = watched.find(actor);
+    if (found == watched.end() || !found->second.wantsOwn) return;
+    found->second.own = std::move(own);
+    found->second.ownAt = now;
+    found->second.ownPlace = stood;
+    if (!found->second.binding) found->second.binding = bones.binding;
 }
 
 std::shared_ptr<const BodyPose> currentPose(std::uintptr_t actor) {
@@ -431,6 +483,111 @@ using Helpers = std::uintptr_t (*)(void*, void*);
 void* nextHelpers0 = nullptr;
 void* nextHelpers1 = nullptr;
 
+// A character's pose goes into their local pose before the helper bones only if the game drew them within the last
+// 150 ms, and only into the local pose buffer they had then. Posed into once the camera had left them (for up to a
+// second, into whatever buffer they had), NPCs crashed the game with matrices written into memory it had let go: posing
+// only the player, or nobody, or with the camera still, never did. Dev builds can change both: [Debug] InjectDrawnMs
+// (20-5000) and InjectSameBuffer (0 or 1). Read again at most once a second.
+std::atomic<unsigned long long> injectReadAt{0};
+std::atomic<unsigned long long> injectWindow{150};
+std::atomic<bool> injectSame{true};
+void readInjectSettings() {
+#ifndef FAPS_RELEASE
+    const auto now = GetTickCount64();
+    if (const auto at = injectReadAt.load(std::memory_order_relaxed); at && now - at <= 1000) return;
+    injectReadAt.store(now, std::memory_order_relaxed);
+    injectWindow.store(static_cast<unsigned long long>(std::clamp(config::number(L"Debug", L"InjectDrawnMs", 150), 20, 5000)), std::memory_order_relaxed);
+    injectSame.store(config::number(L"Debug", L"InjectSameBuffer", 1) != 0, std::memory_order_relaxed);
+#endif
+}
+unsigned long long injectDrawnMs() {
+    readInjectSettings();
+    return injectWindow.load(std::memory_order_relaxed);
+}
+bool injectSameBuffer() {
+    readInjectSettings();
+    return injectSame.load(std::memory_order_relaxed);
+}
+
+// Dev builds: every 10 s, per character, what the step before the helper bones did - poses written (and how long after
+// the game last drew them, at most), skipped as not drawn lately, and how often their local pose buffer was not the one
+// they were last drawn with - to see what posing does while the camera leaves the cast.
+// And at once, each time it happens (six lines a character in 10 s at most): a character's local pose buffer not the one they were
+// drawn with (which, from what, in which frame), and a posed character no longer drawn, or drawn again.
+enum class InjectNote { written, notDrawn, otherBuffer };
+void noteInject(std::uintptr_t actor, InjectNote note, unsigned long long sinceDrawn, std::uintptr_t wasBuffer = 0, std::uintptr_t isBuffer = 0) {
+#ifndef FAPS_RELEASE
+    struct Counts {
+        unsigned written = 0, notDrawn = 0, otherBuffer = 0;
+        unsigned long long longest = 0, since = 0;
+        bool away = false;                        // not drawn lately, last we looked
+        std::uintptr_t lastWas = 0, lastIs = 0;   // the last buffer change told
+        unsigned told = 0;                        // lines told at once this 10 s
+    };
+    static std::mutex guard;
+    static std::unordered_map<std::uintptr_t, Counts> counts;
+    std::lock_guard held(guard);
+    auto& c = counts[actor];
+    const auto now = GetTickCount64();
+    const unsigned frame = frameCount.load(std::memory_order_relaxed);
+    if (!c.since) c.since = now;
+    if (note == InjectNote::written) {
+        ++c.written;
+        c.longest = (std::max)(c.longest, sinceDrawn);
+        if (c.away && c.told++ < 6)
+            DEV_LOG("[inject] actor %llx is drawn again (frame %u): posed again.", static_cast<unsigned long long>(actor), frame);
+        c.away = false;
+    } else if (note == InjectNote::notDrawn) {
+        ++c.notDrawn;
+        if (!c.away && c.told++ < 6)
+            DEV_LOG("[inject] actor %llx not drawn for %llu ms (frame %u): not posed until it is drawn again.", static_cast<unsigned long long>(actor),
+                    sinceDrawn, frame);
+        c.away = true;
+    } else {
+        ++c.otherBuffer;
+        if ((wasBuffer != c.lastWas || isBuffer != c.lastIs) && c.told++ < 6)
+            DEV_LOG("[inject] actor %llx (frame %u): its local pose buffer is %llx, not %llx as when last drawn; %s.", static_cast<unsigned long long>(actor),
+                    frame, static_cast<unsigned long long>(isBuffer), static_cast<unsigned long long>(wasBuffer),
+                    injectSameBuffer() ? "not posed until drawn with it" : "posed anyway (InjectSameBuffer=0)");
+        c.lastWas = wasBuffer;
+        c.lastIs = isBuffer;
+    }
+    if (now - c.since < 10000) return;
+    DEV_LOG("[inject] actor %llx: %u poses written (up to %llu ms after it was last drawn), %u skipped as not drawn lately, %u times its local "
+            "pose buffer was not the one it was last drawn with",
+            static_cast<unsigned long long>(actor), c.written, c.longest, c.notDrawn, c.otherBuffer);
+    c = {};
+    c.since = now;
+    if (counts.size() > 64) counts.clear();
+#else
+    (void)actor;
+    (void)note;
+    (void)sinceDrawn;
+    (void)wasBuffer;
+    (void)isBuffer;
+#endif
+}
+
+// Dev builds: [Debug] PoseWho - 2 everyone (the default), 1 the player only, 0 nobody - for telling whether posing a
+// character (into the game's locals before its helper bones, and into its uploads) bears on a crash, with everything
+// else - the scene, the camera, holds and moves - as it is. Read again at most once a second.
+bool posing(std::uintptr_t actor) {
+#ifndef FAPS_RELEASE
+    static std::atomic<unsigned long long> readAt{0};
+    static std::atomic<int> who{2};
+    const auto now = GetTickCount64();
+    if (const auto at = readAt.load(std::memory_order_relaxed); !at || now - at > 1000) {
+        readAt.store(now, std::memory_order_relaxed);
+        who.store(config::number(L"Debug", L"PoseWho", 2), std::memory_order_relaxed);
+    }
+    const int w = who.load(std::memory_order_relaxed);
+    return w >= 2 || (w == 1 && actor == playerActor());
+#else
+    (void)actor;
+    return true;
+#endif
+}
+
 void inject(std::uintptr_t instance) {
     const auto reference = pointer(instance + 0xa8);
     if (!reference) return;
@@ -441,19 +598,43 @@ void inject(std::uintptr_t instance) {
         if (found == references.end()) return;
         known = found->second;
     }
-    // The reference still holds the skeleton it was learnt with.
+    // The reference still holds the skeleton it was learnt with, that skeleton is still the one read (as many joints,
+    // where they were), and an upload showed it so a moment ago. Its joints are written by the count learnt: with only
+    // the skeleton's address checked, one let go and built again there with fewer joints, or a reference let go and its
+    // memory taken for another's, had this character's pose written past the end of their joints, into whatever the
+    // game kept after them.
     if (!known.bones || !known.bones->body || skeletonOf(reference) != known.skeleton) return;
+    if (!unchanged(known.skeleton, *known.bones)) {
+        static std::atomic<int> told{0};
+        if (told.fetch_add(1) < 5)
+            LOG("A posed character's skeleton was built again in its place (%u joints learnt); it is left alone until it is learnt again.",
+                known.bones->count);
+        return;
+    }
+    const auto now = GetTickCount64();
     const auto buffer = pointer(pointer(reference + 0x88));
+    // Only for a character the game drew a moment ago, and (when asked) into the same local pose it had then: away
+    // from the camera, the game updates a character less and may keep their pose elsewhere, smaller, or let it go.
+    if (now - known.seen > injectDrawnMs()) {
+        noteInject(known.actor, InjectNote::notDrawn, now - known.seen);
+        return;
+    }
+    if (buffer != known.locals) {
+        noteInject(known.actor, InjectNote::otherBuffer, 0, known.locals, buffer);
+        if (injectSameBuffer()) return;
+    }
     std::vector<Matrix> locals(known.bones->count);
     if (!buffer || !mem::copy(locals.data(), buffer, locals.size() * sizeof(Matrix))) return;
     keepBuild(known.actor, *known.bones, locals, false);
+    keepOwnPose(known.actor, *known.bones, locals, now);
     const auto pose = currentPose(known.actor);
-    if (!pose) return;
+    if (!pose || !posing(known.actor)) return;
     std::vector<bool> changed;
     turnLocals(known.actor, *known.bones, *pose, locals, changed);
     bool any = false;
     for (std::size_t i = 0; i < locals.size(); ++i)
         if (changed[i]) any |= mem::write(buffer + i * sizeof(Matrix), &locals[i], sizeof(Matrix));
+    if (any) noteInject(known.actor, InjectNote::written, now - known.seen);
     if (!any) return;
     Exclusive guard;
     if (const auto found = watched.find(known.actor); found != watched.end()) found->second.shownAt = GetTickCount64();
@@ -473,7 +654,9 @@ std::uintptr_t helpersDetour1(void* helpers, void* instance) { return helpersThr
 using Upload = void (*)(void*, void*);
 void* nextUpload = nullptr;
 
-struct PartRoute { std::uintptr_t part = 0, reference = 0, skeleton = 0, address = 0; };
+// A part of a model in an upload: where its palette of matrices starts (`start`, in matrices from the stream's) and the
+// room it has there - up to the next part's start; unknown (~0u) for the last.
+struct PartRoute { std::uintptr_t part = 0, reference = 0, skeleton = 0, address = 0; std::uint32_t start = 0, room = ~0u; };
 constexpr unsigned maxParts = 128;
 
 std::uintptr_t descriptor(std::uintptr_t record, unsigned stride) {
@@ -502,10 +685,91 @@ unsigned readParts(std::uintptr_t upload, std::uintptr_t model, std::array<PartR
         const auto info = descriptor(pointer(pointer(pointer(part + 0xb8) + 0xc0)), 0x7c);
         std::uint32_t offset = 0;
         if (!skeleton || !info || !read(info + 0x20 + palette * 4u, offset) || offset > 0x1000000 - meshOffset) continue;
-        out[found++] = {part, reference, skeleton, destination + std::size_t(meshOffset + offset) * sizeof(Matrix)};
+        out[found++] = {part, reference, skeleton, destination + std::size_t(meshOffset + offset) * sizeof(Matrix), meshOffset + offset};
     }
+    // Each part's palette runs up to where the next one's starts.
+    for (unsigned i = 0; i < found; ++i)
+        for (unsigned j = 0; j < found; ++j)
+            if (out[j].start > out[i].start) out[i].room = (std::min)(out[i].room, out[j].start - out[i].start);
     return found;
 }
+
+// A part's matrices are written by its skeleton's joints, joint i at its palette's i-th matrix: only where its palette
+// has room for every joint. One with less room (a part whose mesh is skinned to fewer bones than its skeleton has, or
+// laid out so at some distance) had its joints written over the next part's matrices, and the last part's past them,
+// into whatever the game keeps after them.
+bool roomFor(const PartRoute& part, const Skeleton& bones) {
+    if (bones.count <= part.room) return true;
+    static std::atomic<int> told{0};
+    if (told.fetch_add(1) < 5)
+        LOG("A character part's palette has room for %u matrices, fewer than its skeleton's %u joints; it is left as the game has it.",
+            part.room, bones.count);
+    return false;
+}
+
+#ifndef FAPS_RELEASE
+// Dev: each model's palette layout, once: every part's start, joints and room, for telling whether parts can overlap.
+void noteLayout(std::uintptr_t model, const std::array<PartRoute, maxParts>& parts, unsigned count) {
+    static std::mutex guard;
+    static std::set<std::uintptr_t> seen;
+    {
+        std::lock_guard held(guard);
+        if (seen.size() > 64 || !seen.insert(model).second) return;
+    }
+    std::string text;
+    for (unsigned i = 0; i < count; ++i) {
+        std::uint32_t joints = 0;
+        read(parts[i].skeleton + 0x50, joints);
+        char item[96];
+        std::snprintf(item, sizeof item, " | part %u at %u: %u joints, room %s%s", i, parts[i].start, joints,
+                      parts[i].room == ~0u ? "to the end" : std::to_string(parts[i].room).c_str(), joints > parts[i].room ? " TOO SMALL" : "");
+        text += item;
+    }
+    DEV_LOG("[palette] model %llx, %u parts%s", static_cast<unsigned long long>(model), count, text.c_str());
+}
+
+// Dev: a cast character's model as each upload shows it - its palette index, and its parts (where each starts, and how
+// many joints its skeleton has) - and a line whenever that changes: the game laying a character out again (a level of
+// detail swapped as the camera moves, a part rebuilt), told with what it was and is, and the frame; and a line when a
+// character is drawn with a model other than the ones seen for them before. Six lines a model in 10 s at most.
+// Where each part starts is told from where the first does: the game moves a whole model along its buffer now and then
+// (Damiane's first part at 1, then 2, then 3, every few frames, all the others with it), which lays nothing out again
+// and is followed anyway, since each upload's parts are read afresh.
+void noteModel(std::uintptr_t actor, std::uintptr_t model, const std::array<PartRoute, maxParts>& parts, unsigned count) {
+    std::uint8_t palette = 0;
+    read(model + 0x2bc, palette);
+    std::string layout = "palette " + std::to_string(palette) + ":";
+    const long long first = count ? static_cast<long long>(parts[0].start) : 0;
+    for (unsigned i = 0; i < count; ++i) {
+        std::uint32_t joints = 0;
+        read(parts[i].skeleton + 0x50, joints);
+        layout += " +" + std::to_string(static_cast<long long>(parts[i].start) - first) + "/" + std::to_string(joints);
+    }
+    struct Seen { std::string layout; unsigned told = 0; unsigned long long since = 0; };
+    static std::mutex guard;
+    static std::map<std::pair<std::uintptr_t, std::uintptr_t>, Seen> models;  // by actor and model
+    std::lock_guard held(guard);
+    const unsigned frame = frameCount.load(std::memory_order_relaxed);
+    const auto now = GetTickCount64();
+    const bool known = models.count({actor, model}) != 0;
+    bool others = false;
+    if (!known)
+        for (const auto& [key, value] : models) others = others || (key.first == actor && key.second != model);
+    auto& seen = models[{actor, model}];
+    if (now - seen.since > 10000) {
+        seen.since = now;
+        seen.told = 0;
+    }
+    if (known && seen.layout != layout && seen.told++ < 6)
+        DEV_LOG("[model] actor %llx model %llx (frame %u): laid out again, %s -> %s", static_cast<unsigned long long>(actor),
+                static_cast<unsigned long long>(model), frame, seen.layout.c_str(), layout.c_str());
+    if (!known && others && seen.told++ < 6)
+        DEV_LOG("[model] actor %llx (frame %u): drawn with model %llx (%s), another than before", static_cast<unsigned long long>(actor), frame,
+                static_cast<unsigned long long>(model), layout.c_str());
+    seen.layout = layout;
+    if (models.size() > 512) models.clear();
+}
+#endif
 
 // What this mod wrote into the upload, so the game starts from its own matrices next time.
 struct Saved {
@@ -535,7 +799,26 @@ void restore(std::uintptr_t upload, std::uintptr_t model) {
     savedCount.store(saved.size());
 }
 
+// Dev builds: [Debug] UploadWrites=0 writes nothing into the game's uploads - no pose, no face, no part following the
+// body, nothing put back - so a crash hunt can tell whether those writes (made after the game's upload has run, and
+// before its next) bear on it. Bodies are then posed by the helper step alone. Read again at most once a second.
+bool uploadWrites() {
+#ifndef FAPS_RELEASE
+    static std::atomic<unsigned long long> readAt{0};
+    static std::atomic<bool> on{true};
+    const auto now = GetTickCount64();
+    if (const auto at = readAt.load(std::memory_order_relaxed); !at || now - at > 1000) {
+        readAt.store(now, std::memory_order_relaxed);
+        on.store(config::number(L"Debug", L"UploadWrites", 1) != 0, std::memory_order_relaxed);
+    }
+    return on.load(std::memory_order_relaxed);
+#else
+    return true;
+#endif
+}
+
 bool writePart(const PartRoute& part, const std::vector<Matrix>& before, const std::vector<Matrix>& after, std::vector<Saved>& rows) {
+    if (!uploadWrites()) return false;
     Saved row{part.part, part.address, {}, {}, {}};
     for (std::uint32_t i = 0; i < after.size(); ++i) {
         if (after[i] == before[i] || !sane(after[i])) continue;
@@ -704,8 +987,9 @@ void scanForObjects(std::uintptr_t upload, std::uintptr_t model, std::uintptr_t 
     }
 }
 
-// When the game last drew a character: none are drawn while a world loads.
-std::atomic<unsigned long long> characterDrawnAt{0};
+// When the game last drew a character, and the player. While a world loads the game uploads characters' models too,
+// which counted as drawn: a crashed session's changes were put back in the loading tunnel, 30 s before the world showed.
+std::atomic<unsigned long long> characterDrawnAt{0}, playerDrawnAt{0};
 
 // Bodies asked about (askBody), and the model each was last seen drawn with: whose part a character can take goes by
 // the body the game draws, so a mod that gives a man a woman's body gives them a woman's parts.
@@ -746,6 +1030,7 @@ void afterUpload(std::uintptr_t upload, std::uintptr_t model) {
         return;
     }
     characterDrawnAt.store(GetTickCount64(), std::memory_order_relaxed);
+    if (actor == playerActor()) playerDrawnAt.store(GetTickCount64(), std::memory_order_relaxed);
     if (askedCount.load(std::memory_order_relaxed)) noteBody(upload, model, actor);
     {
         Shared guard;
@@ -756,6 +1041,10 @@ void afterUpload(std::uintptr_t upload, std::uintptr_t model) {
     }
     std::array<PartRoute, maxParts> parts{};
     const auto count = readParts(upload, model, parts);
+#ifndef FAPS_RELEASE
+    noteLayout(model, parts, count);
+    noteModel(actor, model, parts, count);
+#endif
     const auto pose = currentPose(actor);
     // Diagnostics: the parts of a character carrying objects, and which hold the bones the objects hang on.
     if (pose && !pose->objectBones.empty() && pose->binding && pose->binding->rig) {
@@ -781,7 +1070,7 @@ void afterUpload(std::uintptr_t upload, std::uintptr_t model) {
     std::vector<std::pair<const PartRoute*, std::shared_ptr<const Skeleton>>> others;
     for (unsigned i = 0; i < count; ++i) {
         auto bones = skeletonAt(parts[i].skeleton);
-        if (!bones || !bones->binding) continue;
+        if (!bones || !bones->binding || !roomFor(parts[i], *bones)) continue;
         if (!bones->body) {
             others.emplace_back(&parts[i], std::move(bones));
             continue;
@@ -790,8 +1079,19 @@ void afterUpload(std::uintptr_t upload, std::uintptr_t model) {
         {
             Exclusive guard;
             auto& entry = references[parts[i].reference];
-            fresh = entry.skeleton != parts[i].skeleton || entry.actor != actor;
-            if (fresh) entry = {actor, parts[i].skeleton, bones};
+            // A skeleton read again in the same place is the one learnt only if it has the same joints.
+            const bool same = entry.bones && entry.bones->count == bones->count && entry.bones->hashes == bones->hashes;
+            if (!same && entry.bones && entry.skeleton == parts[i].skeleton && entry.actor == actor) {
+                static std::atomic<int> told{0};
+                if (told.fetch_add(1) < 5)
+                    LOG("A posed character's skeleton was built again in its place: %u joints, %u before. It is learnt again.", bones->count,
+                        entry.bones->count);
+            }
+            fresh = entry.skeleton != parts[i].skeleton || entry.actor != actor || !same;
+            if (fresh) entry = {actor, parts[i].skeleton, bones, 0};
+            else entry.bones = bones;
+            entry.seen = GetTickCount64();
+            entry.locals = pointer(pointer(parts[i].reference + 0x88));
             referenceCount.store(references.size());
         }
         std::vector<Matrix> matrices(bones->count);
@@ -830,7 +1130,7 @@ void afterUpload(std::uintptr_t upload, std::uintptr_t model) {
         // ground, its hands reaching - which would otherwise pull a held foot or hand out of the other's grip.
         // So is one with an expression on its face: the face goes on here, onto the face the game finished.
         const bool holding = pose && (pose->inWorld || !pose->face.empty() || pose->pinObjects);
-        if (pose && ((!injected && !helped) || missing || holding) && !fresh && pose->binding == bones->binding) {
+        if (pose && ((!injected && !helped) || missing || holding) && !fresh && pose->binding == bones->binding && posing(actor)) {
             const auto before = matrices;
             injected = poseUploaded(actor, *bones, *pose, matrices) && writePart(parts[i], before, matrices, rows);
             if (injected) {
@@ -844,12 +1144,15 @@ void afterUpload(std::uintptr_t upload, std::uintptr_t model) {
             if (const auto found = watched.find(actor); found != watched.end()) {
                 auto& w = found->second;
                 ++w.uploads;
-                if (missing) ++w.repaired;
+                // Counted as put right only when it was written (not with posing off, nor with nothing to write).
+                if (missing) ++w.missed;
+                if (missing && injected) ++w.repaired;
                 const auto now = GetTickCount64();
                 if (now - w.reportedAt > 10000) {
-                    if (w.repaired)
-                        LOG("A character's pose went out without the scene's %u times in %u frames; each was put right before it was drawn.", w.repaired, w.uploads);
-                    w.uploads = w.repaired = 0;
+                    if (w.missed)
+                        LOG("A character's pose went out without the scene's %u times in %u frames; %u of those were put right before it was drawn.",
+                            w.missed, w.uploads, w.repaired);
+                    w.uploads = w.repaired = w.missed = 0;
                     w.reportedAt = now;
                 }
             }
@@ -877,15 +1180,18 @@ void afterUpload(std::uintptr_t upload, std::uintptr_t model) {
     savedCount.store(saved.size());
 }
 
-// With nobody watched or asked about, whether a world is up still goes by characters being drawn: the journal puts back
-// what a crashed session left once one is, right after the game starts. Each upload is looked at until one is a
-// character's, then none for a tenth of a second.
+// With nobody watched or asked about, whether a world is up still goes by the player being drawn: the journal puts back
+// what a crashed session left once they are, right after the game starts. Each upload is looked at until one is the
+// player's, then none for a tenth of a second.
 std::atomic<unsigned long long> nextDrawnLook{0};
 void noteCharacterDrawn(std::uintptr_t model) {
     const auto now = GetTickCount64();
     if (now < nextDrawnLook.load(std::memory_order_relaxed)) return;
-    if (!drawnAs(actorOfModel(model))) return;
+    const auto actor = drawnAs(actorOfModel(model));
+    if (!actor) return;
     characterDrawnAt.store(now, std::memory_order_relaxed);
+    if (actor != playerActor()) return;
+    playerDrawnAt.store(now, std::memory_order_relaxed);
     nextDrawnLook.store(now + 100, std::memory_order_relaxed);
 }
 
@@ -900,7 +1206,7 @@ void uploadDetour(void* upload, void* model) {
     inside = true;
     const auto u = reinterpret_cast<std::uintptr_t>(upload), m = reinterpret_cast<std::uintptr_t>(model);
     try {
-        if (savedCount.load(std::memory_order_relaxed)) restore(u, m);
+        if (savedCount.load(std::memory_order_relaxed) && uploadWrites()) restore(u, m);
     } catch (...) { }
     next(upload, model);
     try {
@@ -911,7 +1217,6 @@ void uploadDetour(void* upload, void* model) {
 }
 
 std::atomic<void (*)()> frameTick{nullptr};
-std::atomic<unsigned> frameCount{0};
 
 // Diagnostics: where each watched character is drawn, frame by frame. A drawn body that leaps and comes back is logged
 // with what moved - the character's place in the world, or the pose's root within it - and which step posed that frame.
@@ -1003,6 +1308,17 @@ std::atomic<int> routeState{0};  // 0 not yet, 1 in place, 2 unavailable
 
 }
 
+#ifdef FAPS_POSE_TESTS
+std::uintptr_t helpersForTests(void* helpers, void* instance, std::uintptr_t (*next)(void*, void*)) {
+    nextHelpers0 = reinterpret_cast<void*>(next);
+    return helpersDetour0(helpers, instance);
+}
+void uploadForTests(void* upload, void* model, void (*next)(void*, void*)) {
+    nextUpload = reinterpret_cast<void*>(next);
+    uploadDetour(upload, model);
+}
+#endif
+
 void setBindings(std::vector<std::shared_ptr<const Binding>> value) {
     Exclusive guard;
     bindings = std::move(value);
@@ -1044,6 +1360,10 @@ bool ensurePoseRoutes(std::string& status) {
         status.clear();
         LOG("Animation is ready: the game's pose steps are routed%s.",
             reinterpret_cast<std::uintptr_t>(nextUpload) == a->base + a->upload ? "" : " after another mod's");
+        static const char* const names[]{"the game's pose step (frame, first call)", "the game's pose step (frame, second call)",
+                                         "the game's pose helpers (first call)", "the game's pose helpers (second call)",
+                                         "the game's pose upload"};
+        for (std::size_t i = 0; i < std::size(routes); ++i) outsiders::watchHook(names[i], reinterpret_cast<const void*>(routes[i].site), routes[i].detour);
         return true;
     }
     last = "Animation cannot start: " + detail + ".";
@@ -1114,6 +1434,28 @@ bool actorBuild(std::uintptr_t actor, std::shared_ptr<const Binding>& binding, s
     return true;
 }
 
+bool actorOwnPose(std::uintptr_t actor, std::shared_ptr<const Binding>& binding, std::vector<Matrix>& locals, Placement& stood) {
+    Shared guard;
+    const auto found = watched.find(actor);
+    if (found == watched.end() || !found->second.wantsOwn || !found->second.ownAt || found->second.own.empty() || !found->second.binding) return false;
+    if (GetTickCount64() - found->second.ownAt > 250) return false;
+    binding = found->second.binding;
+    locals = found->second.own;
+    stood = found->second.ownPlace;
+    return locals.size() == binding->rig->bones.size();
+}
+
+void wantOwnPose(std::uintptr_t actor, bool wanted) {
+    Exclusive guard;
+    const auto found = watched.find(actor);
+    if (found == watched.end()) return;
+    found->second.wantsOwn = wanted;
+    if (!wanted) {
+        found->second.own.clear();
+        found->second.ownAt = 0;
+    }
+}
+
 bool actorGirth(std::uintptr_t actor, Girth& girth) {
     Shared guard;
     const auto found = watched.find(actor);
@@ -1180,6 +1522,7 @@ bool drawnBone(std::uintptr_t actor, int rigBone, Vec3& world, Quat& turn, unsig
 
 unsigned drawnFrame() { return frameCount.load(); }
 unsigned long long lastCharacterDrawn() { return characterDrawnAt.load(std::memory_order_relaxed); }
+unsigned long long lastPlayerDrawn() { return playerDrawnAt.load(std::memory_order_relaxed); }
 
 }
 

@@ -1,9 +1,10 @@
 # SDK reference
 
-*Every call, structure and constant in `faps.h` (SDK 3, F.A.P.S 1.1). Start with the [quick start](SDK-Quick-Start) if you
-have not yet.*
+*Every call, structure and constant in `faps.h` (SDK 4, F.A.P.S 1.0.4). Start with the
+[quick start](SDK-Quick-Start) if you have not yet.*
 
-Calls marked **SDK 2** need F.A.P.S 1.0 and **SDK 3** F.A.P.S 1.1: check `api->size > offsetof(FapsApi, the_call)` first.
+Calls marked **SDK 2** need F.A.P.S 1.0, **SDK 3** F.A.P.S 1.0.2 and **SDK 4** F.A.P.S 1.0.4: check
+`api->size > offsetof(FapsApi, the_call)` first.
 All calls use `__cdecl` (`FAPS_CALL`).
 
 Contents: [Getting the table](#getting-the-table) · [Structures](#structures) · [Callbacks](#callbacks) ·
@@ -11,12 +12,13 @@ Contents: [Getting the table](#getting-the-table) · [Structures](#structures) �
 [Library and packs](#library-and-packs) · [Playback](#playback) · [Windows](#windows) · [Characters](#characters) ·
 [Outfits](#outfits) · [Settings](#settings) · [Spots and faces](#spots-and-faces) · [Holds (live)](#holds-live) ·
 [Faces (live)](#faces-live) · [Sections](#sections) · [Simulated bodies](#simulated-bodies) ·
-[Compatibility](#compatibility) · [Camera](#camera) · [Carried objects](#carried-objects) · [Screen effects](#screen-effects) · [Plain exports](#plain-exports)
+[Compatibility](#compatibility) · [Camera](#camera) · [Carried objects](#carried-objects) · [Screen effects](#screen-effects) ·
+[Walking along (SDK 4)](#walking-along-sdk-4) · [Plain exports](#plain-exports)
 
 ## Getting the table
 
 ```c
-#define FAPS_VERSION 3u
+#define FAPS_VERSION 4u
 typedef const FapsApi* (FAPS_CALL *Faps_GetApi_t)(uint32_t version);
 ```
 
@@ -170,7 +172,7 @@ Up to 64 listeners of each kind. See [SDK events](SDK-Events).
 | `int install_pack(fapspack_path, id_out, capacity)` | Installs a `.fapspack`. **Blocks** |
 | `int export_pack(pack, fapspack_path)` | Exports one. **Blocks** |
 | `int add_animation(pack, path, role, at_seconds)` | Adds an animation file to a pack, on a role, at a time. **Blocks** |
-| `int add_game_clip(pack, archive_path, role, at_seconds)` | Adds one of the game's own animations by its archive path. **Blocks** |
+| `int add_game_clip(pack, archive_path, role, at_seconds)` | Adds one of the game's own animations by its archive path. **Blocks**. Returns 0 when refused; `FAPS.log` says why, once per clip: `[sdk] YourMod.asi's add_game_clip(<path>) was refused: <reason>` (so do `add_animation` and `add_sound`) |
 | `int add_sound(pack, path, at_seconds)` | Adds a sound. **Blocks** |
 | `int find_holds(pack)` | Locks the holds a pack's animations already have, as the Studio's Find holds does. Returns how many were added |
 
@@ -225,7 +227,8 @@ See [Actions](Actions) for each action's value.
 | `int reset_settings(group, save)` | **SDK 2.** Puts a group ("Holds and bodies", "Advanced: rotation limits"...) or, with null or "", every simulation setting back as made |
 
 Keys: `Settings.InterfaceSize` (75 to 200), `Settings.Volume` (0 to 100), `Settings.AudioOffset` (-250 to 250 ms),
-`Settings.Partners`, `Settings.HoldPlayer`, `Settings.FreeCamera`, `Settings.MmdCamera`, `Settings.PackShots`,
+`Settings.Partners`, `Settings.HoldPlayer`, `Settings.FreeCamera`, `Settings.HideGameHud`, `Settings.ShowCameraHint`,
+`Settings.MmdCamera`, `Settings.PackShots`,
 `Settings.FadeWhilePlaying` (0 or 1), `Settings.FadeOpacity` (5 to 100), `Settings.GameFieldOfView` (20 to 120),
 `Settings.CameraTakeBack` (0 to 30 seconds, 0 never), and `Simulation.<key>` for every key in [Settings](Settings#holds-and-bodies) and
 [Advanced settings](Advanced-Settings). Please use `save` 0 for simulation changes your mod makes for its own scenes,
@@ -381,6 +384,37 @@ api->add_screen_effect(&flash, .4f);
 ```
 
 A pack's own screen effects are its `effects` ([pack.json](Packs#the-packjson-format)).
+
+## Walking along (SDK 4)
+
+**SDK 4** (F.A.P.S 1.0.4). Scenes for a mod that wants F.A.P.S's bodies and holds while the player just
+plays the game: the player keeps their keys, mouse, camera and HUD, the scene's characters are drawn where the game
+has them, and the player can hold a hand from outside the scene. Made for the Hold Hands example (take an NPC's hand
+from the interaction prompt and walk off together), and open to anyone.
+
+```c
+enum { FAPS_PLAY_PLAYER_FREE = 1u, FAPS_PLAY_WALK_ALONG = 2u };
+typedef struct FapsPlayOptions { uint32_t size; uint32_t flags; } FapsPlayOptions;
+enum { FAPS_HOLD_REACH = 1u };
+#define FAPS_OUTSIDE 0xFFFFFFFFu
+typedef void (FAPS_CALL *FapsFrame)(void* user, float seconds);
+```
+
+| Call | |
+| --- | --- |
+| `int play_pack_ex(pack, actors, count, const FapsPlayOptions*)` | As `play_pack`, with options (null is `play_pack`). `FAPS_PLAY_PLAYER_FREE`: the scene never takes the player, whatever HoldPlayer and FreeCamera say, and its trigger prompt doesn't show (the trigger key still works). `FAPS_PLAY_WALK_ALONG`: each role is drawn where the game has its character, facing their way; nobody is moved to a mark or back at the end; every clip plays in place; the ending is a stay. NPCs' own AI is held while they're cast, as always |
+| `int set_rate(double rate)` | How fast the scene plays from now, on top of everything it says itself: 0.1 to 4, 1 as authored. 0 with no scene. It never jumps: call it every frame if you like |
+| `uint32_t hold_character(role, spot, actor, actor_spot, blend_in, seconds, strength, flags)` | A hold whose holder is outside the scene: `actor` (the player, say) at `actor_spot` holds the role's `spot`, read each frame from the game's own pose of them. The role's arm reaches; its body stays where its animation has it, but for a small tug when the arm can't reach. `FAPS_HOLD_REACH`: the holder's arm reaches too, to half way, posed alone over the game's own pose of the rest of them. Returns its id (`release_hold`, `hold_info` with `holder_role` `FAPS_OUTSIDE`), 0 when it can't be: a child on either side, someone cast in the scene, unknown spots, no scene |
+| `int castable(void* actor)` | Whether F.A.P.S would cast them: 1 yes; 0 never (a child by their id or by their legs, not a person, the player, gone); -1 not known yet (not drawn and measured: ask again in a moment). Cheap, cached. Never 1 for a child |
+| `int character_place(void* actor, float place[3], float* yaw)` | Where the game has a character: world metres, y up, and the way they face (radians, facing (-sin, 0, -cos)); `yaw` may be null. 0 when it can't be read. Game thread |
+| `int step_character(void* actor, const float place[3], float yaw)` | A short step for an NPC cast in a walk-along scene: to `place` (its height is ignored; the game's gravity keeps them on stairs and slopes), facing `yaw`, at most 0.6 m from where the game has them, once a frame, only if the game drew them a moment ago. 0 when refused. Game thread: call it from a frame listener |
+| `int add_frame_listener(FapsFrame, void* user)` | Called once a frame on the game's thread, before anyone is posed, with `seconds` since the last call. Anything of the SDK may be called from it. The same callback and user are one listener; 16 at most |
+| `int remove_frame_listener(FapsFrame, void* user)` | |
+
+Holds and faces added while a scene plays (`add_hold`, `hold_character`, `add_expression`) keep their time in real
+seconds while the scene runs: a stage going round or a speed set with `set_rate` neither cuts nor stretches them.
+
+For testing in game, `[Debug] StepNpcs=0` in `Settings.ini` refuses every `step_character`.
 
 ## Plain exports
 

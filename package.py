@@ -51,6 +51,7 @@ def main() -> None:
         f"{FOLDER}/SDK/examples/own_trigger_button.c": ROOT / "sdk" / "examples" / "own_trigger_button.c",
         f"{FOLDER}/SDK/examples/live_hold.c": ROOT / "sdk" / "examples" / "live_hold.c",
         f"{FOLDER}/SDK/examples/follow_camera.c": ROOT / "sdk" / "examples" / "follow_camera.c",
+        f"{FOLDER}/SDK/examples/walk_along.c": ROOT / "sdk" / "examples" / "walk_along.c",
         f"{FOLDER}/NOTICE-Game-Layout.txt": ROOT / "NOTICE-Game-Layout.txt",
         f"{FOLDER}/NOTICE-World-Builder.txt": ROOT / "NOTICE-World-Builder.txt",
         f"{FOLDER}/NOTICE-MinHook.txt": ROOT / "vendor" / "minhook" / "LICENSE.txt",
@@ -74,6 +75,7 @@ def main() -> None:
         "FAPS-SDK/examples/own_trigger_button.c": ROOT / "sdk" / "examples" / "own_trigger_button.c",
         "FAPS-SDK/examples/live_hold.c": ROOT / "sdk" / "examples" / "live_hold.c",
         "FAPS-SDK/examples/follow_camera.c": ROOT / "sdk" / "examples" / "follow_camera.c",
+        "FAPS-SDK/examples/walk_along.c": ROOT / "sdk" / "examples" / "walk_along.c",
     }
     write(ROOT / "build" / f"FAPS-SDK-{version}.zip", sdk, {})
 

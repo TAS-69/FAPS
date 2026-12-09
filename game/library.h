@@ -33,6 +33,9 @@ struct Result {
     // and takes them into it (its new characters, clips and sounds it finds by name).
     std::vector<Expression> addedExpressions;
     std::vector<Camera> addedCameras;
+    // The pack was put in whole (installed from a .fapspack): an editor showing it reads it again, rather than taking
+    // what it gained into its own copy (which kept that copy's clips and sounds and added the installed ones).
+    bool whole = false;
 };
 // New packs from animation files. Together: one pack with a character for each file or skeleton. Otherwise one pack
 // for each file. An MMD dance takes its camera, face and music files - those chosen with it, or else the only ones

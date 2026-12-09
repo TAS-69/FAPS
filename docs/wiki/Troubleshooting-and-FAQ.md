@@ -43,9 +43,21 @@ used. See [MMD motions and cameras](MMD-Motions-and-Cameras).
 - Open `bin64\FAPS.log`. If there is no log at all, F.A.P.S did not load. If the first line is there, read on in the log.
 - Another mod might use the same key. Change F.A.P.S's keys (see [Settings files](Settings-Files#changing-the-keys)).
 
+**Frame generation is on and the window flickers or won't open.**
+F.A.P.S's windows are tested with AMD FSR frame generation and work with it. NVIDIA DLSS frame generation hasn't been
+tested yet (my PC is AMD). If it gives you trouble, turn frame generation off in the game's settings to check, and send
+me your `FAPS.log`: its `[frames]` line says which frame generation the game loaded.
+
 **The window says the game version is not supported / something is unavailable.**
 F.A.P.S checks every game address when the game starts and changes nothing if any is missing. This happens after a game
 update. Please wait for a F.A.P.S update; `FAPS.log` lists what was not found.
+
+**A pack loops forever, its clips last 120 s, or its holds have gone.**
+Something rewrote the pack, and it wasn't F.A.P.S. Look in `FAPS.log` for lines starting `[outside]`, or in
+**Settings > Advanced > Other mods touching F.A.P.S**: they name the mod and list what it changed. One mod known to do
+this is Intimate Vision 0.0.1 with its `AutoPatchExistingPacks=1`: at start it rewrites every pack (Loop on, clips
+stretched to 120 s, blends to 0, the ending to loop) and takes the pack's holds out. Turn that option off in its own
+settings, then put your packs back (install their `.fapspack` again, or restore them from a backup).
 
 **Play is greyed out.**
 Choose a pack, and choose someone for at least one part.
@@ -80,7 +92,8 @@ That is on purpose: the cast is held at the scene's place until you press **Stop
 Settings > **Audio offset**.
 
 **The windows are too small or too big.**
-Settings > **Interface size**, 75% to 200%.
+Settings > **Interface size**, 75% to 200%. Windows you haven't dragged move to their places at the new size; any
+you've dragged stay where you put them.
 
 **The Studio is off the screen or an odd size.**
 Delete the `[Studio]` section from `bin64\FAPS\Settings.ini` with the game closed.
@@ -97,6 +110,12 @@ scene first. If it crashes otherwise, an issue on GitHub with `FAPS.log` and wha
 `bin64\FAPS.log` is written fresh each time the game starts. The first line is the version (`FAPS 1.0.0.`), then every
 game address F.A.P.S found, the optional mods it saw (`[compat]`), and what happened: imports, scenes, holds that could not
 close, and anything that went wrong.
+
+Lines starting `[outside]` are other mods touching F.A.P.S. They show which mod rewrote a pack or `Settings.ini` and
+what it changed, field by field ("1 sound's Loop turned on, 1 clip 10 s -> 120 s (Dance)"), along with any mod that
+patched F.A.P.S's code or hooked a call after it, and any mod using the SDK. A short summary follows at start and after
+the first minute, and the same list is in **Settings > Advanced > Other mods touching F.A.P.S**. If a pack starts
+behaving in a way you never set up (looping forever, say), look there first.
 
 **Settings > Holds and bodies > Log every frame** adds a line per frame per hold and limb. That is for testing only and
 the log grows quickly, so turn it off again afterwards.

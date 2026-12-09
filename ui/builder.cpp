@@ -1785,11 +1785,28 @@ void drawStudio() {
         top.place(0.f);
         ImGui::SetNextItemWidth((std::min)(300.f * s.scale, ImGui::GetContentRegionAvail().x));
         if (ImGui::BeginCombo("##pack", s.chosen.empty() ? "Choose a pack to edit" : s.draft.name.c_str())) {
-            for (const auto& item : s.items)
+            // In the player's own folders, as the Play window has them, then those in no folder.
+            const auto& lib = packFolders();
+            const auto pick = [&](const library::Item& item) {
                 if (ImGui::Selectable((item.pack.name + "##" + item.folder.u8string()).c_str(), item.folder == s.chosen)) {
                     chosen = {};
                     s.choose(item.folder);
                 }
+            };
+            bool any = false;
+            for (const auto& folder : lib.folders) {
+                const auto inside = std::count_if(s.items.begin(), s.items.end(), [&](const auto& i) { return folders::folderOf(lib, packKey(i)) == folder; });
+                if (!inside) continue;
+                any = true;
+                std::string title = folder;
+                for (std::size_t at = 0; (at = title.find('/', at)) != std::string::npos; at += 3) title.replace(at, 1, " / ");
+                ImGui::SeparatorText(title.c_str());
+                for (const auto& item : s.items)
+                    if (folders::folderOf(lib, packKey(item)) == folder) pick(item);
+            }
+            if (any) ImGui::SeparatorText("No folder");
+            for (const auto& item : s.items)
+                if (folders::folderOf(lib, packKey(item)).empty()) pick(item);
             ImGui::EndCombo();
         }
         top.place(skin::buttonWidth("New"));

@@ -59,7 +59,7 @@ Version covered: **F.A.P.S 1.0.0** on Crimson Desert 2.06.01 (Steam).
 | [SDK quick start](SDK-Quick-Start) | Finding F.A.P.S from your mod, the first calls, threads and versions |
 | [SDK reference](SDK-Reference) | Every call, structure and constant in `faps.h` |
 | [SDK events](SDK-Events) | Listeners, events, their details and their order |
-| [SDK examples](SDK-Examples) | The three examples explained, plus recipes |
+| [SDK examples](SDK-Examples) | The five examples explained, plus recipes |
 
 ## What F.A.P.S does NOT include
 

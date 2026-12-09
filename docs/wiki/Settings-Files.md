@@ -65,6 +65,8 @@ dismissing), so check before moving F.A.P.S onto them.
 | `BlockGameInput` | 1 or 0: the game gets no keys, mouse or controller while F.A.P.S is open | 1 |
 | `HoldPlayer` | 1 or 0 | 1 |
 | `FreeCamera` | 1 or 0 | 1 |
+| `HideGameHud` | 1 or 0: the game's HUD steps aside while the free camera has the view | 1 |
+| `ShowCameraHint` | 1 or 0: the line of camera keys at the top of the screen while you film | 1 |
 | `MmdCamera` | 1 or 0: MMD cameras direct the free camera | 0 |
 | `PackShots` | 1 or 0: a pack's placed shots direct the free camera | 1 |
 | `CameraTakeBack` | 0 to 30 seconds; 0 never takes the camera back from you | 3 |
@@ -73,11 +75,18 @@ dismissing), so check before moving F.A.P.S onto them.
 | `FadeWhilePlaying` | 1 or 0 | 1 |
 | `FadeOpacity` | 5 to 100 (%) | 20 |
 | `UseReShadeEvents` | 1 or 0: draw through ReShade's events when ReShade is loaded | 1 |
+| `WatchOtherMods` | 1 or 0: note which mod in the game writes into F.A.P.S's folder, so `FAPS.log` can name it | 1 |
 
 ### `[Simulation]`
 
 Every setting of [Settings > Holds and bodies](Settings#holds-and-bodies) and [Advanced](Advanced-Settings), by the
 INI key given there. Switches are 1 or 0; numbers are plain decimals.
+
+### `[Anim]`, `[Skyrim]` and `[Mmd]`
+
+How each kind of animation plays: game and imported clips, Skyrim, MMD. Every key is in
+[Advanced settings > Animation](Advanced-Settings#animation), and `FAPS.ini` lists them all with their defaults. Left at
+those, every pack plays exactly as it always has.
 
 ### `[Studio]`
 
@@ -89,6 +98,7 @@ size the Studio yourself. Delete the section to put the Studio back to where it 
 | Key | Values | Default |
 | --- | --- | --- |
 | `HeldBody` | 1 tries the held body as a weighted body hanging from its holds, its held limbs within hard limits. In testing; leave it at 0 | 0 |
+| `StepNpcs` | 0 refuses every step another mod asks for an NPC walking along (SDK `step_character`). For testing | 1 |
 
 Older names (`SimSkeleton`, `TrackPoses`) are still read, if present, for files written before 1.0; `[Simulation]`'s
 `On` and `LogFrames` take their place.
@@ -97,5 +107,6 @@ Older names (`SimSkeleton`, `TrackPoses`) are still read, if present, for files 
 
 | File | What it is |
 | --- | --- |
+| `bin64\FAPS\Folders.json` | Your own folders in the Play window, and which pack is in which (by the pack's id). Delete it to have no folders; your packs are never touched |
 | `bin64\FAPS\Bodies.json` | [Body](Bodies) settings for each character, by the game's own name for them |
 | `bin64\FAPS.log` | This session's log. See [Troubleshooting](Troubleshooting-and-FAQ#the-log) |

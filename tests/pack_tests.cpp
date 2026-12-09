@@ -240,6 +240,83 @@ int main() {
     auto edge = roleAt(pack, 0, .05, motion);
     check(edge.size() == 1 && edge[0].weight < .2f, "the first clip eases in from the game");
     check(roleAt(pack, 0, 6., motion).size() == 1, "the last moment still shows its clip");
+    // Stages whose times are kept to four decimals (a SexLab scene's 0.8333 s stages) leave a hairline gap between one
+    // clip's end and the next one's start. Every moment in it still shows a clip, fully: with none, the character was
+    // drawn in the game's own pose for a frame at every stage change.
+    {
+        Pack stages;
+        stages.roles = {{"Lead"}};
+        Clip first;
+        first.role = 0;
+        first.motion = "a.motion";
+        first.start = .8333f;
+        first.length = .8333f;
+        Clip next = first;
+        next.start = 1.6667f;
+        stages.clips = {first, next};
+        bool covered = true;
+        for (const double t : {1.66660, 1.66662, 1.66665, 1.66668, 1.6667}) {
+            float weight = 0.f;
+            for (const auto& layer : roleAt(stages, 0, t, motion)) weight += layer.weight;
+            if (!near(weight, 1., 1e-3)) {
+                covered = false;
+                std::printf("  at %.5f s the clips weigh %.3f\n", t, weight);
+            }
+        }
+        check(covered, "a hairline gap between two stages' clips still shows the body in a clip");
+    }
+
+    // A stage change between poses nearly half a turn apart (a kiss into all fours): the crossfade turns the body one way
+    // round, steadily, while the new clip moves. Decided frame by frame, the way round flipped as the new clip's turn
+    // crossed half a turn from the old one, and the body shook by up to half a metre a frame for the whole crossfade.
+    {
+        const auto turning = [](float degrees, float wobble) {
+            auto m = std::make_shared<Motion>();
+            m->fps = 30.f;
+            m->frames = 61;
+            m->column.fill(-1);
+            m->has[sPelvis] = true;
+            m->column[sPelvis] = 0;
+            m->columns = 1;
+            for (unsigned f = 0; f < m->frames; ++f) {
+                // About the vertical, with a slow sway of `wobble` degrees either way.
+                const float a = (degrees + wobble * std::sin(f / 30.f * 6.2831853f / .4f)) * .0087266463f;  // half, in radians
+                m->turns.push_back({0, std::sin(a), 0, std::cos(a)});
+                for (int slot = 0; slot < sFingers; ++slot) m->places.push_back({0.f, 1.f, 0.f});
+            }
+            return m;
+        };
+        const auto stand = turning(0.f, 0.f), round = turning(180.f, 8.f);
+        const auto source = [&](const std::string& name) { return name == "stand.motion" ? stand.get() : name == "round.motion" ? round.get() : nullptr; };
+        Pack change;
+        change.roles = {{"Lead"}};
+        Clip first;
+        first.role = 0;
+        first.motion = "stand.motion";
+        first.start = 0;
+        first.length = 2;
+        Clip second = first;
+        second.motion = "round.motion";
+        second.start = 2;
+        second.blendIn = .5f;
+        change.clips = {first, second};
+        float worst = 0.f;
+        Quat last{};
+        bool have = false;
+        for (double t = 1.9; t < 2.7; t += 1. / 150.) {
+            RoleSample now;
+            if (!sampleRole(change, 0, roleAt(change, 0, t, source), 1.f, source, now)) continue;
+            const auto& q = now.sample.turn[sPelvis];
+            if (have) {
+                const float d = std::abs(q[0] * last[0] + q[1] * last[1] + q[2] * last[2] + q[3] * last[3]);
+                worst = (std::max)(worst, 2.f * std::acos((std::min)(1.f, d)) * 57.29578f);
+            }
+            last = q;
+            have = true;
+        }
+        std::printf("crossfade half a turn round: the body turns at most %.1f deg a frame (at 150 a second)\n", worst);
+        check(have && worst < 8.f, "a crossfade between poses half a turn apart turns the body steadily one way");
+    }
 
     // Stages that loop until Next stage, one clip each (as a SexLab scene imports): entering a stage blends, but a lap
     // carries straight on from its own end - the body never eases back to the game's pose, or to the stage before, at

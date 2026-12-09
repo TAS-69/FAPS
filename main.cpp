@@ -6,13 +6,16 @@
 #include "game/actions.h"
 #include "game/addresses.h"
 #include "game/config.h"
+#include "game/host.h"
 #include "game/library.h"
+#include "game/outsiders.h"
 #include "game/routes.h"
 #include "game/stage.h"
 #include "game/world.h"
 #include "overlay/core/log.h"
 #include "overlay/core/settings.h"
 #include "overlay/hooks/dx12_hook.h"
+#include "overlay/hooks/placed.h"
 #include "ui/menu.h"
 #include "version.h"
 
@@ -54,6 +57,17 @@ void Write(const char* level, const char* format, ...) {
 }
 }
 
+namespace faps {
+bool hostIsGame() {
+    static const bool game = [] {
+        wchar_t exe[MAX_PATH]{};
+        const auto length = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        return length && length < MAX_PATH && _wcsicmp(std::filesystem::path(exe).filename().c_str(), L"CrimsonDesert.exe") == 0;
+    }();
+    return game;
+}
+}
+
 namespace {
 using namespace faps;
 
@@ -71,6 +85,8 @@ DWORD WINAPI start(LPVOID instance) {
     const auto bin = game.parent_path();
     openLog(bin);
     LOG("FAPS %s.", FAPS_VERSION_TEXT);
+    outsiders::start(bin);
+    ml::hooks::g_hookPlaced = &outsiders::watchHook;
     reserveRoutes();
     startAddresses();
     ui::configure(bin);
@@ -80,9 +96,14 @@ DWORD WINAPI start(LPVOID instance) {
         return 0;
     }
     auto& overlay = ml::Settings::Get();
-    if (GetModuleHandleW(L"HexAppeal.asi") || GetModuleHandleW(L"Kliffhanger.asi")) overlay.wrapSwapChain = 0;
+    // With Kliffhanger loaded the swapchain is left alone, as before. With Hex Appeal it is wrapped as with nothing
+    // else loaded: Hex Appeal 1.1.8 wraps the game's swapchain itself (with DLSS's Streamline), and left unwrapped here,
+    // the window drew through the present hook on Hex Appeal's wrapper, which no frame went through: it never opened.
+    // Wrapped, this mod's wrapper sits outside Hex Appeal's, and each frame reaches both.
+    if (GetModuleHandleW(L"Kliffhanger.asi")) overlay.wrapSwapChain = 0;
     const bool reshade = config::number(L"Settings", L"UseReShadeEvents", 1) != 0;
     if (!ml::hooks::InstallDX12Hooks(static_cast<HMODULE>(instance), reshade)) LOG_ERR("The overlay is unavailable.");
+    outsiders::logSummary("at start");
     return 0;
 }
 }
@@ -90,6 +111,11 @@ DWORD WINAPI start(LPVOID instance) {
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(instance);
+        // Only in the game. Anywhere else (the game's crash reporter, which the ASI loader also loads every .asi into)
+        // F.A.P.S starts nothing: no thread, hook, log or file.
+        if (!hostIsGame()) return TRUE;
+        // F.A.P.S's code as loaded is kept, and mods loading after it are looked at as they load.
+        outsiders::early(instance);
         if (const auto thread = CreateThread(nullptr, 0, start, instance, 0, nullptr)) CloseHandle(thread);
     }
     return TRUE;

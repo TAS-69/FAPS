@@ -29,6 +29,7 @@
 #include "../core/state.h"
 #include "../gui/menu.h"
 #include "farhook.h"
+#include "placed.h"
 #include "dx12/creation_chain.h"
 #include "dx12/creation_settle.h"
 
@@ -95,6 +96,9 @@ namespace ml::hooks
 
     bool InstallDX12Hooks(HMODULE self, bool useReShadeEvents)
     {
+        // This mod's stand-in for DXGI's CreateSwapChainForHwnd, whichever way it is put in the call's way (detoured in
+        // place, or the factory's slot pointed at it): another mod hooking the call after it may land on its first bytes.
+        ::ml::hooks::NoteHookPlaced("DXGI's CreateSwapChainForHwnd", nullptr, reinterpret_cast<const void*>(&hkFactoryCreateSwapChainForHwnd));
 
 
 

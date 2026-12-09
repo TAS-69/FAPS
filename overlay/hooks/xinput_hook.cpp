@@ -2,6 +2,7 @@
 // MIT License, Copyright (c) 2026 XeTrinityz. See native/THIRD-PARTY-NOTICES.md.
 
 #include "xinput_hook.h"
+#include "placed.h"
 
 #include "../core/log.h"
 #include "../core/settings.h"
@@ -128,6 +129,7 @@ namespace ml::hooks
             if (MH_EnableHook(reinterpret_cast<void*>(proc)) == MH_OK)
             {
                 t.done = true;
+                ::ml::hooks::NoteHookPlaced("XInputGetState", reinterpret_cast<void*>(proc), t.detour);
             }
             else
             {

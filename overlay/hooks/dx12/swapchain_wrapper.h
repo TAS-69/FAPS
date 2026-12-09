@@ -85,9 +85,14 @@
         HRESULT STDMETHODCALLTYPE GetDevice(REFIID riid, void** pp) override { return m_inner->GetDevice(riid, pp); }
 
 
+        // A frame passing on through another mod's wrapper inside this one, down to DXGI's own Present (hooked too when
+        // another mod's wrapper was there first), draws here only: the outermost present draws, once.
         HRESULT STDMETHODCALLTYPE Present(UINT syncInterval, UINT flags) override
         {
-            const bool drew = RenderOverlay(m_inner, true, flags);
+            static std::atomic<bool> told{false};
+            NotePresentPath(told, "this mod's swapchain wrapper (Present)", m_inner);
+            const PresentDepth depth;
+            const bool drew = depth.outer && RenderOverlay(m_inner, true, flags);
             const HRESULT hr = m_inner->Present(syncInterval, flags);
             PostPresentDeviceCheck(drew);
             return hr;
@@ -115,7 +120,10 @@
         HRESULT STDMETHODCALLTYPE GetCoreWindow(REFIID riid, void** pp) override { return m_inner->GetCoreWindow(riid, pp); }
         HRESULT STDMETHODCALLTYPE Present1(UINT syncInterval, UINT flags, const DXGI_PRESENT_PARAMETERS* pp) override
         {
-            const bool drew = RenderOverlay(m_inner, true, flags);
+            static std::atomic<bool> told{false};
+            NotePresentPath(told, "this mod's swapchain wrapper (Present1)", m_inner);
+            const PresentDepth depth;
+            const bool drew = depth.outer && RenderOverlay(m_inner, true, flags);
             const HRESULT hr = m_inner->Present1(syncInterval, flags, pp);
             PostPresentDeviceCheck(drew);
             return hr;
@@ -204,6 +212,22 @@
         (*pp)->Release();
         auto* wrapper = new WrappedIDXGISwapChain(inner);
         *pp = static_cast<IDXGISwapChain1*>(wrapper);
+        // The wrapper's own calls: the game is handed it, and another mod hooking the swapchain's calls after this one
+        // hooks the wrapper's, landing on their first bytes. Told so, not as this mod's code changed.
+        {
+            static bool noted = false;
+            if (!noted)
+            {
+                noted = true;
+                void** vt = *reinterpret_cast<void***>(static_cast<IDXGISwapChain4*>(wrapper));
+                for (int i = 0; i < 41; ++i)
+                {
+                    const char* name = i == 8 ? "the swapchain's Present" : i == 22 ? "the swapchain's Present1" : i == 13 ? "the swapchain's ResizeBuffers"
+                                     : i == 39 ? "the swapchain's ResizeBuffers1" : i == 38 ? "the swapchain's SetColorSpace1" : "a call of the swapchain's";
+                    ::ml::hooks::NoteHookPlaced(name, nullptr, vt[i]);
+                }
+            }
+        }
 
         if (hwnd) g_wrappedHwnd = hwnd;
 

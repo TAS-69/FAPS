@@ -19,11 +19,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <mutex>
 #include <numeric>
 #include <stdexcept>
 
@@ -906,7 +908,21 @@ MotionFile loadHkx(const std::filesystem::path& path) {
 
 // A VMD or VPD posed on the reference MMD skeleton (core/mmd.h), handed over as any file's skeleton: standard joint
 // names, right-handed metres. MMD units are the common 8 cm; MMD space is left-handed and faces -z, so z flips.
+namespace {
+std::mutex mmdOptionsLock;
+MmdOptions mmdImport;
+}
+void setMmdImport(const MmdOptions& options) {
+    std::lock_guard held(mmdOptionsLock);
+    mmdImport = options;
+}
+
 MotionFile loadMmd(const std::filesystem::path& path) {
+    MmdOptions options;
+    {
+        std::lock_guard held(mmdOptionsLock);
+        options = mmdImport;
+    }
     std::ifstream in(path, std::ios::binary);
     if (!in) throw std::runtime_error("The file could not be opened.");
     const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), {});
@@ -970,7 +986,7 @@ MotionFile loadMmd(const std::filesystem::path& path) {
     // The floor is found from the poses as for any file: many motions dip below MMD's y = 0 (a stage, a lowered root).
     MmdPose pose;
     const auto evaluate = [&](double seconds) {
-        poseMmd(mmd, rest, static_cast<float>(seconds * 30.), pose);
+        poseMmd(mmd, rest, static_cast<float>(seconds * 30.), pose, options);
         for (std::size_t i = 0; i < bones.size(); ++i) {
             const auto& turn = pose.turn[static_cast<std::size_t>(bones[i].turn)];
             const auto q = XMQuaternionNormalize(XMVectorSet(-turn[0], -turn[1], turn[2], turn[3]));
@@ -1147,6 +1163,8 @@ void sampleMotion(const Motion& motion, float seconds, MotionSample& out) {
     }
 }
 
+void setMmdImportOptions(const MmdOptions& options) { setMmdImport(options); }
+
 bool isMotionFile(const std::filesystem::path& path) {
     const auto type = path.extension().wstring();
     for (const auto* known : {L".fbx", L".glb", L".gltf", L".vmd", L".vpd", L".hkx"})
@@ -1204,13 +1222,13 @@ std::string gameClipRig(const Bytes& bytes) {
 }
 
 // Where a game clip's tracks start. Its header: an optional description (byte 19's top bit; its length at 20), two
-// transforms and a float (84 bytes), the skeleton's path only when flag 0x40 is set (a length byte, then the path),
-// then 13 bytes, or 21. Most of Kliff's clips, and some of everyone's, leave the path out: their folder says whose
-// they are.
+// transforms when flag 0x01 or 0x04 is set (80 bytes: flags 0x07 and 0x0f have them, 0x02 and 0x0a don't), a float, the
+// skeleton's path only when flag 0x40 is set (a length byte, then the path), then 13 bytes, or 21. Most of Kliff's
+// clips, and some of everyone's, leave the path out: their folder says whose they are.
 std::size_t gameClipTracks(const Bytes& bytes) {
     if (bytes.size() < 0x80) return 0;
     std::size_t at = (bytes[19] & 0x80) ? 22 + number<std::uint16_t>(bytes, 20) : 20;
-    at += 84;
+    at += (bytes[16] & 0x05) ? 84 : 4;
     if ((bytes[16] & 0x40) && at < bytes.size()) at += 1 + bytes[at];
     at += bytes[17] ? 21 : 13;
     return at < bytes.size() ? at : 0;
@@ -1220,34 +1238,53 @@ std::shared_ptr<const Motion> importGameClip(const std::string& name, const Byte
     try {
         if (bytes.size() < 0x80 || number<std::uint32_t>(bytes, 0) != 0x20524150 || number<std::uint16_t>(bytes, 4) != 0x0302)
             throw std::runtime_error("Unsupported game clip.");
+        // The flags: 0x40 names the skeleton, 0x20 is a held item's clip (a bow's string, a fishing rod), 0x01/0x04
+        // bring two transforms in the header; the layouts read are 0x02, 0x07, 0x0a and 0x0f (of 131,000 player-class
+        // clips on 6b0d18e9, all but some 1,600 with no flags at all, and the items').
         const auto flags = bytes[16] & 0x7f;
         const bool named = flags & 0x40;
-        if ((bytes[17] & ~1u) || ((flags & 0x3f) != 0x0a && (flags & 0x3f) != 0x0f) || (named && gameClipRig(bytes) != rig.path))
-            throw std::runtime_error("This game clip's format is not supported.");
+        char why[96];
+        if (flags & 0x20) throw std::runtime_error("This game clip moves something a character holds (a bow, a rod), not a body.");
+        if ((bytes[17] & ~1u) || ((flags & 0x0f) != 0x02 && (flags & 0x0f) != 0x07 && (flags & 0x0f) != 0x0a && (flags & 0x0f) != 0x0f)) {
+            std::snprintf(why, sizeof why, "This game clip's format is not supported (flags 0x%02x).", unsigned(bytes[16]));
+            throw std::runtime_error(why);
+        }
+        if (named && gameClipRig(bytes) != rig.path) throw std::runtime_error("This game clip is for " + gameClipRig(bytes) + ", another skeleton.");
         const auto start = gameClipTracks(bytes);
         if (!start) throw std::runtime_error("Unsupported game clip.");
         Reader reader(bytes, start);
         struct Track { std::vector<Key<4>> rotation; std::vector<Key<3>> translation; };
         std::vector<Track> tracks(rig.bones.size());
         std::vector<bool> seen(rig.bones.size());
-        unsigned last = 0;
+        unsigned last = 0, known = 0, unknown = 0, moved = 0;
         while (!reader.complete()) {
             auto hash = static_cast<std::uint32_t>(reader.read<std::uint16_t>());
             hash |= static_cast<std::uint32_t>(reader.read<std::uint8_t>()) << 16;
+            // A bone this skeleton doesn't have (an NPC's clip moves twist bones the player's skeleton leaves out) is
+            // read past; the clip must still read through to its last byte.
             const auto found = rig.byHash.find(hash);
-            if (found == rig.byHash.end() || seen[found->second]) throw std::runtime_error("Unsupported game clip.");
-            seen[found->second] = true;
+            const bool have = found != rig.byHash.end();
+            if (have && seen[found->second]) throw std::runtime_error("Unsupported game clip.");
             readChannel<3>(reader, 4.f);
             Track track;
             track.rotation = readChannel<4>(reader, 1.1f);
-            track.translation = rig.bones[found->second].parent < 0 ? readWideChannel(reader) : readChannel<3>(reader, 64.f);
+            track.translation = have && rig.bones[found->second].parent < 0 ? readWideChannel(reader) : readChannel<3>(reader, 64.f);
+            if (!reader.complete()) reader.read<std::uint8_t>();
+            if (!have) {
+                ++unknown;
+                continue;
+            }
+            seen[found->second] = true;
+            ++known;
             if (slotOf(rig.bones[found->second].name) >= 0 || rig.bones[found->second].name == "Bip01") {
+                ++moved;
                 if (!track.rotation.empty()) last = (std::max)(last, unsigned(track.rotation.back().frame));
                 if (!track.translation.empty()) last = (std::max)(last, unsigned(track.translation.back().frame));
             }
             tracks[found->second] = std::move(track);
-            if (!reader.complete()) reader.read<std::uint8_t>();
         }
+        if (!moved && known) throw std::runtime_error("This game clip moves only a face (an expression), not a body.");
+        if (!moved || unknown > known) throw std::runtime_error("This game clip is for another skeleton: it moves few of this one's bones.");
         // The clip's skeleton stands in the game's own axes, so its "file" space is already the body's: -Z is the
         // game's forward, and the shared handedness flip is undone by presenting it mirrored.
         Scene scene;

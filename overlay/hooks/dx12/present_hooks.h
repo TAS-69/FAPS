@@ -229,9 +229,33 @@
         return g_gameHwnd ? desc.OutputWindow == g_gameHwnd : IsGameWindow(desc.OutputWindow);
     }
 
+    // A frame can pass two of this mod's present detours on its way out: another mod's wrapper's Present, then the
+    // DXGI Present under it. Only the outermost on the thread draws, once a frame, whichever path the frame took.
+    static thread_local int g_presentDepth = 0;
+    struct PresentDepth
+    {
+        bool outer;
+        PresentDepth() : outer(g_presentDepth++ == 0) {}
+        ~PresentDepth() { --g_presentDepth; }
+    };
+
+    static const char* OwningModule(void* addr, char* out, size_t n);
+    // Each present path says so the first time a frame comes through it, so an overlay that never draws shows in the
+    // log as a path that never ran, not as silence.
+    static void NotePresentPath(std::atomic<bool>& told, const char* path, IDXGISwapChain* swapChain)
+    {
+        if (told.exchange(true, std::memory_order_relaxed)) return;
+        char mod[64] = "?";
+        if (swapChain) OwningModule((*reinterpret_cast<void***>(swapChain))[8], mod, sizeof mod);
+        LOG("[overlay] first frame through %s (swapchain %p, its Present in %s)", path, static_cast<void*>(swapChain), mod);
+    }
+
     static HRESULT WINAPI hkPresent(IDXGISwapChain3* swapChain, UINT syncInterval, UINT flags)
     {
-        const bool drew = RenderOverlay(swapChain, !g_wrapperActive && IsGameChain(swapChain), flags);
+        static std::atomic<bool> told{false};
+        NotePresentPath(told, "Present", swapChain);
+        const PresentDepth depth;
+        const bool drew = depth.outer && RenderOverlay(swapChain, !g_wrapperActive && IsGameChain(swapChain), flags);
         const HRESULT hr = oPresent(swapChain, syncInterval, flags);
         PostPresentDeviceCheck(drew);
         return hr;
@@ -241,11 +265,41 @@
     static Present1_t oPresent1 = nullptr;
     static HRESULT WINAPI hkPresent1(IDXGISwapChain1* swapChain, UINT syncInterval, UINT flags, const DXGI_PRESENT_PARAMETERS* pp)
     {
-
-
-        const bool drew = RenderOverlay(static_cast<IDXGISwapChain3*>(swapChain),
-                                        !g_wrapperActive && IsGameChain(swapChain), flags);
+        static std::atomic<bool> told{false};
+        NotePresentPath(told, "Present1", swapChain);
+        const PresentDepth depth;
+        const bool drew = depth.outer && RenderOverlay(static_cast<IDXGISwapChain3*>(swapChain),
+                                                       !g_wrapperActive && IsGameChain(swapChain), flags);
         const HRESULT hr = oPresent1(swapChain, syncInterval, flags, pp);
+        PostPresentDeviceCheck(drew);
+        return hr;
+    }
+
+    // DXGI's own Present under another mod's swapchain wrapper. A wrapper hands the game its own object but passes any
+    // interface it doesn't know on to the swapchain inside it, and whatever asks for one (Streamline does) can then
+    // present on that inner swapchain directly, never touching the wrapper's Present. With only the wrapper's Present
+    // hooked (Hex Appeal 1.1.8's wrapper, with no Kliffhanger loaded), no frame ever reached this mod and the menu never
+    // opened. Both are hooked then; the outer one draws.
+    static Present_t oNativePresent = nullptr;
+    static Present1_t oNativePresent1 = nullptr;
+    static HRESULT WINAPI hkNativePresent(IDXGISwapChain3* swapChain, UINT syncInterval, UINT flags)
+    {
+        static std::atomic<bool> told{false};
+        NotePresentPath(told, "DXGI's own Present, under another mod's wrapper", swapChain);
+        const PresentDepth depth;
+        const bool drew = depth.outer && RenderOverlay(swapChain, !g_wrapperActive && IsGameChain(swapChain), flags);
+        const HRESULT hr = oNativePresent(swapChain, syncInterval, flags);
+        PostPresentDeviceCheck(drew);
+        return hr;
+    }
+    static HRESULT WINAPI hkNativePresent1(IDXGISwapChain1* swapChain, UINT syncInterval, UINT flags, const DXGI_PRESENT_PARAMETERS* pp)
+    {
+        static std::atomic<bool> told{false};
+        NotePresentPath(told, "DXGI's own Present1, under another mod's wrapper", swapChain);
+        const PresentDepth depth;
+        const bool drew = depth.outer && RenderOverlay(static_cast<IDXGISwapChain3*>(swapChain),
+                                                       !g_wrapperActive && IsGameChain(swapChain), flags);
+        const HRESULT hr = oNativePresent1(swapChain, syncInterval, flags, pp);
         PostPresentDeviceCheck(drew);
         return hr;
     }

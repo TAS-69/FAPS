@@ -7,6 +7,8 @@
 #include "camera.h"
 
 #include "addresses.h"
+#include "outsiders.h"
+#include "config.h"
 #include "mem.h"
 #include "../overlay/core/log.h"
 
@@ -106,10 +108,26 @@ struct State {
 
 // A position kept within `reach` of where the free camera began. A view already further (a director put it there)
 // may come back, never go further.
+// Dev builds: [Debug] CameraReach (metres, 60 by default) brings that in, to tell whether views far from where the
+// game's camera was bear on the crashes seen with the camera directed. Read again at most once a second.
+float reachNow() {
+#ifndef FAPS_RELEASE
+    static unsigned long long readAt = 0;
+    static float metres = reach;
+    const auto now = GetTickCount64();
+    if (!readAt || now - readAt > 1000) {
+        readAt = now;
+        metres = static_cast<float>(std::clamp(config::number(L"Debug", L"CameraReach", static_cast<int>(reach)), 2, static_cast<int>(reach)));
+    }
+    return metres;
+#else
+    return reach;
+#endif
+}
 Vector withinReach(const Vector& from, const Vector& to, const Vector& home) {
     const Vector away{to[0] - home[0], to[1] - home[1], to[2] - home[2]};
     const Vector before{from[0] - home[0], from[1] - home[1], from[2] - home[2]};
-    const float distance = std::sqrt(dot(away, away)), limit = (std::max)(reach, std::sqrt(dot(before, before)));
+    const float distance = std::sqrt(dot(away, away)), limit = (std::max)(reachNow(), std::sqrt(dot(before, before)));
     if (!(distance > limit)) return to;
     return {home[0] + away[0] / distance * limit, home[1] + away[1] / distance * limit, home[2] + away[2] / distance * limit};
 }
@@ -329,6 +347,8 @@ bool install() {
     }
     route.store(Route::installed);
     LOG("Camera: the route is installed.");
+    outsiders::watchHook("the free camera's pose step", pose, reinterpret_cast<const void*>(&updatePose));
+    outsiders::watchHook("the free camera's scene step", sceneTarget, reinterpret_cast<const void*>(&updateScene));
     return true;
 }
 

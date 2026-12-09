@@ -14,10 +14,22 @@ part; a duet is a pack with two; a pack made in the Studio can have up to eight 
 
 Each row shows the pack's name, its length, and **x2**, **x3**... when it has more than one part.
 
-Packs are listed by the kind of file they came from: **FBX**, **GLB**, **glTF**, **MMD**, **Skyrim HKX**, **SexLab**,
-**SexLab P+**, **OStim** and **Studio** (packs made in the Studio), each with its count. Click a list's name to fold it
-away or open it again. A search opens every list that has something found. Packs imported before F.A.P.S kept track of
-this are under **Earlier imports** (MMD dances still go under MMD).
+Under the search bar, a tab for each kind of file your packs came from: **All**, then **FBX**, **GLB**, **glTF**,
+**MMD**, **Skyrim HKX**, **SexLab**, **SexLab P+**, **OStim** and **Studio** (packs made in the Studio), whichever you
+have. Packs imported before F.A.P.S kept track of this are under **Earlier imports** (MMD dances still go under MMD).
+
+### Your own folders
+
+Within each tab, your own folders come first, each folding away like a drop-down, then the packs that aren't in one.
+
+- **Make a folder** with the **+** after the tabs. Right-click a folder to make one inside it, rename it, or delete it.
+  Deleting a folder never deletes a pack: its packs stay in your library, in no folder.
+- **Put a pack in a folder** by dragging it onto the folder, or right-click it: **Move to folder**. While you drag, a
+  **no folder** spot shows at the bottom to take it back out.
+- A folder shows in every tab with the packs of that tab's kind that are in it; the **All** tab shows everything.
+- **Search** looks through the tab that's open (**All** for everything) and opens every folder with something found.
+- Your folders live in `bin64\FAPS\Folders.json`, not in the packs, so a pack you share or export is exactly as it was.
+  The Studio's pack list shows the same folders.
 
 | Button | What it does |
 | --- | --- |

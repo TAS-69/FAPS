@@ -6,11 +6,12 @@
 // busy machine's uneven frames read as jerks the scene never made.
 double steadyNow = 0.;
 double steadyClock() { return steadyNow; }
+// It starts at the same moment every run (FAPS_STEADY_START moves it): started at the machine's own clock, the rounding of
+// each frame's time changed with how long the machine had been up, and a held body's release came out 16 mm one day
+// and 25 mm the next from the same code.
 void startSteadyClock() {
-    LARGE_INTEGER count, frequency;
-    QueryPerformanceCounter(&count);
-    QueryPerformanceFrequency(&frequency);
-    steadyNow = double(count.QuadPart) / double(frequency.QuadPart);
+    steadyNow = 1000.;
+    if (const char* start = std::getenv("FAPS_STEADY_START")) steadyNow = std::atof(start);
     stage::setClockForTests(&steadyClock);
 }
 
@@ -29,19 +30,136 @@ int wmain(int argc, wchar_t** argv) {
     const auto file = importMotion(argv[2]);
     if (file.motions.empty() || !woman || !man) { std::printf("%s\n", file.error.c_str()); return 1; }
 
+    // A pack played through from a folder (FAPS_PACK_DIR, holding pack.json and motions\): every body part of both
+    // characters goes on smoothly from frame to frame. Any leap is printed with its moment and part.
+    // It also runs in a process of its own (FAPS_ONLY_PACK=1): the checks before it run on the real clock, and nothing
+    // they leave behind may decide how it plays.
+    const auto playPack = [&](const char* dir) {
+        std::ifstream in(std::filesystem::path(dir) / "pack.json", std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        Pack played;
+        std::string error;
+        check(readPackText(text, played, error), "the pack reads");
+        played.repeat = false;
+        played.ending = Pack::Ending::start;
+        if (std::getenv("FAPS_NO_CONTACTS")) stage::setPartnerContacts(false);
+        people.clear();
+        people[1] = {{{0, 0, 0}, {1, 1, 1}, yawed(0.f)}, man, build(*man->rig, 1, 1, 1)};
+        people[2] = {{{-.9f, 0, -.5f}, {1, 1, 1}, yawed(0.f)}, woman, build(*woman->rig, 1, 1, 1)};
+        std::vector<stage::Cast> cast(2);
+        cast[0].actor = 1;
+        cast[1].actor = 2;
+        // FAPS_REAL_CLOCK=1 plays it on the real clock, as the game does.
+        const bool steady = !std::getenv("FAPS_REAL_CLOCK");
+        if (steady) startSteadyClock();
+        stage::open(std::make_shared<const Pack>(played), std::make_shared<const std::filesystem::path>(dir), cast);
+        stage::play();
+        static const struct { int who; int slot; const char* name; } parts[]{
+            {1, sRHand, "his right hand"}, {1, sRForearm, "his right forearm"}, {1, sSpine2, "his chest"}, {1, sHead, "his head"},
+            {2, sLFoot, "her left foot"}, {2, sLCalf, "her left knee"}, {2, sPelvis, "her hips"}, {2, sRFoot, "her right foot"},
+            {2, sSpine2, "her chest"},
+        };
+        // A jerk: a part whose movement changes all at once between one frame and the next - a leap, or a stop dead.
+        // Fast, even movement is the animation's; a jerk is not.
+        std::vector<XMVECTOR> last(std::size(parts)), velocity(std::size(parts), XMVectorZero());
+        int seen = 0;
+        float worst = 0.f;
+        int leaps = 0;
+        // A frame the game draws a character without the scene's pose, once the scene is under way: for that frame they
+        // stand in the game's own pose, and the picture pops.
+        int unposed = 0;
+        stage::tick();
+        const int undoneAtStart = undone;
+        // FAPS_NEXT_EVERY=seconds presses Next that often, so a pack of looping stages is played through, every stage
+        // going round a few times.
+        const double nextEvery = std::getenv("FAPS_NEXT_EVERY") ? std::atof(std::getenv("FAPS_NEXT_EVERY")) : 0.;
+        auto nextAt = GetTickCount64() + static_cast<ULONGLONG>(nextEvery * 1000.);
+        for (int i = 0; i < (nextEvery > 0. ? 20000 : 2000) && !stage::status().finished; ++i) {
+            Sleep(5);
+            if (steady) steadyNow += 1. / 150.;
+            if (nextEvery > 0. && GetTickCount64() >= nextAt) {
+                stage::trigger();
+                nextAt = GetTickCount64() + static_cast<ULONGLONG>(nextEvery * 1000.);
+            }
+            stage::tick();
+            if (!people[1].pose || !people[2].pose) {
+                // (The pack's very last moment is the game's again by design: its last clip has eased out to it.)
+                if (seen > 0 && !stage::status().finished && stage::status().time < played.duration() - 1e-3 && unposed++ < 20)
+                    std::printf("  at %.3f s %s drawn without the scene's pose\n", stage::status().time, people[1].pose ? "she was" : "he was");
+                continue;
+            }
+            const double t = stage::status().time;
+            for (std::size_t k = 0; k < std::size(parts); ++k) {
+                const auto at = joint(people[parts[k].who], parts[k].slot);
+                if (seen >= 1) {
+                    const auto moved = at - last[k];
+                    if (seen >= 2 && t > .1) {
+                        const float jerk = length(moved - velocity[k]);
+                        worst = (std::max)(worst, jerk);
+                        if (jerk > (std::getenv("FAPS_JERK") ? std::atof(std::getenv("FAPS_JERK")) : .025) && leaps++ < (std::getenv("FAPS_JERK_LINES") ? std::atoi(std::getenv("FAPS_JERK_LINES")) : 40))
+                            std::printf("  jerk at %.3f s: %s moved %.0f mm, %.0f mm unlike the frame before\n", t, parts[k].name,
+                                        length(moved) * 1000.f, jerk * 1000.f);
+                    }
+                    velocity[k] = moved;
+                }
+                last[k] = at;
+            }
+            ++seen;
+        }
+        std::printf("pack %s: largest jerk of any part between frames %.0f mm, %d over 25 mm; %d frame(s) without the scene's pose\n",
+                    played.name.c_str(), worst * 1000.f, leaps, unposed);
+        check(leaps == 0, "a pack plays without jerks");
+        check(unposed == 0, "once under way, every frame of a pack carries the scene's pose");
+        if (steady) stage::setClockForTests(nullptr);
+        // What the scene changed (the outfit, weapons) is put back as it reaches its end, not only once it is stopped.
+        check(stage::status().finished && undone > undoneAtStart, "a scene that reaches its end puts back what it changed");
+        stage::close();
+        stage::tick();
+    };
+    if (std::getenv("FAPS_ONLY_PACK")) {
+        if (const char* dir = std::getenv("FAPS_PACK_DIR")) playPack(dir);
+        std::printf(failures ? "%d checks failed\n" : "Stage pack checks passed\n", failures);
+        return failures ? 1 : 0;
+    }
+
+
     // The game's own clips, in each header the game uses: Kliff's mostly name no skeleton (their folder does), some
-    // have no description either, and Damiane's name theirs. Each imports and moves.
+    // have no description either, and Damiane's name theirs. Each imports and moves. The last five have no transforms in
+    // their header (flags 0x02, 0x0a, 0x4a; 1.0.3 refused them all or read them wrong) and the walks move NPC twist
+    // bones the player's skeleton leaves out: the plain adult walks and idle Hold Hands first asked for.
     {
         const std::pair<const char*, bool> clips[]{
             {"character/motion/1_pc/1_phm/01_npc/cd_ss00053_16_dancemusic_00_4act_phm_end_00.paa", true},
             {"character/motion/1_pc/1_phm/cd_phm_lk_sanimal_move_wallup90to150_150_150cm_walkfast_l_end_00.paa", true},
             {"character/motion/1_pc/1_phm/02_mission/cd_seq_10_demenissrecover_pom_loop_00.paa", true},
             {"character/motion/1_pc/2_phw/01_npc/cd_ss00053_16_dancemusic_00_4act_phw_end_00.paa", false},
+            {"character/motion/1_pc/1_phm/01_npc/cd_phm_adult_00_00_nor_move_walk_f_ing_00.paa", true},
+            {"character/motion/1_pc/1_phm/01_npc/cd_phm_adult_00_00_nor_move_walkfast_f_ing_00.paa", true},
+            {"character/motion/1_pc/2_phw/01_npc/cd_phw_adult_00_00_nor_std_idle_00.paa", false},
+            {"character/motion/1_pc/1_phm/01_npc/cd_phm_scary_00_00_nor_std_hideandseek_ing_00.paa", true},
+            {"character/motion/1_pc/1_phm/cd_phm_cup_00_00_nor_move_run_ing_00.paa", true},
+        };
+        // And two the game's clips F.A.P.S can't play, each saying why: a held bow's, and one with no flags at all.
+        const std::pair<const char*, const char*> refused[]{
+            {"character/motion/1_pc/1_phm/weapon/4_bow/cd_phm_bow_01_02_aim_example_nor_std_turn360_r_00_at_bow_00.paa", "holds"},
+            {"character/motion/1_pc/1_phm/cd_phm_basic_01_00_att_nor_comb_2_move_f_handl_punch_00.paa", "flags 0x00"},
         };
         const auto paa = archive::scan(argv[1], {".paa"}, [&](std::string_view path) {
             for (const auto& [clip, male] : clips) if (path == clip) return true;
+            for (const auto& [clip, why] : refused) if (path == clip) return true;
             return false;
         });
+        for (const auto& [clip, why] : refused) {
+            const auto found = paa.find(clip);
+            if (found == paa.end()) {
+                std::printf("  game clip missing: %s\n", clip);
+                continue;
+            }
+            std::string error;
+            const auto motion = importGameClip("clip", archive::read(found->second), *man->rig, error);
+            std::printf("  game clip %s: %s\n", std::strrchr(clip, '/') + 1, motion ? "imported" : error.c_str());
+            check(!motion && error.find(why) != error.npos, "a game clip F.A.P.S can't play says why");
+        }
         int imported = 0;
         for (const auto& [clip, male] : clips) {
             const auto found = paa.find(clip);
@@ -52,18 +170,20 @@ int wmain(int argc, wchar_t** argv) {
             const auto bytes = archive::read(found->second);
             std::string error;
             const auto motion = importGameClip("clip", bytes, *(male ? man : woman)->rig, error);
+            // Moving: some frame turns some part away from the first (a loop ends where it began).
             bool moves = false;
-            if (motion && motion->frames > 1)
-                for (std::size_t i = 0; i < motion->columns && !moves; ++i) {
-                    const auto& a = motion->turns[i];
-                    const auto& b = motion->turns[(motion->frames - 1) * motion->columns + i];
-                    moves = std::abs(a[0] - b[0]) + std::abs(a[1] - b[1]) + std::abs(a[2] - b[2]) + std::abs(a[3] - b[3]) > .01f;
-                }
+            if (motion)
+                for (unsigned f = 1; f < motion->frames && !moves; ++f)
+                    for (std::size_t i = 0; i < motion->columns && !moves; ++i) {
+                        const auto& a = motion->turns[i];
+                        const auto& b = motion->turns[f * motion->columns + i];
+                        moves = std::abs(a[0] - b[0]) + std::abs(a[1] - b[1]) + std::abs(a[2] - b[2]) + std::abs(a[3] - b[3]) > .01f;
+                    }
             std::printf("  game clip %s: %s, %u frames%s\n", std::strrchr(clip, '/') + 1, motion ? "imported" : error.c_str(),
                         motion ? motion->frames : 0u, moves ? ", moving" : "");
             if (motion && moves) ++imported;
         }
-        check(imported == 4, "the game's clips import, with their skeleton named or not");
+        check(imported == int(std::size(clips)), "the game's clips import, with their skeleton named or not, and transforms in the header or not");
     }
 
     // Two characters animated in one space: the second faces the first, close enough that the first's palm rests on
@@ -279,12 +399,144 @@ int wmain(int argc, wchar_t** argv) {
         }
         const Vec3 mark = people[2].place.position;
         people[2].place.position = home;  // the game puts her back
-        for (int i = 0; i < 90; ++i) {
+        // A far move is sent again after 3 s, not at once: the game may still be carrying the first one out.
+        const auto putBack = GetTickCount64();
+        while (GetTickCount64() - putBack < 4000) {
             Sleep(12);
             stage::tick();
         }
         const float dx = people[2].place.position[0] - mark[0], dz = people[2].place.position[2] - mark[2];
         check(people[2].moves >= 2 && std::sqrt(dx * dx + dz * dz) < .5f, "a character the game takes off their mark is moved back onto it");
+        stage::close();
+        stage::tick();
+    }
+    // Every move writes a character's body again, so as few as will do. Two camp crashes came after an NPC whose move
+    // did not take was moved again and again: one the game had set aside 10 m off (not drawing them), moved eight times
+    // in 12 s, and one moved far, sixteen times. An NPC near the scene whom the game does not draw is left a moment (the
+    // game may draw them where they stand), then moved once - and never again while it does not draw them (left alone
+    // for good, NPCs out of the camera's view never joined the scene); a far move the game does not carry out is sent
+    // twice in all; and someone standing within half a metre of their mark is not moved (the pose puts them there).
+    {
+        people.clear();
+        people[1] = {{{100, 20, -50}, {1, 1, 1}, yawed(.7f)}, man, build(*man->rig, 1, 1, 1)};
+        people[2] = {{{106, 20, -50}, {1, 1, 1}, yawed(-.7f)}, woman, build(*woman->rig, 1, 1, 1)};
+        people[2].drawn = false;
+        const Vec3 home = people[2].place.position;
+        std::vector<stage::Cast> cast(2);
+        cast[0].actor = 1;
+        cast[1].actor = 2;
+        stage::open(std::make_shared<const Pack>(pack), std::make_shared<const std::filesystem::path>(folder), cast);
+        stage::play();
+        const auto opened = GetTickCount64();
+        const auto until = [&](unsigned long long ms) {
+            while (GetTickCount64() - opened < ms) {
+                Sleep(12);
+                stage::tick();
+            }
+        };
+        until(700);
+        check(people[2].moves == 0 && !people[2].held, "an NPC near the scene whom the game does not draw is left a moment");
+        const double waited = stage::status().time;
+        until(2400);
+        check(people[2].moves == 1 && people[2].held, "then held and moved once");
+        const double began = stage::status().time;
+        std::printf("an undrawn partner: the scene's clock at %.2f s while she is awaited, %.2f s once she is on her mark\n", waited, began);
+        check(waited < .05 && began > .3, "and the scene waits for them, rather than having them appear partway through");
+        const Vec3 mark = people[2].place.position;
+        const Quat markTurn = people[2].place.rotation;
+        // The game does not carry the move out while it does not draw her: she is not moved again.
+        people[2].place.position = home;
+        until(6400);
+        std::printf("an undrawn NPC near the scene: %d move(s) in 6.4 s\n", people[2].moves);
+        check(people[2].moves == 1, "and not moved again while the game does not draw them");
+        stage::close();
+        stage::tick();
+
+        // The same scene again, the partner already standing on their mark: not moved.
+        people.clear();
+        people[1] = {{{100, 20, -50}, {1, 1, 1}, yawed(.7f)}, man, build(*man->rig, 1, 1, 1)};
+        people[2] = {{{mark[0] + .2f, mark[1], mark[2] - .1f}, {1, 1, 1}, markTurn}, woman, build(*woman->rig, 1, 1, 1)};
+        stage::open(std::make_shared<const Pack>(pack), std::make_shared<const std::filesystem::path>(folder), cast);
+        stage::play();
+        for (int i = 0; i < 60; ++i) {
+            Sleep(12);
+            stage::tick();
+        }
+        std::printf("partner 0.22 m from the mark: %d moves\n", people[2].moves);
+        check(people[2].moves == 0 && people[2].held, "a partner standing on their mark is held but not moved again");
+        stage::close();
+        stage::tick();
+
+        // A far move the game never carries out: sent twice in all over 6 s, not every 0.7 s.
+        people.clear();
+        people[1] = {{{100, 20, -50}, {1, 1, 1}, yawed(.7f)}, man, build(*man->rig, 1, 1, 1)};
+        people[2] = {{{120, 20, -50}, {1, 1, 1}, yawed(-.7f)}, woman, build(*woman->rig, 1, 1, 1)};
+        moveDelay = 600000;
+        stage::open(std::make_shared<const Pack>(pack), std::make_shared<const std::filesystem::path>(folder), cast);
+        stage::play();
+        const auto started = GetTickCount64();
+        while (GetTickCount64() - started < 6000) {
+            Sleep(12);
+            stage::tick();
+        }
+        std::printf("a far move never carried out: %d moves in 6 s\n", people[2].moves);
+        check(people[2].moves == 2, "a far move the game does not carry out is sent twice in all");
+        moveDelay = 0;
+        lateMoves.clear();
+        stage::close();
+        stage::tick();
+    }
+    // A scene left open while the player travels 600 m (a finished scene played again at the next camp): its partner
+    // gone with the place they stood, someone there takes the part, and is brought to their mark THERE - not sent back
+    // to where the scene was played before, outside what the game has loaded (NPCs moved that far came apart).
+    // And no one is moved farther than 80 m to a mark: one cast that far off stays where they stand.
+    {
+        people.clear();
+        people[1] = {{{100, 20, -50}, {1, 1, 1}, yawed(.7f)}, man, build(*man->rig, 1, 1, 1)};
+        people[2] = {{{102, 20, -50}, {1, 1, 1}, yawed(-.7f)}, woman, build(*woman->rig, 1, 1, 1)};
+        std::vector<stage::Cast> cast(2);
+        cast[0].actor = 1;
+        cast[1].actor = 2;
+        stage::open(std::make_shared<const Pack>(pack), std::make_shared<const std::filesystem::path>(folder), cast);
+        stage::play();
+        for (int i = 0; i < 40; ++i) {
+            Sleep(12);
+            stage::tick();
+        }
+        check(people[2].moves >= 1, "the partner is moved to their mark");
+        // Travelled: the player 600 m on, the partner gone, a woman there cast in her part.
+        people[1].place.position[0] += 600.f;
+        people[2].alive = false;
+        people[3] = {{{702, 20, -48}, {1, 1, 1}, yawed(.2f)}, woman, build(*woman->rig, 1, 1, 1)};
+        stage::Cast there;
+        there.actor = 3;
+        stage::setCast(1, there);
+        float farthest = 0.f;
+        for (int i = 0; i < 60; ++i) {
+            const Vec3 before = people[3].place.position;
+            Sleep(12);
+            stage::tick();
+            const float mx = people[3].place.position[0] - before[0], mz = people[3].place.position[2] - before[2];
+            farthest = (std::max)(farthest, std::sqrt(mx * mx + mz * mz));
+        }
+        const float px = people[3].place.position[0] - people[1].place.position[0], pz = people[3].place.position[2] - people[1].place.position[2];
+        std::printf("travelled 600 m with the scene open: the new partner was moved %.1f m at most and stands %.1f m from the player\n",
+                    farthest, std::sqrt(px * px + pz * pz));
+        check(people[3].moves >= 1 && std::sqrt(px * px + pz * pz) < 5.f, "after travel, the scene is laid out where the player is and its partner brought there");
+        check(farthest < 80.f, "and no one is sent back to where it was played before");
+        stage::close();
+        stage::tick();
+
+        people.clear();
+        people[1] = {{{100, 20, -50}, {1, 1, 1}, yawed(.7f)}, man, build(*man->rig, 1, 1, 1)};
+        people[2] = {{{300, 20, -50}, {1, 1, 1}, yawed(-.7f)}, woman, build(*woman->rig, 1, 1, 1)};
+        stage::open(std::make_shared<const Pack>(pack), std::make_shared<const std::filesystem::path>(folder), cast);
+        stage::play();
+        for (int i = 0; i < 40; ++i) {
+            Sleep(12);
+            stage::tick();
+        }
+        check(people[2].moves == 0 && people[2].place.position[0] == 300.f, "someone 200 m from their mark is not moved there");
         stage::close();
         stage::tick();
     }
@@ -497,80 +749,154 @@ int wmain(int argc, wchar_t** argv) {
             stage::tick();
         }
     }
-    // A pack played through from a folder (FAPS_PACK_DIR, holding pack.json and motions\): every body part of both
-    // characters goes on smoothly from frame to frame. Any leap is printed with its moment and part.
-    if (const char* dir = std::getenv("FAPS_PACK_DIR")) {
-        std::ifstream in(std::filesystem::path(dir) / "pack.json", std::ios::binary);
-        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        Pack played;
-        std::string error;
-        check(readPackText(text, played, error), "the pack reads");
-        played.repeat = false;
-        played.ending = Pack::Ending::start;
-        if (std::getenv("FAPS_NO_CONTACTS")) stage::setPartnerContacts(false);
+    // Played again and again without walking off, while the bodies placed round the player nudge her a little each time:
+    // the scene stays where it was. Laid out afresh round where she stood each time, everyone's marks crept 0.14 m a play.
+    // Walked off, it is laid out round where she stands now.
+    {
+        people.clear();
+        people[1] = {{{10, 0, 10}, {1, 1, 1}, yawed(.3f)}, man, build(*man->rig, 1, 1, 1)};
+        people[2] = {{{11.5f, 0, 9}, {1, 1, 1}, yawed(2.f)}, woman, build(*woman->rig, 1, 1, 1)};
+        std::vector<stage::Cast> pair(2);
+        pair[0].actor = 1;
+        pair[1].actor = 2;
+        const auto playOnce = [&] {
+            stage::open(std::make_shared<const Pack>(pack), std::make_shared<const std::filesystem::path>(folder), pair);
+            stage::play();
+            for (int i = 0; i < 60; ++i) {
+                Sleep(12);
+                stage::tick();
+            }
+            const auto at = people[2].pose ? joint(people[2], sPelvis) : XMVectorZero();
+            stage::close();
+            stage::tick();
+            return at;
+        };
+        const auto first = playOnce();
+        float crept = 0.f;
+        for (int play = 1; play < 4; ++play) {
+            people[1].place.position[0] += .14f;  // nudged by the bodies round her
+            crept = (std::max)(crept, flat(playOnce() - first));
+        }
+        std::printf("played four times, nudged 0.14 m between plays: the partner drawn %.0f mm from where she was first\n", crept * 1000.f);
+        check(crept < .01f, "a scene played again without walking off stays where it was");
+        people[1].place.position[0] += 1.f;
+        const float followed = flat(playOnce() - first);
+        std::printf("walked off: the partner drawn %.2f m from where she was first\n", followed);
+        check(followed > 1.f, "walked off, a scene is laid out round where the player stands now");
+
+        // A dance that carries the player along a metre every play (Roly Poly at the camp: the marks went 4.4 m the same
+        // way in five plays). Where the last play left her, the scene is laid out as it was first; walked 2 m off from
+        // there, anew.
+        const auto playCarried = [&] {
+            stage::open(std::make_shared<const Pack>(pack), std::make_shared<const std::filesystem::path>(folder), pair);
+            stage::play();
+            for (int i = 0; i < 60; ++i) {
+                Sleep(12);
+                if (i == 30) people[1].place.position[2] += 1.f;  // the dance takes her a metre on
+                stage::tick();
+            }
+            const auto at = people[2].pose ? joint(people[2], sPelvis) : XMVectorZero();
+            stage::close();
+            stage::tick();
+            return at;
+        };
+        const auto carriedFirst = playCarried();
+        float drifted = 0.f;
+        for (int play = 1; play < 5; ++play) drifted = (std::max)(drifted, flat(playCarried() - carriedFirst));
+        std::printf("played five times, carried a metre each play: the partner drawn %.0f mm from where she was first\n", drifted * 1000.f);
+        check(drifted < .01f, "a scene played again where the last play left the player stays where it was");
+        people[1].place.position[0] += 2.f;
+        const float walkedOff = flat(playCarried() - carriedFirst);
+        std::printf("walked 2 m off from where the last play left her: the partner drawn %.2f m from where she was first\n", walkedOff);
+        check(walkedOff > 1.5f, "walked off from where the last play left the player, a scene is laid out anew");
+    }
+    // Next stage pressed where the next stage faces the other way, swaying a little (a stage that moves on at once, with
+    // no crossfade): through the jump's blend the body turns round one way, steadily. Decided again every frame, the way
+    // round flipped as the new pose swayed either side of half a turn from the old one, and the body shook.
+    {
+        auto turned = std::make_shared<Motion>(*lead);
+        const auto up = XMVectorSet(0, 1, 0, 0);
+        for (unsigned f = 0; f < turned->frames; ++f) {
+            const auto spin = XMQuaternionRotationAxis(up, XM_PI + XMConvertToRadians(8.f * std::sin(f / turned->fps * XM_2PI / .4f)));
+            auto* place = &turned->places[std::size_t(f) * sFingers];
+            const auto middle = XMVectorSet(place[sPelvis][0], 0, place[sPelvis][2], 0);
+            for (int slot = 0; slot < sFingers; ++slot) place[slot] = store(XMVector3Rotate(v(place[slot]) - middle, spin) + middle);
+            for (int slot = 0; slot < sCount; ++slot) {
+                if (turned->column[slot] < 0) continue;
+                auto& t = turned->turns[std::size_t(f) * turned->columns + std::size_t(turned->column[slot])];
+                XMFLOAT4 value;
+                XMStoreFloat4(&value, XMQuaternionMultiply(XMVectorSet(t[0], t[1], t[2], t[3]), spin));
+                t = {value.x, value.y, value.z, value.w};
+            }
+        }
+        writeMotion(folder / L"motions" / L"turned.motion", *turned);
+        Pack stages;
+        stages.id = "stages";
+        stages.name = "Stages";
+        stages.roles = {{"Lead"}};
+        Clip front;
+        front.role = 0;
+        front.motion = "lead.motion";
+        front.start = 0;
+        front.length = 2;
+        front.loop = true;
+        front.blendIn = front.blendOut = 0.f;
+        Clip behind = front;
+        behind.motion = "turned.motion";
+        behind.start = 2;
+        stages.clips = {front, behind};
+        Section one;
+        one.name = "One";
+        one.start = 0;
+        one.end = 2;
+        one.mode = Section::Mode::loop;
+        one.finish = false;
+        Section two = one;
+        two.name = "Two";
+        two.start = 2;
+        two.end = 4;
+        stages.sections = {one, two};
+        stages.tidy();
         people.clear();
         people[1] = {{{0, 0, 0}, {1, 1, 1}, yawed(0.f)}, man, build(*man->rig, 1, 1, 1)};
-        people[2] = {{{-.9f, 0, -.5f}, {1, 1, 1}, yawed(0.f)}, woman, build(*woman->rig, 1, 1, 1)};
-        std::vector<stage::Cast> cast(2);
-        cast[0].actor = 1;
-        cast[1].actor = 2;
-        // FAPS_REAL_CLOCK=1 plays it on the real clock, as the game does.
-        const bool steady = !std::getenv("FAPS_REAL_CLOCK");
-        if (steady) startSteadyClock();
-        stage::open(std::make_shared<const Pack>(played), std::make_shared<const std::filesystem::path>(dir), cast);
+        std::vector<stage::Cast> alone(1);
+        alone[0].actor = 1;
+        startSteadyClock();
+        stage::open(std::make_shared<const Pack>(stages), std::make_shared<const std::filesystem::path>(folder), alone);
         stage::play();
-        static const struct { int who; int slot; const char* name; } parts[]{
-            {1, sRHand, "his right hand"}, {1, sRForearm, "his right forearm"}, {1, sSpine2, "his chest"}, {1, sHead, "his head"},
-            {2, sLFoot, "her left foot"}, {2, sLCalf, "her left knee"}, {2, sPelvis, "her hips"}, {2, sRFoot, "her right foot"},
-            {2, sSpine2, "her chest"},
-        };
-        // A jerk: a part whose movement changes all at once between one frame and the next - a leap, or a stop dead.
-        // Fast, even movement is the animation's; a jerk is not.
-        std::vector<XMVECTOR> last(std::size(parts)), velocity(std::size(parts), XMVectorZero());
+        float worst = 0.f, turnedBy = 0.f;
+        XMVECTOR last{}, moved{}, before = XMQuaternionIdentity();
         int seen = 0;
-        float worst = 0.f;
-        int leaps = 0;
-        stage::tick();
-        const int undoneAtStart = undone;
-        // FAPS_NEXT_EVERY=seconds presses Next that often, so a pack of looping stages is played through, every stage
-        // going round a few times.
-        const double nextEvery = std::getenv("FAPS_NEXT_EVERY") ? std::atof(std::getenv("FAPS_NEXT_EVERY")) : 0.;
-        auto nextAt = GetTickCount64() + static_cast<ULONGLONG>(nextEvery * 1000.);
-        for (int i = 0; i < (nextEvery > 0. ? 20000 : 2000) && !stage::status().finished; ++i) {
-            Sleep(5);
-            if (steady) steadyNow += 1. / 150.;
-            if (nextEvery > 0. && GetTickCount64() >= nextAt) {
+        const auto rootTurn = [&] {
+            const auto& r = people[1].pose->fit.rootTurn;
+            return XMQuaternionNormalize(XMVectorSet(r[0], r[1], r[2], r[3]));
+        };
+        for (int i = 0; i < 330; ++i) {
+            Sleep(2);
+            steadyNow += 1. / 150.;
+            if (i == 150) {
+                if (people[1].pose) before = rootTurn();
                 stage::trigger();
-                nextAt = GetTickCount64() + static_cast<ULONGLONG>(nextEvery * 1000.);
             }
             stage::tick();
-            if (!people[1].pose || !people[2].pose) continue;
-            const double t = stage::status().time;
-            for (std::size_t k = 0; k < std::size(parts); ++k) {
-                const auto at = joint(people[parts[k].who], parts[k].slot);
-                if (seen >= 1) {
-                    const auto moved = at - last[k];
-                    if (seen >= 2 && t > .1) {
-                        const float jerk = length(moved - velocity[k]);
-                        worst = (std::max)(worst, jerk);
-                        if (jerk > (std::getenv("FAPS_JERK") ? std::atof(std::getenv("FAPS_JERK")) : .025) && leaps++ < (std::getenv("FAPS_JERK_LINES") ? std::atoi(std::getenv("FAPS_JERK_LINES")) : 40))
-                            std::printf("  jerk at %.3f s: %s moved %.0f mm, %.0f mm unlike the frame before\n", t, parts[k].name,
-                                        length(moved) * 1000.f, jerk * 1000.f);
-                    }
-                    velocity[k] = moved;
-                }
-                last[k] = at;
-            }
+            if (!people[1].pose) continue;
+            const auto at = joint(people[1], sRHand);
+            if (seen >= 2 && i > 150) worst = (std::max)(worst, length((at - last) - moved));
+            if (seen >= 1) moved = at - last;
+            last = at;
             ++seen;
         }
-        std::printf("pack %s: largest jerk of any part between frames %.0f mm, %d over 25 mm\n", played.name.c_str(), worst * 1000.f, leaps);
-        check(leaps == 0, "a pack plays without jerks");
-        if (steady) stage::setClockForTests(nullptr);
-        // What the scene changed (the outfit, weapons) is put back as it reaches its end, not only once it is stopped.
-        check(stage::status().finished && undone > undoneAtStart, "a scene that reaches its end puts back what it changed");
+        // How far the body turned from before Next: the turn between its root then and now.
+        if (people[1].pose) turnedBy = XMConvertToDegrees(2.f * std::acos((std::min)(1.f, std::abs(XMVectorGetX(XMVector4Dot(before, rootTurn()))))));
+        std::printf("Next stage into a pose half a turn round: the hand's largest jerk through the blend %.0f mm, turned %.0f deg\n",
+                    worst * 1000.f, turnedBy);
+        check(seen > 100 && worst < .025f, "a jump's blend into a pose half a turn round turns the body steadily one way");
+        stage::setClockForTests(nullptr);
         stage::close();
         stage::tick();
     }
+    if (const char* dir = std::getenv("FAPS_PACK_DIR"))
+        if (!std::getenv("FAPS_PACK_APART")) playPack(dir);
     // A walk goes on smoothly: the body never leaps between frames, also when it is measured again from what is drawn.
     {
         const auto walkFile = importMotion(argc > 3 ? argv[3] : argv[2]);

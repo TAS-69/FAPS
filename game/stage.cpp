@@ -15,6 +15,7 @@
 #include "../core/mmd.h"
 #include "../core/motion.h"
 #include "../core/sim.h"
+#include "../core/tuning.h"
 #include "../overlay/core/log.h"
 
 #include <DirectXMath.h>
@@ -50,6 +51,14 @@ double clockSeconds() {
     return double(v.QuadPart) / frequency;
 }
 
+// Milliseconds for the waits kept in real time (a mark taken, a move sent again, a character lost a moment): the
+// system's, or the tests' clock when they set one. Mixed with the system's, a test's steady frames met waits that
+// lasted however long the machine's sleeps did that day, and the same test came out differently from hour to hour.
+std::uint64_t ticks() {
+    if (testClock) return 1000000 + static_cast<std::uint64_t>((std::max)(0., testClock()) * 1000.);
+    return GetTickCount64();
+}
+
 XMVECTOR load(const Quat& q) { return XMVectorSet(q[0], q[1], q[2], q[3]); }
 XMVECTOR load(const Vec3& v) { return XMVectorSet(v[0], v[1], v[2], 0.f); }
 Quat storeQuat(FXMVECTOR q) {
@@ -80,11 +89,13 @@ struct Performer {
     unsigned long long markSince = 0;  // first moved there
     bool markReached = false;          // drawn there: the scene need not wait, though they are watched a moment longer
     int markTries = 0;
+    unsigned long long setAsideSince = 0;  // first found near the scene but not drawn by the game: moved once, a moment later
     RoleSample sample;
     bool sampled = false;
     Placement home;        // where they stood before the scene
     bool moved = false, held = false;
     Fit::Output shown, from;  // last output, and the one a jump blends from
+    Fit::Output blendFirst;   // the blend's first frame: the way round each joint turns from `from`, kept for the blend
     bool hasShown = false;
     bool everShown = false;  // `shown` holds a pose from this scene, even while nothing plays on them now
     unsigned long long driftAt = 0;  // dev: when their drift from the mark was last logged, and where they were drawn then
@@ -133,10 +144,22 @@ struct Performer {
     // the body snapping back to its animation every few frames.
     std::vector<std::size_t> simRestartedFor;
     bool simToldUnreachable = false;
+    // A walk-along scene's role (PlayFlags::walkAlong): where the game has them this frame in the scene's space, facing,
+    // and the height of the ground under them; and where they were stepped to this frame (stepCharacter), drawn there.
+    bool walk = false;
+    float walkX = 0.f, walkZ = 0.f, walkYaw = 0.f, walkY = 0.f;
+    bool stepped = false;
+    Vec3 stepPlace{};
+    float stepYaw = 0.f;
+    unsigned stepFrame = 0;
+    Vec3 stepBefore{};  // the step before that, to see whether the game took it
+    unsigned stepFrameBefore = 0;
+    float outsideShare = 0.f;  // how far a hold from outside the scene has them this frame
 };
 
 struct Scene {
-    std::shared_ptr<const Pack> pack;
+    std::shared_ptr<const Pack> pack;      // as it plays: its kind's settings on (core/tuning.h)
+    std::shared_ptr<const Pack> original;  // as it came, for those settings changing while it plays
     std::shared_ptr<const std::filesystem::path> folder;
     Motions motions;
     Timeline timeline;
@@ -205,6 +228,29 @@ struct Scene {
     // Holds and faces added while the scene plays (the SDK), after the pack's own, each with its id.
     std::vector<Lock> liveLocks;
     std::vector<std::uint32_t> liveLockIds;
+    // The clock added holds and faces keep: real seconds while the scene's clock runs (neither paused nor waiting to
+    // start), so a stage going round or a change of speed neither cuts nor stretches them.
+    double liveClock = 0.;
+    PlayFlags flags;
+    // Holds whose holder is a character outside the scene (holdFromOutside), each with its id, on the live clock.
+    struct Outside {
+        std::uint32_t id = 0;
+        int role = 0, spot = -1, actorSpot = -1;
+        std::string spotName, actorSpotName;
+        std::uintptr_t actor = 0;
+        double start = 0.;
+        float length = 1e6f, blendIn = 0.f, blendOut = .3f, strength = 1.f;
+        bool reach = false, began = false, ended = false, posed = false, toldWaiting = false;
+        float share = 0.f, gap = std::numeric_limits<float>::quiet_NaN();
+        double waitingSince = -1.;  // live clock: since when the holder's own pose can't be read
+    };
+    std::vector<Outside> outside;
+    // Their bodies: measured once, then stood each frame in the game's own pose.
+    struct OutsideBody {
+        std::shared_ptr<const Binding> binding;
+        std::unique_ptr<Fit> fit;
+    };
+    std::map<std::uintptr_t, OutsideBody> outsideBodies;
     std::vector<Expression> liveFaces;
     std::vector<std::uint32_t> liveFaceIds;
     std::vector<Attachment> liveAttachments;
@@ -241,8 +287,38 @@ std::vector<std::unique_ptr<Scene>> leaving;  // Ended scenes, given back on the
 // What ended scenes had happen and not yet told - a trigger pressed, holds letting go - in the frame they were stopped.
 std::vector<std::pair<std::uint32_t, std::uint32_t>> endedEvents;
 // A scene put aside: its untold events are kept to be told before it is heard to close.
+// Where the first character stood when a scene was laid out round them, and where they stood when it ended, kept from
+// scene to scene. Played again without walking off, a scene is laid out round that same first place: within half a
+// metre and 15 degrees of it (the bodies placed round them nudge them a little), or within 0.3 m and 15 degrees of where
+// the last play left them (a dance carries the player along with it: Roly Poly a metre a play). Laid out afresh each
+// time, the marks crept 0.14 m a play in the first case, and a metre a play, always the same way, in the second.
+struct Origin {
+    std::uintptr_t actor = 0;
+    Vec3 place{};
+    float facing = 0.f;
+    bool ended = false;  // the end below is this layout's
+    Vec3 end{};
+    float endFacing = 0.f;
+};
+Origin laidAt;
+constexpr float sameOriginWithin = .5f;   // m
+constexpr float leftThereWithin = .3f;    // m
+constexpr float sameOriginTurn = .2618f;  // radians: 15 degrees
+
+// A scene put away: where it left its first character, for the next play's layout.
+void noteWhereLeft(const Scene& s) {
+    if (!s.anchored) return;
+    const auto first = std::find_if(s.people.begin(), s.people.end(), [](const Performer& p) { return p.cast.actor != 0; });
+    Placement place;
+    if (first == s.people.end() || first->cast.actor != laidAt.actor || !readPlacement(first->cast.actor, place)) return;
+    laidAt.ended = true;
+    laidAt.end = place.position;
+    laidAt.endFacing = facingOf(place.rotation);
+}
+
 void retire(std::unique_ptr<Scene>& old) {
     if (!old) return;
+    noteWhereLeft(*old);
     endedEvents.insert(endedEvents.end(), old->events.begin(), old->events.end());
     old->events.clear();
     leaving.push_back(std::move(old));
@@ -253,6 +329,32 @@ std::vector<Due> due;
 std::vector<Due> soon;  // runNow, from any thread
 std::atomic<bool> partnerContacts{true};
 std::atomic<float> audioOffset{0.f};
+
+// ---- Who may be cast (the SDK's castable) ---------------------------------------------------------------------------
+
+// Each character asked about: the answer once known, when last asked, and whether they're watched for it (their build
+// is known only once they're watched and drawn). Its own lock: asked from any thread, and never waiting on a scene.
+struct CastCheck {
+    std::string id;
+    int answer = -1;
+    std::uint64_t askedAt = 0;
+    bool watching = false;
+};
+std::mutex castLock;
+std::map<std::uintptr_t, CastCheck> castChecks;
+// Whether a character is watched for castable now (so a scene ending leaves them watched).
+bool castChecking(std::uintptr_t actor) {
+    std::lock_guard held(castLock);
+    const auto found = castChecks.find(actor);
+    return found != castChecks.end() && found->second.watching;
+}
+
+// ---- Frames for other mods (the SDK's frame listeners) --------------------------------------------------------------
+
+std::mutex listenLock;
+std::vector<std::pair<FrameListener, void*>> frameListeners;
+std::atomic<DWORD> gameThread{0};
+std::atomic<unsigned> listenFrame{0};  // a count of the game's frames, for one step per character per frame
 
 std::uint64_t voiceId(std::size_t sound) { return 1000 + sound; }
 
@@ -266,7 +368,11 @@ XMVECTOR sceneToWorld(const Scene& s, FXMVECTOR place) {
 
 // Where the pack puts a character, and where they stand once they have come close enough to be reached.
 Spot authoredSpot(const Performer& p) { return {p.sample.x, p.sample.z, p.sample.yaw}; }
-Spot spotOf(const Performer& p) { return {p.sample.x + p.nearX + p.lockX, p.sample.z + p.nearZ + p.lockZ, p.sample.yaw}; }
+Spot spotOf(const Performer& p) {
+    // Walking along: where the game has them this frame, whatever the pack would put them.
+    if (p.walk) return {p.walkX + p.nearX + p.lockX, p.walkZ + p.nearZ + p.lockZ, p.walkYaw};
+    return {p.sample.x + p.nearX + p.lockX, p.sample.z + p.nearZ + p.lockZ, p.sample.yaw};
+}
 
 XMVECTOR modelToScene(const Performer& p, FXMVECTOR place) {
     const auto spot = spotOf(p);
@@ -275,6 +381,30 @@ XMVECTOR modelToScene(const Performer& p, FXMVECTOR place) {
 XMVECTOR sceneToModel(const Performer& p, FXMVECTOR place) {
     const auto spot = spotOf(p);
     return XMVector3Rotate(place - XMVectorSet(spot.x, 0, spot.z, 0), XMQuaternionRotationAxis(XMVectorSet(0, 1, 0, 0), -spot.yaw));
+}
+
+// A scene still open when its first character goes elsewhere - a finished scene played again after a ride or a fast
+// travel - is laid out again where they stand now. Its marks stayed where it had been played, and everyone cast at the
+// new place was sent there: 615 m off, far outside what the game had loaded, again and again for 12 s, and NPCs moved
+// that far came apart (their body there, the rest of them here; one could no longer be read at all).
+constexpr float sceneLeft = 40.f;  // m
+void followFirst(Scene& s) {
+    if (!s.anchored) return;
+    const auto first = std::find_if(s.people.begin(), s.people.end(), [](const Performer& p) { return p.cast.actor != 0; });
+    Placement here;
+    if (first == s.people.end() || !readPlacement(first->cast.actor, here)) return;
+    const auto spot = spotOf(*first);
+    const auto laid = sceneToWorld(s, XMVectorSet(spot.x, 0, spot.z, 0));
+    const float dx = here.position[0] - XMVectorGetX(laid), dz = here.position[2] - XMVectorGetZ(laid);
+    const float away = std::sqrt(dx * dx + dz * dz);
+    if (!(away > sceneLeft)) return;
+    LOG("The scene's first character is %.0f m from where it was laid out; it is laid out again where they stand.", away);
+    s.anchored = false;
+    for (auto& p : s.people) {
+        p.moved = false;
+        p.markAt = 0;
+        p.markReached = false;
+    }
 }
 
 // The scene is laid out so its first character plays where they stand, facing the way they face.
@@ -286,16 +416,45 @@ void anchor(Scene& s) {
     if (first == s.people.end() || !first->fit || !first->fit->measured()) return;
     if (!readPlacement(first->cast.actor, place)) {
         static std::uint64_t said = 0;
-        if (GetTickCount64() - said > 10000) LOG("The first character's place in the world cannot be read.");
-        said = GetTickCount64();
+        if (ticks() - said > 10000) LOG("The first character's place in the world cannot be read.");
+        said = ticks();
+        return;
+    }
+    if (s.flags.walkAlong) {
+        // Walking along: round the first character where they stand; every role is then drawn where the game has its
+        // character, frame by frame (walkSpots). The layout kept for plays again is neither used nor changed.
+        for (auto& p : s.people) if (p.cast.actor && !p.moved) readPlacement(p.cast.actor, p.home);
+        s.anchor = place.position;
+        s.anchorYaw = facingOf(place.rotation);
+        s.anchored = true;
         return;
     }
     const auto& home = s.pack->roles[static_cast<std::size_t>(first - s.people.begin())];
     const auto spot = first->sampled ? authoredSpot(*first) : Spot{home.x, home.z, XMConvertToRadians(home.yaw)};
     for (auto& p : s.people) if (p.cast.actor && !p.moved) readPlacement(p.cast.actor, p.home);
-    s.anchorYaw = facingOf(place.rotation) - spot.yaw;
+    auto origin = place.position;
+    float facing = facingOf(place.rotation);
+    const auto apart = [](const Vec3& a, const Vec3& b) { return std::hypot(a[0] - b[0], a[2] - b[2]); };
+    const auto turned = [](float a, float b) { return std::abs(std::remainder(a - b, XM_2PI)); };
+    const bool mine = laidAt.actor == first->cast.actor;
+    const float fromFirst = apart(origin, laidAt.place);
+    const bool atFirst = mine && fromFirst <= sameOriginWithin && turned(facing, laidAt.facing) <= sameOriginTurn;
+    const bool whereLeft = mine && laidAt.ended && apart(origin, laidAt.end) <= leftThereWithin &&
+                           turned(facing, laidAt.endFacing) <= sameOriginTurn;
+    if (atFirst || whereLeft) {
+        LOG("The scene is laid out where it was first played: its first character stands %.2f m from there%s.", fromFirst,
+            atFirst ? "" : ", where the last play left them");
+        origin = laidAt.place;
+        facing = laidAt.facing;
+    } else {
+        if (mine) LOG("The scene is laid out round its first character anew: %.2f m from where it was first played, and %s.", fromFirst,
+                      laidAt.ended ? "they have walked off from where the last play left them" : "the last play's end is not known");
+        laidAt = {first->cast.actor, origin, facing};
+    }
+    laidAt.ended = false;
+    s.anchorYaw = facing - spot.yaw;
     const auto offset = XMVector3Rotate(XMVectorSet(spot.x, 0, spot.z, 0), XMQuaternionRotationAxis(XMVectorSet(0, 1, 0, 0), s.anchorYaw));
-    s.anchor = storeVec(load(place.position) - offset);
+    s.anchor = storeVec(load(origin) - offset);
     s.anchored = true;
 }
 
@@ -535,17 +694,28 @@ void sampleEveryone(Scene& s) {
         s.people[i].sampled = sampleRole(*s.pack, static_cast<int>(i), layers[i], scale, motion, s.people[i].sample);
 }
 
+// Whether a character's legs say whether they're an adult, by their id: a human's do (nhm_, nhw_, or no id known);
+// goblins, dwarves and other smaller peoples are small as adults, and their children are known by their ids alone.
+bool legsDecide(const std::string& id) {
+    if (id.empty()) return true;
+    std::string lower(id);
+    for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    for (const auto* people : {"goblin", "dwarf", "gnome", "halfling", "kobold", "fairy", "pixie"})
+        if (lower.find(people) != std::string::npos) return false;
+    return lower.rfind("nhm_", 0) == 0 || lower.rfind("nhw_", 0) == 0;
+}
+
 bool ready(Performer& p) {
     if (!p.cast.actor) return false;
     std::shared_ptr<const Binding> binding;
     std::vector<Matrix> locals;
     if (!p.fit || p.measureIn-- <= 0) {
         if (!actorBuild(p.cast.actor, binding, locals)) {
-            if (p.refused.empty() && p.waitingSince && GetTickCount64() - p.waitingSince > 2000) {
+            if (p.refused.empty() && p.waitingSince && ticks() - p.waitingSince > 2000) {
                 p.refused = "not drawn";
                 LOG("A character has not been drawn since they were chosen, so their build is not known.");
             }
-            if (!p.waitingSince) p.waitingSince = GetTickCount64();
+            if (!p.waitingSince) p.waitingSince = ticks();
             return false;
         }
         if (binding != p.binding) {
@@ -566,15 +736,7 @@ bool ready(Performer& p) {
         // caller or a mod's renamed character might not): a human body too small to be an adult's is not posed. Only a
         // human's: goblins, dwarves and other smaller peoples are small as adults, and their children are known by
         // their ids alone. Never the player.
-        const auto human = [&] {
-            const auto& id = p.cast.id;
-            if (id.empty()) return true;
-            std::string lower(id);
-            for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            for (const auto* people : {"goblin", "dwarf", "gnome", "halfling", "kobold", "fairy", "pixie"})
-                if (lower.find(people) != std::string::npos) return false;
-            return lower.rfind("nhm_", 0) == 0 || lower.rfind("nhw_", 0) == 0;
-        }();
+        const auto human = legsDecide(p.cast.id);
         if (good && human && p.cast.actor != playerActor() && p.fit->leg() < 0.70f) {
             good = false;
             if (!p.child) LOG("A character too small to be an adult (legs %.2f m) was chosen; they are left out of the scene.", p.fit->leg());
@@ -1517,7 +1679,12 @@ void saveSimSettings() {
 // Every hold of the scene: its pack's, then those added while it plays.
 std::vector<Lock> allLocks(const Scene& s) {
     auto all = s.pack->locks;
-    all.insert(all.end(), s.liveLocks.begin(), s.liveLocks.end());
+    // Added holds keep the live clock: put on the timeline's as far into them as they are now.
+    const double now = s.timeline.time();
+    for (auto hold : s.liveLocks) {
+        hold.start = static_cast<float>(now - (s.liveClock - hold.start));
+        all.push_back(hold);
+    }
     return all;
 }
 // A hold's number for others: the pack's from 1, those added by their ids.
@@ -1743,6 +1910,7 @@ void simulateLocks(Scene& s, float passed) {
         body.support = body.leads ? 1.f : std::clamp(floorHolds, body.support - handOver, body.support + handOver);
         body.floor = body.lowest(true) - .01f;
         if (body.leads) {
+            body.limbDamping = 1.f;
             body.authority.fill(1.f);
             // The holding wrists give a little first, when what they hold cannot turn as far as the hand does; the arms,
             // when they must, hold to their animation more firmly.
@@ -1756,6 +1924,13 @@ void simulateLocks(Scene& s, float passed) {
             }
             continue;
         }
+        // While a hold comes or goes, its held limb is handed between the hold and the animation; damped as a settled
+        // hold is, it shook as the hold let go, frame by frame (a lifted ankle, up to 25 mm a frame). Half as much
+        // damping again at a hold's halfway point, none extra once it is fully on or off.
+        float changing = 0.f;
+        for (const auto& x : active)
+            if (x.follow == i || (!x.leads && x.lead == i)) changing = (std::max)(changing, 4.f * x.weight * (1.f - x.weight));
+        body.limbDamping = 1.f + .5f * std::clamp(changing, 0.f, 1.f);
         const float own = .3f + .7f * body.support;
         body.authority.fill(own);
         // Its place is the holds' as much as its animation's, as far as it is held.
@@ -1975,6 +2150,75 @@ void meetPartners(Scene& s, float passed) {
         for (auto& p : s.people) p.nearX = p.nearZ = 0.f;
         return;
     }
+    // Where a point of a source's body (in its legs) is against another's source body, as their samples have them.
+    // Characters animated together are compared in their file's own space; others at the size they have here.
+    const auto against = [&](const Performer& p, const RoleSample& mine, const Performer& other, const RoleSample& yours,
+                             FXMVECTOR at) -> std::optional<Fit::Touch> {
+        const bool together = mine.shared && yours.shared;
+        const float theirs = other.fit->scale(), apart = together ? 1.f / (std::max)(1e-3f, s.sharedScale) : 1.f;
+        const auto up = XMVectorSet(0, 1, 0, 0);
+        const auto inSource = XMVector3Rotate(at * (together ? mine.leg : p.fit->scale()), XMQuaternionRotationAxis(up, mine.yaw)) +
+            XMVectorSet((mine.x - yours.x) * apart, 0, (mine.z - yours.z) * apart, 0);
+        const auto point = XMVector3Rotate(inSource, XMQuaternionRotationAxis(up, -yours.yaw)) / (together ? yours.leg : theirs);
+        return other.fit->sourceTouch(yours.sample, 1.f, storeVec(point));
+    };
+    const auto touchOf = [&](const Performer& p, const RoleSample& mine, const Performer& other, const RoleSample& yours,
+                             int side) -> std::optional<Fit::Touch> {
+        if (!mine.sample.has[side ? sRHand : sLHand]) return {};
+        return against(p, mine, other, yours, load(Fit::sourcePalm(mine.sample, 1.f, side)));
+    };
+    // Whether two characters' sources stand clear of each other: 1 while the middle of each one's hips and chest is
+    // outside the other's body, 0 once inside it. Bodies placed through each other - dancers set too close - touch
+    // everywhere and nowhere; reaching there, their limbs fought round each other.
+    const auto clearOf = [&](const Performer& p, const Performer& other) {
+        float least = 1.f;
+        for (const auto* pair : {&p, &other}) {
+            const auto& a = *pair;
+            const auto& b = pair == &p ? other : p;
+            for (const int slot : {sPelvis, sSpine2}) {
+                if (!a.sample.sample.has[slot] && slot != sPelvis) continue;
+                const auto touch = against(a, a.sample, b, b.sample, load(a.sample.sample.place[slot]));
+                if (touch) least = (std::min)(least, std::clamp(touch->gap / .05f, 0.f, 1.f));
+            }
+        }
+        return least;
+    };
+    // How near that is to a touch, in the source's legs: a body touched up to 0.03 off (one fuller than the source's
+    // is still touched) and not from 0.07; a hand, which is as full as it looks, up to 0.01 and not from 0.03. Taken as
+    // touching up to 0.14 off once, a hand that only came near a partner in the file was taken there.
+    // The pack's kind may take hands from further or nearer (Settings > Advanced > Animation).
+    const float within = std::clamp(s.pack->reachDistance, .1f, 5.f);
+    const auto nearness = [within](const std::optional<Fit::Touch>& touch) {
+        if (!touch) return 0.f;
+        const bool hand = touch->part >= 11;
+        if (within != 1.f) return std::clamp(1.f - (touch->gap - (hand ? .01f : .03f) * within) / ((hand ? .02f : .04f) * within), 0.f, 1.f);
+        return std::clamp(1.f - (touch->gap - (hand ? .01f : .03f)) / (hand ? .02f : .04f), 0.f, 1.f);
+    };
+    const auto smooth = [](float x) { return x * x * (3.f - 2.f * x); };
+    // Each character's source a moment before and after this one. A hand that rests on a partner is near them all that
+    // while; one that only passes them - a dancer's swinging past a partner's hand or hip - is near them for an instant,
+    // and is left to its animation (reaching for every hand passing close, dancers' arms grabbed at each other, and
+    // the pull below dragged them together).
+    constexpr double around = .15;
+    std::vector<std::array<RoleSample, 2>> beside(s.people.size());
+    std::vector<std::array<bool, 2>> besideHad(s.people.size(), {false, false});
+    if (s.people.size() > 1) {
+        const double now = s.timeline.time(), finish = s.pack->duration();
+        const auto lap = s.timeline.lap();
+        const auto motion = [&](const std::string& name) { return motionOf(s, name); };
+        for (std::size_t i = 0; i < s.people.size(); ++i) {
+            if (!s.people[i].sampled || !s.people[i].fit || !s.people[i].fit->measured()) continue;
+            for (int k = 0; k < 2; ++k) {
+                double at = now + (k ? around : -around);
+                // Round a stage that loops, as it plays.
+                if (lap.wraps && lap.end > lap.start && at > lap.end) at = lap.start + (at - lap.end);
+                if (lap.lapped && lap.end > lap.start && at < lap.start) at = lap.end - (lap.start - at);
+                at = std::clamp(at, 0., (std::max)(0., finish));
+                besideHad[i][static_cast<std::size_t>(k)] = sampleRole(*s.pack, static_cast<int>(i), roleAt(*s.pack, static_cast<int>(i), at, motion, &lap),
+                                                                       s.sharedScale, motion, beside[i][static_cast<std::size_t>(k)]);
+            }
+        }
+    }
     std::vector<Reach> reaches;
     for (std::size_t i = 0; i < s.people.size(); ++i) {
         auto& p = s.people[i];
@@ -1985,24 +2229,28 @@ void meetPartners(Scene& s, float passed) {
             for (std::size_t j = 0; j < s.people.size(); ++j) {
                 auto& other = s.people[j];
                 if (j == i || !other.sampled || !other.fit || !other.fit->measured()) continue;
-                // Where the source's palm is against the other's source body. Characters animated together are
-                // compared in their file's own space; others at the size they have here.
-                const bool together = p.sample.shared && other.sample.shared;
-                const float theirs = other.fit->scale(), apart = together ? 1.f / (std::max)(1e-3f, s.sharedScale) : 1.f;
-                const auto up = XMVectorSet(0, 1, 0, 0);
-                const auto mine = authoredSpot(p), yours = authoredSpot(other);
-                const auto palm = load(Fit::sourcePalm(p.sample.sample, 1.f, side)) * (together ? p.sample.leg : p.fit->scale());
-                const auto inSource = XMVector3Rotate(palm, XMQuaternionRotationAxis(up, mine.yaw)) +
-                    XMVectorSet((mine.x - yours.x) * apart, 0, (mine.z - yours.z) * apart, 0);
-                const auto point = XMVector3Rotate(inSource, XMQuaternionRotationAxis(up, -yours.yaw)) / (together ? other.sample.leg : theirs);
-                const auto touch = other.fit->sourceTouch(other.sample.sample, 1.f, storeVec(point));
-                if (!touch) continue;
-                const float closeness = std::clamp(1.f - (touch->gap - .02f) / .12f, 0.f, 1.f);
+                const float theirs = other.fit->scale();
+                const auto touch = touchOf(p, p.sample, other, other.sample, side);
+                const float closeness = nearness(touch);
                 if (closeness <= 0.f) continue;
-                float weight = closeness * closeness * (3.f - 2.f * closeness);
+                const float standing = clearOf(p, other);
+                if (standing <= 0.f) continue;
+                // Near them a moment before and after too (a moment neither character has is taken as now).
+                float stays = 1.f;
+                for (std::size_t k = 0; k < 2; ++k)
+                    if (besideHad[i][k] && besideHad[j][k]) stays = (std::min)(stays, nearness(touchOf(p, beside[i][k], other, beside[j][k], side)));
+                // A palm deep inside their body (more than a hand pressing in) belongs to bodies placed through each
+                // other - dancers set too close - rather than to a touch: brought out to their skin, it fought its way
+                // round their body.
+                const float clear = touch->part >= 11 ? 1.f : std::clamp((touch->gap + .04f) / .02f, 0.f, 1.f);
+                float weight = smooth(closeness) * smooth(stays) * clear * smooth(standing);
+                if (weight <= 0.f) continue;
                 if (touch->part >= 11) weight *= .5f;  // Two hands meeting each go half way.
-                const auto spot = other.fit->touchPoint(*touch, (std::max)(touch->gap, -.01f) * theirs);
-                reaches.push_back({i, j, side, storeVec(sceneToModel(p, modelToScene(other, load(spot)))), weight * p.sample.weight});
+                if (s.pack->reachStrength != 1.f) weight = (std::min)(1.f, weight * (std::max)(0.f, s.pack->reachStrength));
+                if (weight <= 0.f) continue;
+                const auto goal = sceneToModel(p, modelToScene(other, load(other.fit->touchPoint(*touch, (std::max)(touch->gap, -.01f) * theirs))));
+                if (XMVector3IsNaN(goal) || XMVector3IsInfinite(goal)) continue;
+                reaches.push_back({i, j, side, storeVec(goal), weight * p.sample.weight});
             }
         }
     }
@@ -2046,7 +2294,9 @@ bool place(const Scene& s, const Performer& p, Fit::Output& out, Vec3* worldPlac
     const auto toWorld = XMQuaternionRotationAxis(up, spot.yaw + s.anchorYaw);
     const auto back = XMQuaternionInverse(XMQuaternionNormalize(load(here.rotation)));
     const auto turn = XMQuaternionMultiply(toWorld, back);
-    const auto world = sceneToWorld(s, XMVectorSet(spot.x, 0, spot.z, 0));
+    auto world = sceneToWorld(s, XMVectorSet(spot.x, 0, spot.z, 0));
+    // Walking along, the ground under each walker is the game's: stairs, slopes, wherever they are.
+    if (p.walk) world = XMVectorSetY(world, p.walkY);
     const auto offset = XMVector3Rotate(world - load(here.position), back) / load(Vec3{here.scale[0], here.scale[1], here.scale[2]});
     if (XMVectorGetX(XMVector3Length(offset)) > 60.f) return false;
     const auto sceneTurn = load(out.rootTurn), scenePlace = load(out.rootPlace);
@@ -2109,11 +2359,21 @@ void startFromBefore(Performer& p) {
     p.fit->adopt(start);
 }
 
-void blend(Fit::Output& out, const Fit::Output& from, float share) {
-    if (from.joints.size() != out.joints.size() || share >= 1.f) return;
+// A turn part way from `from` to `to`, the way round both lie from `first` (the blend's first frame), however `to` has
+// moved on since: decided again each frame, a pose nearly half a turn away flipped between the two ways round as its
+// animation moved, and the body shook through the blend.
+XMVECTOR turnToward(FXMVECTOR from, FXMVECTOR to, FXMVECTOR first, float share) {
+    auto a = from, b = to;
+    if (XMVectorGetX(XMVector4Dot(a, first)) < 0.f) a = XMVectorNegate(a);
+    if (XMVectorGetX(XMVector4Dot(b, first)) < 0.f) b = XMVectorNegate(b);
+    const auto mixed = XMVectorLerp(a, b, share);
+    return XMVectorGetX(XMVector4Length(mixed)) > 1e-4f ? XMQuaternionNormalize(mixed) : b;
+}
+void blend(Fit::Output& out, const Fit::Output& from, const Fit::Output& first, float share) {
+    if (from.joints.size() != out.joints.size() || first.joints.size() != out.joints.size() || share >= 1.f) return;
     for (std::size_t i = 0; i < out.joints.size(); ++i)
-        out.joints[i].local = storeQuat(XMQuaternionSlerp(load(from.joints[i].local), load(out.joints[i].local), share));
-    out.rootTurn = storeQuat(XMQuaternionSlerp(load(from.rootTurn), load(out.rootTurn), share));
+        out.joints[i].local = storeQuat(turnToward(load(from.joints[i].local), load(out.joints[i].local), load(first.joints[i].local), share));
+    out.rootTurn = storeQuat(turnToward(load(from.rootTurn), load(out.rootTurn), load(first.rootTurn), share));
     out.rootPlace = storeVec(XMVectorLerp(load(from.rootPlace), load(out.rootPlace), share));
 }
 
@@ -2123,10 +2383,221 @@ std::vector<BodyPose::FaceMove> faceOf(const Scene& s, const Performer& p, int r
 // Whose own face clips the character with game key `key` has ("damian", "kliff"), or empty for their family's.
 std::string ownFaceClips(std::uint32_t key);
 
+// ---- Walking along -------------------------------------------------------------------------------------------------
+
+// Whether the game is taking a walker's steps. It draws a body a frame behind what is written into it, so where it has
+// them now is where the step before the last put them: within 10 cm, unless something of the game's (a wall, a crowd, a
+// cart) held them back. Then they are where the game has them, read back and drawn, not walking on through the wall.
+constexpr float stepsAgree = .1f;  // m
+bool stepsTaken(const Vec3& before, unsigned beforeFrame, const Placement& drawn) {
+    if (!beforeFrame) return true;  // the first step: nothing to judge by yet
+    return std::hypot(drawn.position[0] - before[0], drawn.position[2] - before[2]) <= stepsAgree;
+}
+
+XMVECTOR worldToScene(const Scene& s, FXMVECTOR world) {
+    return XMVector3Rotate(world - load(s.anchor), XMQuaternionRotationAxis(XMVectorSet(0, 1, 0, 0), -s.anchorYaw));
+}
+
+// A walk-along scene's roles where the game has them this frame - or where they were stepped to - in the scene's space;
+// the scene's floor at its first character's.
+void walkSpots(Scene& s) {
+    if (!s.flags.walkAlong || !s.anchored) return;
+    bool first = true;
+    for (auto& p : s.people) {
+        if (!p.cast.actor) {
+            p.walk = false;
+            continue;
+        }
+        Placement here, drawn;
+        float facing = 0.f;
+        const bool read = readDrawnPlacement(p.cast.actor, drawn);
+        if (p.stepped && (!read || stepsTaken(p.stepBefore, p.stepFrameBefore, drawn))) {
+            here.position = p.stepPlace;
+            facing = p.stepYaw;
+        } else {
+            if (!read) continue;  // last frame's spot, till they can be read
+            here = drawn;
+            facing = facingOf(here.rotation);
+        }
+        const auto at = worldToScene(s, load(here.position));
+        p.walkX = XMVectorGetX(at);
+        p.walkZ = XMVectorGetZ(at);
+        p.walkYaw = facing - s.anchorYaw;
+        p.walkY = here.position[1];
+        p.walk = true;
+        if (first) s.anchor[1] = here.position[1];
+        first = false;
+    }
+}
+
+// ---- Holds from outside the scene -------------------------------------------------------------------------------------
+
+// A point of a role's body (its model space) in the world, and back: as place() puts it.
+XMVECTOR modelToWorld(const Scene& s, const Performer& p, FXMVECTOR model) {
+    auto world = sceneToWorld(s, modelToScene(p, model));
+    if (p.walk) world = XMVectorSetY(world, p.walkY + XMVectorGetY(model));
+    return world;
+}
+XMVECTOR worldToModel(const Scene& s, const Performer& p, FXMVECTOR world) {
+    auto at = worldToScene(s, world);
+    if (p.walk) at = XMVectorSetY(at, XMVectorGetY(world) - p.walkY);
+    return sceneToModel(p, at);
+}
+// A point of a character's model where they stood, in the world, and back.
+XMVECTOR modelToWorldAt(const Placement& at, FXMVECTOR model) {
+    const auto scale = XMVectorSet(at.scale[0], at.scale[1], at.scale[2], 1.f);
+    return XMVector3Rotate(XMVectorMultiply(model, scale), XMQuaternionNormalize(load(at.rotation))) + load(at.position);
+}
+XMVECTOR worldToModelAt(const Placement& at, FXMVECTOR world) {
+    const auto scale = XMVectorMax(XMVectorAbs(XMVectorSet(at.scale[0], at.scale[1], at.scale[2], 1.f)), XMVectorReplicate(1e-3f));
+    return XMVectorDivide(XMVector3InverseRotate(world - load(at.position), XMQuaternionNormalize(load(at.rotation))), scale);
+}
+
+float outsideWeight(const Scene::Outside& h, double now) {
+    Lock l;
+    l.start = static_cast<float>(h.start);
+    l.length = h.length;
+    l.blendIn = h.blendIn;
+    l.blendOut = h.blendOut;
+    l.strength = h.strength;
+    return lockWeight(l, now);
+}
+
+// The body of a character holding from outside: measured once, then stood in the game's own pose as it last posed them,
+// and where they stood then. False while it can't be read.
+Fit* outsideFit(Scene& s, std::uintptr_t actor, Placement& stood) {
+    auto& body = s.outsideBodies[actor];
+    std::shared_ptr<const Binding> binding;
+    std::vector<Matrix> locals;
+    if (!actorAlive(actor) || !actorOwnPose(actor, binding, locals, stood) || !binding) return nullptr;
+    if (binding != body.binding || !body.fit || !body.fit->measured()) {
+        body.binding = binding;
+        body.fit = std::make_unique<Fit>(binding);
+        // As full as the game draws them, as a cast character is: their hand's size is their own.
+        Girth drawn;
+        if (simSettings().measureGirth && actorGirth(actor, drawn)) body.fit->girth(drawn);
+        if (!body.fit->measure(locals)) return nullptr;
+    }
+    return body.fit->takePose(locals) ? body.fit.get() : nullptr;
+}
+
+// Each hold from outside the scene: the role's part goes to the holder's as the game has it this frame (read from their
+// own pose, moved on by however far they've gone since it was taken). Its arm goes within its range, then the last bit
+// exactly; its body stays where its animation (and, walking along, the game) has it, but for a small tug when the arm
+// can't reach. With `reach`, the holder's arm reaches too, to half way, and only that arm is posed over their own pose.
+void holdOutside(Scene& s) {
+    for (auto& p : s.people) p.outsideShare = 0.f;
+    const int count = static_cast<int>(s.people.size());
+    for (auto& h : s.outside) {
+        const float w = outsideWeight(h, s.liveClock);
+        const bool over = s.liveClock >= h.start + h.length;
+        h.share = w;
+        const auto rest = [&] {
+            h.gap = std::numeric_limits<float>::quiet_NaN();
+            if (h.posed) setPose(h.actor, nullptr);
+            h.posed = false;
+        };
+        if (over && h.began && !h.ended) {
+            h.ended = true;
+            s.events.push_back({FAPS_EVENT_HOLD_ENDED, h.id});
+            LOG("[sim] hold %u ends: role %d let go of the hand from outside the scene", h.id, h.role + 1);
+        }
+        if (over || w <= 1e-3f || h.role < 0 || h.role >= count) {
+            rest();
+            continue;
+        }
+        auto& p = s.people[static_cast<std::size_t>(h.role)];
+        Placement stood, now;
+        Fit* other = p.cast.actor && p.sampled && p.fit && p.fit->measured() && !p.child && p.binding ? outsideFit(s, h.actor, stood) : nullptr;
+        if (!other || !readPlacement(h.actor, now)) {
+            // Told once a hold, after a second of it: why it rests (their own pose is read where the game poses them).
+            if (h.waitingSince < 0.) h.waitingSince = s.liveClock;
+            if (!h.toldWaiting && p.cast.actor && !p.child && s.liveClock - h.waitingSince > 1.) {
+                h.toldWaiting = true;
+                LOG("[sim] hold %u waits: the holding character's own pose %s.", h.id,
+                    actorAlive(h.actor) ? "isn't read (the game hasn't posed them in the last quarter of a second)" : "can't be read: they're gone");
+            }
+            rest();
+            continue;
+        }
+        h.waitingSince = -1.;
+        // How far the holder has gone since their pose was taken.
+        const auto carried = XMVectorSetW(load(now.position) - load(stood.position), 0.f);
+        const auto ball = p.fit->spot(h.spot);
+        const int roleSide = h.spot == spLHand ? 0 : h.spot == spRHand ? 1 : -1;
+        const int side = h.actorSpot == spLHand ? 0 : h.actorSpot == spRHand ? 1 : -1;
+        const auto roleTurn = XMQuaternionRotationAxis(XMVectorSet(0, 1, 0, 0), spotOf(p).yaw + s.anchorYaw);
+        auto holderWorld = modelToWorldAt(stood, load(other->spot(h.actorSpot).centre)) + carried;
+        if (h.reach && side >= 0) {
+            // The holder's arm reaches too: their hand to half way between the two hands, as far as the arm goes, its
+            // fingers closing round the other's. Only that arm is posed, over the game's own pose of everything else.
+            const auto roleWorld = modelToWorld(s, p, load(ball.centre));
+            const auto meet = worldToModelAt(stood, (holderWorld + roleWorld) * .5f - carried);
+            const auto palmFromSpot = load(other->palm(side)) - load(other->spot(h.actorSpot).centre);
+            other->reach(side, storeVec(meet + palmFromSpot), w);
+            const auto roleAxis = XMVector3InverseRotate(XMVector3Rotate(load(p.fit->spotAxis(h.spot)), roleTurn), XMQuaternionNormalize(load(stood.rotation)));
+            other->grip(side, storeVec(worldToModelAt(stood, roleWorld - carried)), storeVec(XMVector3Normalize(roleAxis)), ball.radius, w, false);
+            holderWorld = modelToWorldAt(stood, load(other->spot(h.actorSpot).centre)) + carried;
+            Fit::Output out;
+            other->finish(out);
+            const auto& b = *s.outsideBodies[h.actor].binding;
+            const int top = b.at[side ? sRClavicle : sLClavicle] >= 0 ? b.at[side ? sRClavicle : sLClavicle] : b.at[side ? sRUpperArm : sLUpperArm];
+            std::vector<bool> inArm(b.core.size(), false);
+            std::vector<bool> armBone(b.rig->bones.size(), false);
+            for (std::size_t c = 0; c < b.core.size(); ++c) {
+                inArm[c] = static_cast<int>(c) == top || (b.parent[c] >= 0 && inArm[static_cast<std::size_t>(b.parent[c])]);
+                if (inArm[c]) armBone[static_cast<std::size_t>(b.core[c])] = true;
+            }
+            auto arm = std::make_shared<BodyPose>();
+            arm->binding = s.outsideBodies[h.actor].binding;
+            arm->jointsOnly = true;
+            arm->fit.root = out.root;
+            arm->fit.rootTurn = out.rootTurn;
+            arm->fit.rootPlace = out.rootPlace;
+            for (const auto& joint : out.joints)
+                if (top >= 0 && joint.bone >= 0 && static_cast<std::size_t>(joint.bone) < armBone.size() && armBone[static_cast<std::size_t>(joint.bone)])
+                    arm->fit.joints.push_back(joint);
+            if (top >= 0 && !arm->fit.joints.empty()) {
+                setPose(h.actor, std::move(arm));
+                h.posed = true;
+            }
+        }
+        // The role's part to the holder's, its body staying where it is but for a small tug. A hand held in a hand goes in
+        // front of that palm, one palm and one part thick away, as in a scene's own hand holds: not onto the palm's middle,
+        // where the two hands would sit inside each other.
+        if (side >= 0) holderWorld = modelToWorldAt(stood, load(other->gripPoint(side, ball.radius))) + carried;
+        const auto goal = worldToModel(s, p, holderWorld);
+        p.fit->drive(h.spot, storeVec(goal), w, .2f, true, false);
+        if (w >= .999f) {
+            p.fit->drive(h.spot, storeVec(goal), 1.f, 0.f, false, false);
+            const auto miss = XMVectorSetY(goal - load(p.fit->spot(h.spot).centre), 0.f);
+            if (XMVectorGetX(XMVector3Length(miss)) > .002f) {
+                p.fit->move(storeVec(XMVector3ClampLength(miss, 0.f, .25f)));
+                p.fit->drive(h.spot, storeVec(goal), 1.f, 0.f, false, false);
+            }
+        }
+        if (roleSide >= 0 && side >= 0) {
+            const auto holderAxis = XMVector3InverseRotate(XMVector3Rotate(load(other->spotAxis(h.actorSpot)), XMQuaternionNormalize(load(stood.rotation))), roleTurn);
+            p.fit->grip(roleSide, storeVec(goal), storeVec(XMVector3Normalize(holderAxis)), other->spot(h.actorSpot).radius, w, false);
+        }
+        h.gap = XMVectorGetX(XMVector3Length(goal - load(p.fit->spot(h.spot).centre)));
+        if (!h.began) {
+            h.began = true;
+            s.events.push_back({FAPS_EVENT_HOLD_BEGAN, h.id});
+            LOG("[sim] hold %u begins: role %d's %s in the %s of a character outside the scene%s", h.id, h.role + 1, h.spotName.c_str(),
+                h.actorSpotName.c_str(), h.reach ? ", whose arm reaches too" : "");
+        }
+        p.outsideShare = (std::max)(p.outsideShare, w);
+        if (Fit::armOf(h.spot) >= 0) p.lockedArm[static_cast<std::size_t>(Fit::armOf(h.spot))] = true;
+    }
+}
+
 void pose(Scene& s, float passed) {
     for (auto& p : s.people) ready(p);
     sampleEveryone(s);
+    if (!s.flags.walkAlong) followFirst(s);
     anchor(s);
+    walkSpots(s);
     if (!s.anchored) {
         s.message = "Waiting for a character to come into view.";
         return;
@@ -2147,14 +2618,15 @@ void pose(Scene& s, float passed) {
     loadSimSettings();
     if (simulatedHolds()) simulateLocks(s, passed);
     else holdLocks(s, passed);
+    holdOutside(s);
     const double now = clockSeconds();
     s.message.clear();
     for (auto& p : s.people) {
         if (!p.cast.actor) continue;
         if (!actorAlive(p.cast.actor)) {
             // Streaming can lose someone for a moment; only a lasting loss lets them go.
-            if (!p.lostAt) p.lostAt = GetTickCount64();
-            if (GetTickCount64() - p.lostAt > 3000) {
+            if (!p.lostAt) p.lostAt = ticks();
+            if (ticks() - p.lostAt > 3000) {
                 watchActor(p.cast.actor, false);
                 p.cast.actor = 0;
                 s.message = "A character left. Choose another to take their place.";
@@ -2175,6 +2647,7 @@ void pose(Scene& s, float passed) {
         if (p.wasSimulated && !p.simulated && p.hasShown && p.simDrift > 2.f * simSettings().settleDrift) {
             p.from = p.shown;
             p.blendFrom = now;
+            p.blendFirst = {};
             p.blendSeconds = simSettings().letGoBlend;
             p.blendEase = 1.f;
         }
@@ -2191,8 +2664,9 @@ void pose(Scene& s, float passed) {
             p.unlockedEarlier = {};
         }
         if (p.blendFrom >= 0. && p.from.joints.size() == out.joints.size()) {
+            if (p.blendFirst.joints.size() != out.joints.size()) p.blendFirst = out;
             const float t = p.blendSeconds > 1e-3f ? static_cast<float>((now - p.blendFrom) / p.blendSeconds) : 1.f;
-            if (t < 1.f) blend(out, p.from, faps::ease(static_cast<Expression::Ease>(std::clamp(static_cast<int>(std::lround(p.blendEase)), 0, 4)), t));
+            if (t < 1.f) blend(out, p.from, p.blendFirst, faps::ease(static_cast<Expression::Ease>(std::clamp(static_cast<int>(std::lround(p.blendEase)), 0, 4)), t));
             else p.blendFrom = -1.;
         }
         p.shown = out;
@@ -2201,8 +2675,9 @@ void pose(Scene& s, float passed) {
         Quat worldTurn{};
         if (!place(s, p, out, &worldPlace, &worldTurn)) continue;
         auto body = std::make_shared<BodyPose>();
-        // Pinned in the world while it holds or is held, so a nudge between being posed and being drawn cannot part them.
-        if (p.lockShare > 0.f) {
+        // Pinned in the world while it holds or is held, so a nudge between being posed and being drawn cannot part them;
+        // and where it was stepped to this frame, which the game may not have drawn yet.
+        if (p.lockShare > 0.f || p.outsideShare > 0.f || (p.walk && p.stepped)) {
             body->inWorld = true;
             body->worldPlace = worldPlace;
             body->worldTurn = worldTurn;
@@ -2230,6 +2705,7 @@ void pose(Scene& s, float passed) {
         if (s.pack->ending == Pack::Ending::stay && p.cast.actor != playerActor()) body->placeWeight = 1.f;
         setPose(p.cast.actor, std::move(body));
     }
+    for (auto& p : s.people) p.stepped = false;  // a step is for the frame it was made in
     // Diagnostics: each held pair, where the scene means the two joints to be and where they were last drawn.
     const bool tracking = simSettings().log;
     // Only frames that moved on count, so a paused scene does not use the log up.
@@ -2354,18 +2830,55 @@ void stayWhereEnded(Scene& s) {
 
 // The game takes a move longer than this as a teleport; a shorter one has to move every record of their place.
 constexpr float shortMove = 3.f;  // m
+// No one is moved farther than this. Everyone cast is chosen within 60 m of the scene, and its marks lie a few metres
+// from where it stands; a mark farther off is a scene laid out elsewhere, and a body moved there - outside what the game
+// has loaded around the player - is left apart from the rest of the character.
+constexpr float farthestMove = 80.f;  // m
+
+// A character the game draws: it has posed them in the last second. One it has set aside - near the scene, yet not
+// drawn (gone into a tent, asleep somewhere) - is not being updated by it, and is left alone until it draws them again.
+bool drawnNow(std::uintptr_t actor) { return actorSeenAgo(actor) < 1000; }
+// Within this of the scene, a character the game does not draw has been set aside by it, not left undrawn for distance;
+// they are given this long to be drawn before their one move.
+constexpr float setAsideWithin = 30.f;  // m
+constexpr unsigned long long setAsideWait = 1500;  // ms
+// Standing this near their mark and turned this near its way, a character is not moved: the pose puts their body
+// exactly there anyway (place), and every move writes their body's records again.
+constexpr float closeEnough = .5f;  // m
+constexpr float turnedEnough = .2f;  // radians
+
+// Dev builds: [Debug] OldShortMoves=1 brings back the short moves as they were before 0.6.75 - anyone 5 cm or 0.03 rad
+// off their mark moved, drawn within 0.5 m taken as on it, a short move sent up to eight times - so that the short
+// moves' writes (with FirmMoves) can be tried in game again. Far moves and the undrawn keep today's rules.
+bool oldShortMoves() {
+#ifndef FAPS_RELEASE
+    static unsigned long long readAt = 0;
+    static bool on = false;
+    const auto now = ticks();
+    if (!readAt || now - readAt > 1000) {
+        readAt = now;
+        on = config::number(L"Debug", L"OldShortMoves", 0) != 0;
+    }
+    return on;
+#else
+    return false;
+#endif
+}
 
 void takeMarks(Scene& s) {
     if (!s.anchored) return;
     for (std::size_t i = 0; i < s.people.size(); ++i) {
         auto& p = s.people[i];
         if (!p.cast.actor || p.cast.actor == playerActor() || p.child) continue;
-        if (!p.held) {
-            p.held = true;
-            holdCharacter(p.cast.actor, true);
+        if (s.flags.walkAlong) {
+            // Walking along: nobody is moved to a mark, nor back at the end; their AI is held while they're cast.
+            if (!p.held) {
+                p.held = true;
+                holdCharacter(p.cast.actor, true);
+            }
+            p.moved = p.walked = true;
+            continue;
         }
-        if (p.moved) continue;
-        p.moved = true;
         // The game lights, shadows and culls a character where it has them, so it gets them there too.
         const auto& role = s.pack->roles[i];
         const auto at = p.sampled ? authoredSpot(p) : Spot{role.x, role.z, XMConvertToRadians(role.yaw)};
@@ -2373,13 +2886,41 @@ void takeMarks(Scene& s) {
         const Vec3 spot = storeVec(mark);
         const float yaw = s.anchorYaw + at.yaw;
         const float away = XMVectorGetX(XMVector3Length(mark - load(p.home.position)));
+        if (!p.moved && !drawnNow(p.cast.actor) && away < setAsideWithin) {
+            // Not drawn by the game: left a moment, in case it draws them where they stand. Then moved once - never
+            // again while it does not draw them (keepMarks): one it had set aside 10 m off was moved eight times over
+            // 12 s while it never drew them, and the game crashed as the scene went on without them. Left alone for
+            // good, though, someone the game did not draw where they stood (out of the camera's view, in a tent) was
+            // never brought into the scene at all.
+            const auto now = ticks();
+            if (!p.setAsideSince) {
+                p.setAsideSince = now;
+                DEV_LOG("[move] actor %llx is %.1f m from their mark and not drawn by the game; moved once in %llu ms unless it draws them.",
+                        static_cast<unsigned long long>(p.cast.actor), away, setAsideWait);
+            }
+            if (now - p.setAsideSince < setAsideWait) continue;
+        }
+        p.setAsideSince = 0;
+        if (!p.held) {
+            p.held = true;
+            holdCharacter(p.cast.actor, true);
+        }
+        if (p.moved) continue;
+        p.moved = true;
         p.markSpot = spot;  // where they belong, moved there or already standing there
         p.markYaw = yaw;
-        if (away > .05f || std::abs(std::remainder(yaw - facingOf(p.home.rotation), XM_2PI)) > .03f)
+        if (!(away <= farthestMove)) {
+            static std::atomic<int> told{0};
+            if (told.fetch_add(1) < 10)
+                LOG("A character is %.0f m from their place in the scene, too far to bring them there; they stay where they are.", away);
+            continue;
+        }
+        const bool old = oldShortMoves();
+        if (away > (old ? .05f : closeEnough) || std::abs(std::remainder(yaw - facingOf(p.home.rotation), XM_2PI)) > (old ? .03f : turnedEnough))
             if (moveCharacter(p.cast.actor, spot, yaw, away < shortMove)) {
                 p.markSpot = spot;
                 p.markYaw = yaw;
-                p.markAt = p.markSince = GetTickCount64();
+                p.markAt = p.markSince = ticks();
                 p.markTries = 1;
                 p.markReached = false;
             }
@@ -2393,7 +2934,7 @@ void takeMarks(Scene& s) {
 constexpr unsigned long long markPatience = 12000;  // ms
 bool awaitingMarks(const Scene& s);
 void keepMarks(Scene& s) {
-    const auto now = GetTickCount64();
+    const auto now = ticks();
     for (auto& p : s.people) {
         if (!p.markAt || p.walked || !p.cast.actor || p.child) continue;
         Placement here;
@@ -2403,7 +2944,7 @@ void keepMarks(Scene& s) {
             const float dx = here.position[0] - p.markSpot[0], dz = here.position[2] - p.markSpot[2];
             off = std::sqrt(dx * dx + dz * dz);
         }
-        if (off >= 0.f && off < .5f) {
+        if (off >= 0.f && off < (oldShortMoves() ? .5f : 2.f * closeEnough)) {
             if (!p.markReached && (p.markTries > 1 || now - p.markSince > 1500))
                 DEV_LOG("[move] actor %llx is drawn on the mark %llu ms after being moved (%d moves).", static_cast<unsigned long long>(p.cast.actor),
                     now - p.markSince, p.markTries);
@@ -2419,11 +2960,16 @@ void keepMarks(Scene& s) {
             p.markAt = 0;
             continue;
         }
-        if (now - p.markAt < 700) continue;
-        if (p.markTries < 8) {
+        // Moved again only while the game draws them and can read where, and not into a far move still under way: the
+        // game carries a teleport out in its own time, and writing their body again meanwhile - every 0.7 s, eight
+        // times - wrote into a body the game was busy moving. A far move is sent once more, after 3 s; a short one up
+        // to twice more, 0.7 s apart.
+        const bool distant = !(off >= 0.f && off < shortMove);
+        if (now - p.markAt < (distant ? 3000ull : 700ull)) continue;
+        if (off >= 0.f && drawnNow(p.cast.actor) && p.markTries < (distant ? 2 : oldShortMoves() ? 8 : 3) && off < farthestMove) {
             DEV_LOG("[move] actor %llx is drawn %.1f m from the mark %llu ms after being moved; moving again.", static_cast<unsigned long long>(p.cast.actor), off,
                 now - p.markSince);
-            moveCharacter(p.cast.actor, p.markSpot, p.markYaw, off >= 0.f && off < shortMove);
+            moveCharacter(p.cast.actor, p.markSpot, p.markYaw, !distant);
             ++p.markTries;
         }
         p.markAt = now;
@@ -2435,7 +2981,7 @@ void keepMarks(Scene& s) {
 // own AI is walking them under the pose (camp NPCs' jobs). Not in release builds.
 void logDrift(Scene& s) {
 #ifndef FAPS_RELEASE
-    const auto now = GetTickCount64();
+    const auto now = ticks();
     for (auto& p : s.people) {
         if (!p.moved || !p.held || p.walked || p.child || !p.cast.actor) continue;
         if (p.driftAt && now - p.driftAt < 2000) continue;
@@ -2455,9 +3001,11 @@ void logDrift(Scene& s) {
 }
 
 // Whether the scene waits for someone still on their way to their mark.
+// Someone the game does not draw yet, given a moment before their one move, is awaited too: the scene began without
+// them, and they appeared on their mark partway through it.
 bool awaitingMarks(const Scene& s) {
     for (const auto& p : s.people)
-        if (p.markAt && !p.markReached && !p.walked && !p.child && p.cast.actor) return true;
+        if (((p.markAt && !p.markReached) || (p.setAsideSince && !p.moved)) && !p.walked && !p.child && p.cast.actor) return true;
     return false;
 }
 
@@ -2465,6 +3013,13 @@ void leave(Scene& s) {
     // Fixed objects go back to the game's own sway.
     for (const auto& [key, fixed] : s.fixedObjects) if (fixed.sync) objects::unpin(fixed.sync);
     s.fixedObjects.clear();
+    // Whoever held a role's hand from outside is the game's own again, all of them.
+    for (auto& [actor, body] : s.outsideBodies) {
+        setPose(actor, nullptr);
+        wantOwnPose(actor, false);
+        if (!castChecking(actor)) watchActor(actor, false);
+    }
+    s.outsideBodies.clear();
     for (auto& p : s.people) {
         if (!p.cast.actor) continue;
         setPose(p.cast.actor, nullptr);
@@ -2766,7 +3321,11 @@ std::vector<BodyPose::FaceMove> faceOf(const Scene& s, const Performer& p, int r
     std::vector<BodyPose::FaceMove> moves;
     if (!s.pack || (s.pack->expressions.empty() && s.liveFaces.empty()) || !p.binding || !p.binding->rig || !simSettings().faces) return moves;
     auto faces = s.pack->expressions;
-    faces.insert(faces.end(), s.liveFaces.begin(), s.liveFaces.end());
+    // Added faces keep the live clock: put on the timeline's as far into them as they are now.
+    for (auto e : s.liveFaces) {
+        e.start = static_cast<float>(time - (s.liveClock - e.start));
+        faces.push_back(e);
+    }
     // The faces on now, and how far the mouth is open.
     struct On {
         const Expression* expression;
@@ -2882,6 +3441,77 @@ archive::Index takeFaceClips(archive::Index& index) {
         for (std::size_t i = 0; i < count; ++i) faces.emplace(lines[i * lines.size() / count]);
     }
     return faces;
+}
+
+// A pack as a scene plays it: its kind's settings on (core/tuning.h); and walking along, every clip in place, nobody put
+// anywhere by the pack (the game has them where they are), and its ending a stay.
+std::shared_ptr<const Pack> prepared(const std::shared_ptr<const Pack>& pack, const PlayFlags& flags) {
+    auto made = tuning::tuned(pack);
+    if (!made || !flags.walkAlong) return made;
+    auto walking = std::make_shared<Pack>(*made);
+    for (auto& role : walking->roles) role.x = role.z = role.yaw = 0.f;
+    for (auto& clip : walking->clips) {
+        clip.inPlace = true;
+        clip.shared = false;
+        clip.x = clip.z = clip.yaw = 0.f;
+    }
+    walking->ending = Pack::Ending::stay;
+    walking->repeat = false;
+    return walking;
+}
+
+// The SDK's frame listeners, called first in the frame with nothing held: they may call anything of the SDK, a step or
+// a section included. Once a frame: the game's two frame calls a moment apart count as one.
+void listenFrames() {
+    gameThread.store(GetCurrentThreadId());
+    static double listenedAt = -1.;
+    std::vector<std::pair<FrameListener, void*>> calls;
+    {
+        std::lock_guard held(listenLock);
+        calls = frameListeners;
+    }
+    const double now = clockSeconds();
+    if (listenedAt >= 0. && now - listenedAt < .0005) return;
+    const float seconds = listenedAt < 0. ? 0.f : static_cast<float>(std::clamp(now - listenedAt, 0., 1.));
+    listenedAt = now;
+    listenFrame.fetch_add(1);
+    for (const auto& [callback, user] : calls) {
+        try {
+            callback(user, seconds);
+        } catch (...) {
+        }
+    }
+}
+
+// Characters asked about for castable and not asked again for 10 s are watched no longer (unless a scene has them); the
+// answers are kept a while longer, then forgotten too.
+void forgetCastChecks() {
+    static std::uint64_t lookedAt = 0;
+    const auto now = ticks();
+    if (now - lookedAt < 1000) return;
+    lookedAt = now;
+    std::vector<std::uintptr_t> stale;
+    {
+        std::lock_guard held(castLock);
+        for (auto it = castChecks.begin(); it != castChecks.end();) {
+            auto& c = it->second;
+            if (c.watching && now - c.askedAt > 10000) {
+                c.watching = false;
+                stale.push_back(it->first);
+            }
+            it = now - c.askedAt > 120000 && !c.watching ? castChecks.erase(it) : std::next(it);
+        }
+    }
+    if (stale.empty()) return;
+    std::lock_guard guard(lock);
+    for (const auto actor : stale) {
+        bool used = false;
+        if (scene) {
+            for (const auto& p : scene->people) used = used || p.cast.actor == actor;
+            used = used || scene->outsideBodies.count(actor) > 0;
+        }
+        if (!used) watchActor(actor, false);
+    }
 }
 
 void readRigs(std::filesystem::path root) {
@@ -3001,9 +3631,14 @@ void readCameras(const Pack& pack, const std::filesystem::path& folder, std::map
     }
 }
 
-void open(std::shared_ptr<const Pack> pack, std::shared_ptr<const std::filesystem::path> folder, std::vector<Cast> cast) {
+void open(std::shared_ptr<const Pack> pack, std::shared_ptr<const std::filesystem::path> folder, std::vector<Cast> cast, PlayFlags flags) {
     clearProbes();
     auto made = std::make_unique<Scene>();
+    made->original = pack;
+    made->flags = flags;
+    pack = prepared(pack, flags);
+    if (flags.playerFree || flags.walkAlong)
+        LOG("A scene opens%s%s.", flags.playerFree ? ", leaving the player the game's" : "", flags.walkAlong ? ", walking along with its characters" : "");
     made->pack = pack;
     made->folder = folder;
     made->motions.folder(*folder);
@@ -3025,12 +3660,16 @@ void open(std::shared_ptr<const Pack> pack, std::shared_ptr<const std::filesyste
 }
 
 void edit(std::shared_ptr<const Pack> pack) {
+    const auto original = pack;
     Motions motions;
+    PlayFlags flags;
     {
         std::lock_guard guard(lock);
         if (!scene) return;
         motions = scene->motions;  // What is read already stays read.
+        flags = scene->flags;
     }
+    pack = prepared(pack, flags);
     motions.lookAgain();
     for (const auto& clip : pack->clips) motions.get(clip.motion);
     std::lock_guard guard(lock);
@@ -3044,6 +3683,7 @@ void edit(std::shared_ptr<const Pack> pack) {
         scene->sounding.clear();
     }
     scene->pack = pack;
+    scene->original = original;
     scene->motions = std::move(motions);
     if (scene->folder) readCameras(*pack, *scene->folder, scene->cameras);
     scene->timeline.load(pack);
@@ -3151,8 +3791,29 @@ bool hasCameras() {
 namespace {
 // Out of everyone's fade zone, the subject's first: the camera backs out along its view, still on what it looks at,
 // until it is as far from each head as the game needs to keep drawing them.
+// Dev builds: [Debug] CameraKeepAwayCm (0, as made) keeps a directed view at least that far from every head, so no shot
+// comes close to anyone - for telling whether close-ups (the game's nearest detail, cloth, hair and physics woken for
+// whoever the camera nears) bear on the crashes seen with the camera directed. Read again at most once a second.
+// Settings > Advanced > Animation > MMD: Camera keeps from heads.
+float keptAway() {
+    const float chosen = tuning::current(tuning::Group::mmd)[tuning::Key::cameraKeepAway] / 100.f;
+#ifndef FAPS_RELEASE
+    static unsigned long long readAt = 0;
+    static float metres = 0.f;
+    const auto now = ticks();
+    if (!readAt || now - readAt > 1000) {
+        readAt = now;
+        metres = std::clamp(config::number(L"Debug", L"CameraKeepAwayCm", 0), 0, 3000) / 100.f;
+    }
+    return (std::max)(chosen, metres);
+#else
+    return chosen;
+#endif
+}
+
 void keepClear(const Scene& s, XMVECTOR& eye, FXMVECTOR forward, const Performer* subject) {
-    const auto clear = [&](FXMVECTOR head, float reach) {
+    const auto clear = [&](FXMVECTOR head, float least) {
+        const float reach = (std::max)(least, keptAway());
         const auto away = eye - head;
         const float along = XMVectorGetX(XMVector3Dot(away, forward)), near2 = XMVectorGetX(XMVector3LengthSq(away));
         if (near2 >= reach * reach) return;
@@ -3240,9 +3901,13 @@ bool cameraView(float gameFieldOfView, CameraView& view) {
         if (source->has[slot]) mark(from[slot], to[slot], upper);
 
     const float frame = static_cast<float>((now - chosen->start + chosen->in) * 30.);
-    const auto key = sampleMmdCamera(track->second, frame);
+    auto key = sampleMmdCamera(track->second, frame);
+    // Settings > Advanced > Animation > MMD: the camera's field of view and distance, as multiples of its own.
+    const auto mmd = tuning::current(tuning::Group::mmd);
+    if (mmd[tuning::Key::cameraFov] != 1.f) key.fieldOfView *= mmd[tuning::Key::cameraFov];
+    const float distance = mmd[tuning::Key::cameraDistance] != 1.f ? chosen->distance * mmd[tuning::Key::cameraDistance] : chosen->distance;
     MmdView shot;
-    if (!mmdShotOnBody(key, marks, gameFieldOfView, chosen->distance, shot)) return false;
+    if (!mmdShotOnBody(key, marks, gameFieldOfView, distance, shot)) return false;
     const auto spot = spotOf(p);
     const auto turn = XMQuaternionRotationAxis(XMVectorSet(0, 1, 0, 0), spot.yaw + s.anchorYaw);
     const auto forward = XMVector3Normalize(XMVector3Rotate(load(shot.forward), turn));
@@ -3454,6 +4119,7 @@ Status status() {
     result.lockGaps = scene->lockGaps;
     result.triggers = scene->triggers;
     result.message = scene->message;
+    result.flags = scene->flags;
     for (const auto& p : scene->people) result.shown.push_back(p.cast.actor && poseShown(p.cast.actor));
     return result;
 }
@@ -3534,7 +4200,7 @@ std::uint32_t addHold(int holderRole, const std::string& holderSpot, int heldRol
     hold.other = heldRole;
     hold.otherPart = heldSpot;
     hold.mover = Lock::Mover::second;
-    hold.start = static_cast<float>(scene->timeline.time());
+    hold.start = static_cast<float>(scene->liveClock);
     hold.length = seconds > 0.f ? seconds : 1e6f;
     hold.blendIn = std::clamp(blendIn, 0.f, 10.f);
     hold.blendOut = .3f;
@@ -3550,7 +4216,14 @@ std::uint32_t addHold(int holderRole, const std::string& holderSpot, int heldRol
 bool releaseHold(std::uint32_t id, float blendOut) {
     std::lock_guard guard(lock);
     if (!scene) return false;
-    const float now = static_cast<float>(scene->timeline.time());
+    const float now = static_cast<float>(scene->liveClock);
+    for (auto& hold : scene->outside) {
+        if (hold.id != id) continue;
+        if (hold.start + hold.length <= now) return false;  // let go already
+        hold.blendOut = (std::max)(0.f, blendOut);
+        hold.length = static_cast<float>((std::max)(0., now - hold.start)) + hold.blendOut;
+        return true;
+    }
     for (std::size_t i = 0; i < scene->liveLockIds.size(); ++i) {
         if (scene->liveLockIds[i] != id) continue;
         auto& hold = scene->liveLocks[i];
@@ -3562,12 +4235,237 @@ bool releaseHold(std::uint32_t id, float blendOut) {
     return false;
 }
 
+std::uint32_t holdFromOutside(int heldRole, const std::string& heldSpot, std::uintptr_t actor, const std::string& actorSpot, float blendIn,
+                              float seconds, float strength, bool reach) {
+    // Never a child, either side: the holder is the player, or an adult F.A.P.S would cast.
+    if (!actor || !actorAlive(actor)) return 0;
+    if (actor != playerActor() && castable(actor) != 1) return 0;
+    std::lock_guard guard(lock);
+    if (!scene) return 0;
+    const int count = static_cast<int>(scene->people.size());
+    const int spot = spotIndex(heldSpot), other = spotIndex(actorSpot);
+    if (heldRole < 0 || heldRole >= count || spot < 0 || other < 0) return 0;
+    const auto& p = scene->people[static_cast<std::size_t>(heldRole)];
+    if (!p.cast.actor || p.child || p.cast.actor == actor) return 0;
+    for (const auto& q : scene->people)
+        if (q.cast.actor == actor) return 0;  // cast in the scene: add_hold is for that
+    Scene::Outside h;
+    h.id = 0x10000u + scene->nextLive++;
+    h.role = heldRole;
+    h.spot = spot;
+    h.spotName = heldSpot;
+    h.actor = actor;
+    h.actorSpot = other;
+    h.actorSpotName = actorSpot;
+    h.start = scene->liveClock;
+    h.length = seconds > 0.f ? seconds : 1e6f;
+    h.blendIn = std::clamp(blendIn, 0.f, 10.f);
+    h.strength = std::clamp(strength, 0.f, 1.f);
+    h.reach = reach;
+    if (!scene->outsideBodies.count(actor)) {
+        watchActor(actor, true);
+        wantOwnPose(actor, true);
+        scene->outsideBodies[actor];
+    }
+    scene->outside.push_back(h);
+    LOG("[sim] hold %u added: a character outside the scene holds role %d's %s with their %s%s", h.id, heldRole + 1, heldSpot.c_str(),
+        actorSpot.c_str(), reach ? ", their arm reaching too" : "");
+    return h.id;
+}
+
+bool setRate(double rate) {
+    if (!std::isfinite(rate)) return false;
+    std::lock_guard guard(lock);
+    if (!scene) return false;
+    scene->timeline.setRate(std::clamp(rate, .1, 4.));
+    return true;
+}
+
+int castable(std::uintptr_t actor) {
+    if (!actor || actor == playerActor() || !actorAlive(actor)) return 0;
+    std::string id;
+    if (!characterId(actor, id) || !humanId(id) || childId(id)) return 0;
+    std::lock_guard held(castLock);
+    auto& c = castChecks[actor];
+    if (c.id != id) c = {id};  // another character there now
+    c.askedAt = ticks();
+    if (c.answer >= 0) return c.answer;
+    if (!legsDecide(id)) return c.answer = 1;
+    // A human by their id: grown legs (0.70 m or more), measured once they're drawn.
+    if (!c.watching) {
+        watchActor(actor, true);
+        c.watching = true;
+    }
+    std::shared_ptr<const Binding> binding;
+    std::vector<Matrix> locals;
+    if (!actorBuild(actor, binding, locals) || !binding) return -1;
+    Fit fit(binding);
+    if (!fit.measure(locals)) return -1;
+    c.answer = fit.leg() >= .70f ? 1 : 0;
+    if (!c.answer) LOG("A character asked about for a scene is too small to be an adult (legs %.2f m): never cast.", fit.leg());
+    return c.answer;
+}
+
+namespace {
+// [Debug] StepNpcs=0 refuses every step, for bisecting in game; read at most once a second.
+bool stepsAllowed() {
+    static std::atomic<std::uint64_t> readAt{0};
+    static std::atomic<bool> allowed{true};
+    const auto now = ticks();
+    if (const auto at = readAt.load(); !at || now - at > 1000) {
+        readAt.store(now);
+        allowed.store(config::number(L"Debug", L"StepNpcs", 1) != 0);
+    }
+    return allowed.load();
+}
+// Only someone the game drew a moment ago is stepped, as only they are posed (game/pose.cpp, InjectDrawnMs).
+constexpr std::uint64_t stepDrawnWithin = 150;  // ms
+constexpr float longestStep = .6f;               // m
+}
+
+// Dev builds: once a second while someone is stepped, how the steps went (the first [move] lines alone stop at 40).
+struct StepTally {
+    unsigned taken = 0, refused = 0, drifts = 0;
+    double length = 0., drift = 0., worstDrift = 0.;
+    unsigned long long since = 0;
+};
+std::mutex stepTallyLock;
+StepTally stepTally;
+void tallyStep(bool taken, float length, float drift) {
+#ifndef FAPS_RELEASE
+    std::lock_guard held(stepTallyLock);
+    auto& t = stepTally;
+    const auto now = GetTickCount64();
+    if (!t.since) t.since = now;
+    if (taken) {
+        ++t.taken;
+        t.length += length;
+    } else ++t.refused;
+    if (drift >= 0.f) {
+        ++t.drifts;
+        t.drift += drift;
+        t.worstDrift = (std::max)(t.worstDrift, static_cast<double>(drift));
+    }
+    if (now - t.since < 1000) return;
+    DEV_LOG("[step] the last %.1f s: %u steps of %.1f cm on average, %u refused; read back, they stood %.1f cm on average (at most %.1f) "
+            "from the step before.", (now - t.since) / 1000., t.taken, t.taken ? 100. * t.length / t.taken : 0., t.refused,
+            t.drifts ? 100. * t.drift / t.drifts : 0., 100. * t.worstDrift);
+    t = {};
+    t.since = now;
+#else
+    (void)taken;
+    (void)length;
+    (void)drift;
+#endif
+}
+
+bool stepCharacter(std::uintptr_t actor, const Vec3& place, float yaw) {
+    static std::atomic<int> told{0};
+    const auto refuse = [&](const char* why) {
+        if (told.fetch_add(1) < 20) DEV_LOG("[step] actor %llx not stepped: %s.", static_cast<unsigned long long>(actor), why);
+        tallyStep(false, 0.f, -1.f);
+        return false;
+    };
+    if (GetCurrentThreadId() != gameThread.load()) return refuse("not on the game's thread");
+    if (!std::isfinite(place[0]) || !std::isfinite(place[2]) || !std::isfinite(yaw)) return refuse("not a number");
+    if (!actor || actor == playerActor() || !actorAlive(actor)) return refuse("the player, or gone");
+    if (!stepsAllowed()) return refuse("[Debug] StepNpcs=0");
+    const unsigned frame = listenFrame.load();
+    {
+        std::lock_guard guard(lock);
+        if (!scene || !scene->flags.walkAlong) return refuse("no walk-along scene");
+        const auto found = std::find_if(scene->people.begin(), scene->people.end(), [&](const Performer& p) { return p.cast.actor == actor; });
+        if (found == scene->people.end() || found->child) return refuse("not cast in it");
+        if (found->stepFrame == frame && found->stepped) return refuse("stepped already this frame");
+    }
+    if (actorSeenAgo(actor) > stepDrawnWithin) return refuse("not drawn a moment ago");
+    Placement here;
+    if (!readPlacement(actor, here)) return refuse("their place can't be read");
+    const float dx = place[0] - here.position[0], dz = place[2] - here.position[2];
+    if (!(dx * dx + dz * dz <= longestStep * longestStep)) return refuse("too long a step");
+    // The height is the game's, and never written: its gravity keeps them on the ground, stairs and slopes. 0.6.93 wrote
+    // back the height they were last drawn at, a frame behind the body: that undid the game's own settling every frame, and
+    // in game (HH-01 B) the walker sank faster each frame until their records parted ("the transform sync is elsewhere").
+    const Vec3 to{place[0], here.position[1], place[2]};
+    if (!stepBody(actor, place[0], place[2], yaw)) return refuse("the move was refused");
+    std::lock_guard guard(lock);
+    if (!scene) return true;
+    for (auto& p : scene->people) {
+        if (p.cast.actor != actor) continue;
+        // Where the game had them, against the last step (a frame's lag, or the game's own pull).
+        const float drift = p.stepFrame && p.stepFrame + 1 == frame
+            ? std::hypot(here.position[0] - p.stepPlace[0], here.position[2] - p.stepPlace[2]) : -1.f;
+        tallyStep(true, std::hypot(dx, dz), drift);
+        if (p.stepFrame) {
+            p.stepBefore = p.stepPlace;
+            p.stepFrameBefore = p.stepFrame;
+        }
+        p.stepped = true;
+        p.stepPlace = to;
+        p.stepYaw = yaw;
+        p.stepFrame = frame;
+    }
+    return true;
+}
+
+bool characterPlace(std::uintptr_t actor, Vec3& place, float& yaw) {
+    // A walker F.A.P.S stepped this frame or the last: the step, while the game takes them (stepsTaken).
+    bool stepped = false;
+    Vec3 step{}, before{};
+    float stepYaw = 0.f;
+    unsigned beforeFrame = 0;
+    {
+        std::lock_guard guard(lock);
+        if (scene && scene->flags.walkAlong) {
+            const unsigned frame = listenFrame.load();
+            for (const auto& p : scene->people)
+                if (p.cast.actor == actor && p.stepFrame && p.stepFrame + 1 >= frame) {
+                    stepped = true;
+                    step = p.stepPlace;
+                    stepYaw = p.stepYaw;
+                    before = p.stepBefore;
+                    beforeFrame = p.stepFrameBefore;
+                }
+        }
+    }
+    Placement at;
+    const bool read = readPlacement(actor, at);
+    if (stepped && (!read || stepsTaken(before, beforeFrame, at))) {
+        place = step;
+        yaw = stepYaw;
+        return true;
+    }
+    if (!read) return false;
+    place = at.position;
+    yaw = facingOf(at.rotation);
+    return true;
+}
+
+bool addFrameListener(FrameListener callback, void* user) {
+    if (!callback) return false;
+    std::lock_guard held(listenLock);
+    for (const auto& [c, u] : frameListeners)
+        if (c == callback && u == user) return true;
+    if (frameListeners.size() >= 16) return false;
+    frameListeners.emplace_back(callback, user);
+    return true;
+}
+bool removeFrameListener(FrameListener callback, void* user) {
+    std::lock_guard held(listenLock);
+    const auto before = frameListeners.size();
+    frameListeners.erase(std::remove_if(frameListeners.begin(), frameListeners.end(),
+                                        [&](const auto& l) { return l.first == callback && l.second == user; }),
+                         frameListeners.end());
+    return frameListeners.size() != before;
+}
+
 int releaseAddedHolds(float blendOut) {
     std::vector<std::uint32_t> ids;
     {
         std::lock_guard guard(lock);
         if (!scene) return 0;
         ids = scene->liveLockIds;
+        for (const auto& hold : scene->outside) ids.push_back(hold.id);
     }
     int released = 0;
     for (const auto id : ids) released += releaseHold(id, blendOut);
@@ -3729,7 +4627,7 @@ std::uint32_t addExpression(int role, const std::string& face, float strength, f
     Expression e;
     e.role = role;
     e.face = face;
-    e.start = static_cast<float>(scene->timeline.time());
+    e.start = static_cast<float>(scene->liveClock);
     e.length = seconds > 0.f ? seconds : 1e6f;
     e.strength = std::clamp(strength, 0.f, 1.f);
     e.fadeIn = (std::max)(0.f, fadeIn);
@@ -3745,7 +4643,7 @@ std::uint32_t addExpression(int role, const std::string& face, float strength, f
 bool removeExpression(std::uint32_t id, float fadeOut) {
     std::lock_guard guard(lock);
     if (!scene) return false;
-    const float now = static_cast<float>(scene->timeline.time());
+    const float now = static_cast<float>(scene->liveClock);
     for (std::size_t i = 0; i < scene->liveFaceIds.size(); ++i) {
         if (scene->liveFaceIds[i] != id) continue;
         auto& e = scene->liveFaces[i];
@@ -3788,6 +4686,19 @@ std::vector<HoldInfo> holds() {
         info.label = l.label;
         info.share = lockWeight(l, now);
         info.gap = i < scene->lockGaps.size() ? scene->lockGaps[i] : std::numeric_limits<float>::quiet_NaN();
+        out.push_back(info);
+    }
+    for (const auto& h : scene->outside) {
+        HoldInfo info;
+        info.id = h.id;
+        info.live = true;
+        info.holderRole = -1;  // outside the scene
+        info.heldRole = h.role;
+        info.holderSpot = h.actorSpotName;
+        info.heldSpot = h.spotName;
+        info.label = "outside";
+        info.share = h.share;
+        info.gap = h.gap;
         out.push_back(info);
     }
     return out;
@@ -3848,6 +4759,58 @@ std::vector<std::pair<std::uint32_t, std::uint32_t>> takeEndedEvents() {
 }
 
 void setPartnerContacts(bool on) { partnerContacts.store(on); }
+
+namespace {
+// A scene playing takes its kind's settings on, as if its pack were edited.
+void retune() {
+    std::shared_ptr<const Pack> original;
+    {
+        std::lock_guard guard(lock);
+        if (!scene || !scene->original) return;
+        if (!scene->flags.walkAlong && tuning::tuned(scene->original) == scene->pack) return;  // as made then and now: the same pack
+        original = scene->original;
+    }
+    edit(original);
+}
+void readTuning(tuning::Group group) {
+    tuning::Values values;
+    const auto section = wide(tuning::section(group));
+    for (const auto& f : tuning::fields()) {
+        if (!tuning::inGroup(f, group)) continue;
+        const auto text = config::text(section.c_str(), wide(f.name).c_str());
+        if (!text.empty()) values[f.key] = static_cast<float>(_wtof(text.c_str()));
+    }
+    tuning::set(group, values);
+    if (group == tuning::Group::mmd) setMmdImportOptions(tuning::mmdOptions());
+}
+}
+
+void loadTuning() {
+    for (std::size_t g = 0; g < tuning::groupCount; ++g) readTuning(static_cast<tuning::Group>(g));
+    for (std::size_t g = 0; g < tuning::groupCount; ++g) {
+        const auto group = static_cast<tuning::Group>(g);
+        if (!tuning::current(group).asMade(group)) LOG("Animation settings for %s differ from as made.", tuning::title(group));
+    }
+}
+
+void setTuning(tuning::Group group, tuning::Key key, float value, bool save) {
+    auto values = tuning::current(group);
+    values[key] = value;
+    tuning::set(group, values);
+    if (group == tuning::Group::mmd) setMmdImportOptions(tuning::mmdOptions());
+    if (!save) return;
+    const auto& f = tuning::field(key);
+    config::save(wide(tuning::section(group)).c_str(), wide(f.name).c_str(), tuning::current(group)[key], f.fallback);
+    if (f.takes == tuning::Takes::live) retune();
+}
+
+void resetTuning(tuning::Group group) {
+    const auto section = wide(tuning::section(group));
+    for (const auto& f : tuning::fields())
+        if (tuning::inGroup(f, group)) config::remove(section.c_str(), wide(f.name).c_str());
+    readTuning(group);
+    retune();
+}
 void setScreenEffects(bool on) { screenEffectsOn.store(on); }
 
 void setClockForTests(double (*clock)()) { testClock = clock; }
@@ -3867,6 +4830,8 @@ std::size_t readFacesForTests(const std::filesystem::path& gameFolder) {
 void setAudioOffset(float milliseconds) { audioOffset.store(std::clamp(milliseconds, -500.f, 500.f)); }
 
 void tick() {
+    listenFrames();
+    forgetCastChecks();
     tickHolds();
     actions::tick();
     std::vector<Due> run, immediate;
@@ -3909,6 +4874,7 @@ void tick() {
                 // everyone moved to a mark is drawn on it. Only at the start: once running, the scene never stops for it.
                 const bool waiting = !s.begun && (!s.anchored || awaitingMarks(s));
                 if (!waiting) s.begun = true;
+                if (!waiting && s.timeline.playing()) s.liveClock += passed;
                 const auto step = s.timeline.advance(waiting ? 0. : passed);
                 if (!waiting) followSound(s);
                 if (step.jumped)
@@ -3916,6 +4882,7 @@ void tick() {
                         if (p.hasShown) {
                             p.from = p.shown;
                             p.blendFrom = now;
+                            p.blendFirst = {};
                             p.blendSeconds = simSettings().jumpBlend;
                             p.blendEase = simSettings().jumpEase;
                         }
@@ -3927,7 +4894,7 @@ void tick() {
                 logDrift(s);
                 if (was && s.timeline.finished()) {
                     LOG("The scene \"%s\" finished.", s.pack->name.c_str());
-                    if (s.pack->ending == Pack::Ending::stay) stayWhereEnded(s);
+                    if (s.pack->ending == Pack::Ending::stay && !s.flags.walkAlong) stayWhereEnded(s);
                     // What it changed is put back as it ends (the outfit back on, weapons back in place), not only once
                     // it is stopped: going back to its start or staying where it ended, the scene is over. Played again,
                     // its actions run again from the start.

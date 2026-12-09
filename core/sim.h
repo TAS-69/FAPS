@@ -55,6 +55,8 @@ public:
     // they hold cannot turn as far as the hand does; and, holding a body held more than once, the arms, when that
     // body's own joints cannot meet all its holds.
     bool leads = false;
+    // Its limbs' damping, as a share of the settings' (1 as made): more while one of its holds comes or goes.
+    float limbDamping = 1.f;
 
     const SimPose& pose() const { return pose_; }
     const SimPose& animation() const { return anim_; }

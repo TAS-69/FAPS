@@ -9,6 +9,7 @@
 #include <intrin.h>
 
 #include "../core/log.h"
+#include "placed.h"
 #include "../core/settings.h"
 #include "../core/state.h"
 
@@ -688,15 +689,17 @@ namespace ml::input
                 const auto nt=reinterpret_cast<const IMAGE_NT_HEADERS*>(reinterpret_cast<const unsigned char*>(self)+dos->e_lfanew);
                 g_selfBegin=reinterpret_cast<uintptr_t>(self);g_selfEnd=g_selfBegin+nt->OptionalHeader.SizeOfImage;
             }
-            const auto hook=[&](const char* name,void* detour,void** original){if(!g_selfBegin||g_selfEnd<=g_selfBegin){LOG_ERR("[input] %s filter skipped: menu hotkey bypass could not be established.",name);return;}const auto address=reinterpret_cast<void*>(GetProcAddress(user32,name));if(!address||MH_CreateHook(address,detour,original)!=MH_OK||MH_EnableHook(address)!=MH_OK)LOG_ERR("[input] %s polling filter unavailable; live input blocking needs validation.",name);};
+            const auto hook=[&](const char* name,void* detour,void** original){if(!g_selfBegin||g_selfEnd<=g_selfBegin){LOG_ERR("[input] %s filter skipped: menu hotkey bypass could not be established.",name);return;}const auto address=reinterpret_cast<void*>(GetProcAddress(user32,name));if(!address||MH_CreateHook(address,detour,original)!=MH_OK||MH_EnableHook(address)!=MH_OK)LOG_ERR("[input] %s polling filter unavailable; live input blocking needs validation.",name);else ::ml::hooks::NoteHookPlaced(name,address,detour);};
             hook("GetAsyncKeyState",reinterpret_cast<void*>(&hkAsyncKeyState),reinterpret_cast<void**>(&oAsyncKeyState));
             hook("GetKeyState",reinterpret_cast<void*>(&hkKeyState),reinterpret_cast<void**>(&oKeyState));
             hook("GetKeyboardState",reinterpret_cast<void*>(&hkKeyboardState),reinterpret_cast<void**>(&oKeyboardState));
             void* target = reinterpret_cast<void*>(GetProcAddress(user32, "GetCursorPos"));
             if (!target || MH_CreateHook(target, reinterpret_cast<void*>(&hkGetCursorPos), reinterpret_cast<void**>(&oGetCursorPos)) != MH_OK || MH_EnableHook(target) != MH_OK)
                 LOG_ERR("[input] could not hook GetCursorPos; the menu cursor may jump");
-            else
+            else {
                 g_gcpHooked = true;
+                ::ml::hooks::NoteHookPlaced("GetCursorPos", target, reinterpret_cast<void*>(&hkGetCursorPos));
+            }
         }
         if (State::Get().menuOpen) MenuOpened();
     }

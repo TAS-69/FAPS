@@ -6,6 +6,8 @@
 #include "objects.h"
 
 #include "addresses.h"
+#include "outsiders.h"
+#include "config.h"
 #include "mem.h"
 #include "../overlay/core/log.h"
 
@@ -237,7 +239,10 @@ bool hook(std::uintptr_t rva, void* detour, void** original, const char* what) {
     auto* target = reinterpret_cast<void*>(a->base + rva);
     const auto made = MH_CreateHook(target, detour, original);
     const auto on = made == MH_OK ? MH_EnableHook(target) : MH_UNKNOWN;
-    if (made == MH_OK && on == MH_OK) return true;
+    if (made == MH_OK && on == MH_OK) {
+        outsiders::watchHook(what, target, detour);
+        return true;
+    }
     if (made == MH_OK) MH_RemoveHook(target);
     char text[120];
     std::snprintf(text, sizeof text, "%s could not be routed (%d, %d)", what, int(made), int(on));
@@ -299,6 +304,13 @@ void prepare() {
     const auto* a = addresses();
     if (!a || !a->ready) return;
     tried = true;
+    // [Debug] ObjectRoutes=0 (read at start): the item and scene node updates are left unrouted, for telling whether
+    // the routes bear on a crash. Carried objects then keep the game's own physics.
+    if (config::number(L"Debug", L"ObjectRoutes", 1) == 0) {
+        failure = "the item and scene node routes are off ([Debug] ObjectRoutes=0)";
+        LOG("Carried items: %s.", failure.c_str());
+        return;
+    }
     if (!a->itemTransform || !a->nodeWorld || !a->nodeWorldCache) {
         failure = "this game version's item and scene node updates were not found";
         LOG("Carried items: %s.", failure.c_str());

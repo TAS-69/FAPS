@@ -235,14 +235,17 @@
             const bool streamline = GetModuleHandleA("sl.interposer.dll") != nullptr;
             const bool wrap = setting >= 0 ? setting != 0 : streamline;
             s_decided = wrap;
+            // The game loads Streamline's interposer for its upscalers and frame generation whatever the card, so it
+            // says only that a frame-generation layer may sit between the game and DXGI, not that DLSS runs.
             if (setting < 0)
-                LOG("WrapSwapChain=auto: Streamline (DLSS frame generation) is %s, so the swapchain is %s.",
+                LOG("WrapSwapChain=auto: Streamline's interposer (sl.interposer.dll) is %s, so the swapchain is %s. Now %s.",
                     streamline ? "loaded" : "not loaded",
                     wrap ? "wrapped and the menu draws before frame generation"
-                         : "left alone and the menu draws through the present hook");
+                         : "left alone and the menu draws through the present hook",
+                    FrameGenerationText().c_str());
             else
                 LOG("WrapSwapChain=%d: the swapchain is %s.", setting,
-                    wrap ? "wrapped" : "left alone. The overlay draws through the present hook, which does not show under DLSS frame generation");
+                    wrap ? "wrapped" : "left alone. The overlay draws through the present hook, which may not show under frame generation");
         }
         return s_decided != 0;
     }

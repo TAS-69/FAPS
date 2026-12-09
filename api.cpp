@@ -9,7 +9,9 @@
 #include "game/camera.h"
 #include "game/compat.h"
 #include "game/director.h"
+#include "game/host.h"
 #include "game/library.h"
+#include "game/outsiders.h"
 #include "game/stage.h"
 #include "game/triggers.h"
 #include "game/wardrobe.h"
@@ -23,6 +25,8 @@
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
+#include <functional>
+#include <intrin.h>
 #include <optional>
 
 // The SDK: what faps.h offers, for other mods in the same process.
@@ -65,6 +69,24 @@ int done(const library::Result& result, char* idOut, std::uint32_t capacity) {
     return putId(idOut, capacity, pack.id);
 }
 
+// A file or clip another mod asked to add, refused: why, once, in FAPS.log.
+int refused(const void* caller, const char* what, const std::string& subject, const std::string& reason) {
+    outsiders::sdkRefused(caller, what, subject, reason);
+    return 0;
+}
+// An add's outcome: the pack saved, or the reason it wasn't told.
+int added(const void* caller, const char* what, const char* pack, const std::string& subject, const std::function<library::Result(const library::Item&)>& add) {
+    try {
+        const auto item = find(pack);
+        if (!item) return refused(caller, what, subject, "there is no pack \"" + text(pack) + "\" in the library");
+        const auto result = add(*item);
+        if (result.folder.empty()) return refused(caller, what, subject, result.error);
+        return done(result, nullptr, 0);
+    } catch (const std::exception& problem) {
+        return refused(caller, what, subject, problem.what());
+    } catch (...) { return 0; }
+}
+
 std::vector<stage::Cast> castOf(const Pack& pack, void* const* actors, std::uint32_t count) {
     std::vector<stage::Cast> cast(pack.roles.size());
     for (std::size_t i = 0; i < cast.size() && i < count && actors; ++i) cast[i].actor = reinterpret_cast<std::uintptr_t>(actors[i]);
@@ -72,21 +94,60 @@ std::vector<stage::Cast> castOf(const Pack& pack, void* const* actors, std::uint
 }
 
 int FAPS_CALL registerAction(const char* id, const char* label, const char* group, const char* valueLabel, FapsAction callback, void* user) {
+    outsiders::sdkCaller(_ReturnAddress(), 0);
     try { return actions::add(text(id), text(label), text(group), text(valueLabel), callback, user); } catch (...) { return 0; }
 }
 int FAPS_CALL unregisterAction(const char* id) {
     try { return actions::remove(text(id)); } catch (...) { return 0; }
 }
-int start(const char* name, void* const* actors, std::uint32_t count, bool playing) {
+int start(const char* name, void* const* actors, std::uint32_t count, bool playing, stage::PlayFlags flags = {}) {
     try {
         const auto item = find(name);
         if (!item) return 0;
-        stage::open(std::make_shared<const Pack>(item->pack), std::make_shared<const std::filesystem::path>(item->folder), castOf(item->pack, actors, count));
+        stage::open(std::make_shared<const Pack>(item->pack), std::make_shared<const std::filesystem::path>(item->folder), castOf(item->pack, actors, count),
+                    flags);
         if (playing) stage::play();
         return 1;
     } catch (...) { return 0; }
 }
 int FAPS_CALL playPack(const char* name, void* const* actors, std::uint32_t count) { return start(name, actors, count, true); }
+int FAPS_CALL playPackEx(const char* name, void* const* actors, std::uint32_t count, const FapsPlayOptions* options) {
+    stage::PlayFlags flags;
+    if (options && options->size >= sizeof(FapsPlayOptions)) {
+        flags.playerFree = (options->flags & FAPS_PLAY_PLAYER_FREE) != 0;
+        flags.walkAlong = (options->flags & FAPS_PLAY_WALK_ALONG) != 0;
+    }
+    return start(name, actors, count, true, flags);
+}
+int FAPS_CALL setRate(double rate) { try { return stage::setRate(rate) ? 1 : 0; } catch (...) { return 0; } }
+std::uint32_t FAPS_CALL holdCharacter(std::uint32_t role, const char* spot, void* actor, const char* actorSpot, float blendIn, float seconds,
+                                      float strength, std::uint32_t flags) {
+    try {
+        return stage::holdFromOutside(static_cast<int>(role), text(spot), reinterpret_cast<std::uintptr_t>(actor), text(actorSpot),
+                                      std::isfinite(blendIn) ? blendIn : 0.f, std::isfinite(seconds) ? seconds : 0.f,
+                                      std::isfinite(strength) ? strength : 1.f, (flags & FAPS_HOLD_REACH) != 0);
+    } catch (...) { return 0; }
+}
+int FAPS_CALL castable(void* actor) { try { return stage::castable(reinterpret_cast<std::uintptr_t>(actor)); } catch (...) { return 0; } }
+int FAPS_CALL characterPlace(void* actor, float place[3], float* yaw) {
+    try {
+        Vec3 at{};
+        float turned = 0.f;
+        if (!place || !actor || !stage::characterPlace(reinterpret_cast<std::uintptr_t>(actor), at, turned)) return 0;
+        for (int i = 0; i < 3; ++i) place[i] = at[static_cast<std::size_t>(i)];
+        if (yaw) *yaw = turned;
+        return 1;
+    } catch (...) { return 0; }
+}
+int FAPS_CALL stepCharacter(void* actor, const float place[3], float yaw) {
+    try { return place && stage::stepCharacter(reinterpret_cast<std::uintptr_t>(actor), {place[0], place[1], place[2]}, yaw) ? 1 : 0; } catch (...) { return 0; }
+}
+int FAPS_CALL addFrameListener(FapsFrame callback, void* user) {
+    try { return stage::addFrameListener(reinterpret_cast<stage::FrameListener>(callback), user) ? 1 : 0; } catch (...) { return 0; }
+}
+int FAPS_CALL removeFrameListener(FapsFrame callback, void* user) {
+    try { return stage::removeFrameListener(reinterpret_cast<stage::FrameListener>(callback), user) ? 1 : 0; } catch (...) { return 0; }
+}
 int FAPS_CALL openPack(const char* name, void* const* actors, std::uint32_t count) { return start(name, actors, count, false); }
 int FAPS_CALL triggerScene() { try { return stage::trigger(); } catch (...) { return 0; } }
 int FAPS_CALL triggerNamed(const char* name) {
@@ -161,6 +222,7 @@ std::uint32_t FAPS_CALL getPackJson(const char* pack, char* buffer, std::uint32_
     } catch (...) { return 0; }
 }
 int FAPS_CALL setPackJson(const char* pack, const char* json) {
+    const outsiders::SdkCall sdk(_ReturnAddress(), "set_pack_json");
     try {
         const auto item = find(pack);
         if (!item) return 0;
@@ -174,15 +236,18 @@ int FAPS_CALL setPackJson(const char* pack, const char* json) {
     } catch (...) { return 0; }
 }
 int FAPS_CALL newPack(const char* name, char* idOut, std::uint32_t capacity) {
+    const outsiders::SdkCall sdk(_ReturnAddress(), "new_pack");
     try { return done(library::newPack(text(name).empty() ? "New pack" : text(name)), idOut, capacity); } catch (...) { return 0; }
 }
 int FAPS_CALL duplicatePack(const char* pack, char* idOut, std::uint32_t capacity) {
+    const outsiders::SdkCall sdk(_ReturnAddress(), "duplicate_pack");
     try {
         const auto item = find(pack);
         return item ? done(library::duplicatePack(*item), idOut, capacity) : 0;
     } catch (...) { return 0; }
 }
 int FAPS_CALL removePack(const char* pack) {
+    const outsiders::SdkCall sdk(_ReturnAddress(), "remove_pack");
     try {
         const auto item = find(pack);
         std::string error;
@@ -192,6 +257,7 @@ int FAPS_CALL removePack(const char* pack) {
     } catch (...) { return 0; }
 }
 int FAPS_CALL importFiles(const char* const* paths, std::uint32_t count, int together, char* idOut, std::uint32_t capacity) {
+    const outsiders::SdkCall sdk(_ReturnAddress(), "import_files");
     try {
         std::vector<std::filesystem::path> files;
         for (std::uint32_t i = 0; paths && i < count; ++i) if (paths[i]) files.push_back(pathOf(paths[i]));
@@ -199,6 +265,7 @@ int FAPS_CALL importFiles(const char* const* paths, std::uint32_t count, int tog
     } catch (...) { return 0; }
 }
 int FAPS_CALL installFile(const char* file, char* idOut, std::uint32_t capacity) {
+    const outsiders::SdkCall sdk(_ReturnAddress(), "install_file");
     try {
         library::Result result;
         result.folder = installPack(pathOf(file), library::packsFolder(), result.error);
@@ -213,24 +280,28 @@ int FAPS_CALL exportFile(const char* pack, const char* file) {
     } catch (...) { return 0; }
 }
 int FAPS_CALL addAnimation(const char* pack, const char* path, std::int32_t role, float at) {
+    const auto caller = _ReturnAddress();
+    const outsiders::SdkCall sdk(caller, "add_animation");
     try {
-        const auto item = find(pack);
-        return item ? done(library::addAnimation(*item, pathOf(path), role, at), nullptr, 0) : 0;
+        return added(caller, "add_animation", pack, text(path), [&](const library::Item& item) { return library::addAnimation(item, pathOf(path), role, at); });
     } catch (...) { return 0; }
 }
 int FAPS_CALL addGameClip(const char* pack, const char* archive, std::int32_t role, float at) {
+    const auto caller = _ReturnAddress();
+    const outsiders::SdkCall sdk(caller, "add_game_clip");
     try {
-        const auto item = find(pack);
-        return item ? done(library::addGameClip(*item, text(archive), role, at), nullptr, 0) : 0;
+        return added(caller, "add_game_clip", pack, text(archive), [&](const library::Item& item) { return library::addGameClip(item, text(archive), role, at); });
     } catch (...) { return 0; }
 }
 int FAPS_CALL addSound(const char* pack, const char* path, float at) {
+    const auto caller = _ReturnAddress();
+    const outsiders::SdkCall sdk(caller, "add_sound");
     try {
-        const auto item = find(pack);
-        return item ? done(library::addSound(*item, pathOf(path), at), nullptr, 0) : 0;
+        return added(caller, "add_sound", pack, text(path), [&](const library::Item& item) { return library::addSound(item, pathOf(path), at); });
     } catch (...) { return 0; }
 }
 int FAPS_CALL findHoldsIn(const char* pack) {
+    const outsiders::SdkCall sdk(_ReturnAddress(), "find_holds");
     try {
         auto item = find(pack);
         if (!item) return 0;
@@ -299,6 +370,7 @@ int FAPS_CALL getBody(const char* character, FapsBody* body) {
     } catch (...) { return 0; }
 }
 int FAPS_CALL setBody(const char* character, const FapsBody* body) {
+    const outsiders::SdkCall sdk(_ReturnAddress(), "set_body");
     if (!body || body->size < bodySizeV1 || text(character).empty()) return 0;
     try {
         const auto clamp = [](float v) { return std::isfinite(v) ? std::clamp(v, .5f, 2.f) : 1.f; };
@@ -343,14 +415,15 @@ std::uint32_t FAPS_CALL partList(void* actor, FapsPart* out, std::uint32_t capac
     } catch (...) { return 0; }
 }
 int FAPS_CALL registerHandler(const char* action, FapsHandler handler, void* user) {
+    outsiders::sdkCaller(_ReturnAddress(), 0);
     try { return actions::addHandler(text(action), reinterpret_cast<actions::Handler>(handler), user); } catch (...) { return 0; }
 }
 int FAPS_CALL unregisterHandler(const char* action, FapsHandler handler, void* user) {
     try { return actions::removeHandler(text(action), reinterpret_cast<actions::Handler>(handler), user); } catch (...) { return 0; }
 }
-void FAPS_CALL setVolume(float value) { try { ui::setVolume(value); } catch (...) { } }
-void FAPS_CALL setAudioOffset(float milliseconds) { try { ui::setAudioOffset(milliseconds); } catch (...) { } }
-void FAPS_CALL setPartnerContacts(int on) { try { ui::setPartnerContacts(on != 0); } catch (...) { } }
+void FAPS_CALL setVolume(float value) { const outsiders::SdkCall sdk(_ReturnAddress(), "set_volume"); try { ui::setVolume(value); } catch (...) { } }
+void FAPS_CALL setAudioOffset(float milliseconds) { const outsiders::SdkCall sdk(_ReturnAddress(), "set_audio_offset"); try { ui::setAudioOffset(milliseconds); } catch (...) { } }
+void FAPS_CALL setPartnerContacts(int on) { const outsiders::SdkCall sdk(_ReturnAddress(), "set_partner_contacts"); try { ui::setPartnerContacts(on != 0); } catch (...) { } }
 
 
 // ---- SDK 2 ----
@@ -370,6 +443,8 @@ std::vector<AnySetting> allSettings() {
         {"BlockGameInput", "Block game input while F.A.P.S is open", true, 0., 1., 1.},
         {"HoldPlayer", "Hold the player still while a scene plays", true, 0., 1., 1.},
         {"FreeCamera", "Free camera while a scene plays", true, 0., 1., 1.},
+        {"HideGameHud", "Hide the game's HUD while you film", true, 0., 1., 1.},
+        {"ShowCameraHint", "Show the camera keys at the top", true, 0., 1., 1.},
         {"FadeWhilePlaying", "Windows fade while a scene plays", true, 0., 1., 1.},
         {"FadeOpacity", "Faded windows show (%)", false, 5., 100., 20.},
         {"MmdCamera", "MMD cameras direct the free camera", true, 0., 1., 0.},
@@ -421,6 +496,7 @@ int FAPS_CALL getSetting(const char* key, double* value) {
     } catch (...) { return 0; }
 }
 int FAPS_CALL setSetting(const char* key, double value, int save) {
+    const outsiders::SdkCall sdk(_ReturnAddress(), "set_setting");
     try {
         const auto wanted = text(key);
         if (_strnicmp(wanted.c_str(), "Settings.", 9) == 0) return ui::setUiSetting(wanted.c_str() + 9, static_cast<float>(value));
@@ -429,6 +505,7 @@ int FAPS_CALL setSetting(const char* key, double value, int save) {
     } catch (...) { return 0; }
 }
 int FAPS_CALL resetSettings(const char* group, int save) {
+    const outsiders::SdkCall sdk(_ReturnAddress(), "reset_settings");
     try {
         stage::resetSimulation(text(group), save != 0);
         return 1;
@@ -582,6 +659,7 @@ int FAPS_CALL setCamera(const FapsCameraRig* rig) {
 int FAPS_CALL releaseCamera(float glide) { try { director::release(glide); return 1; } catch (...) { return 0; } }
 int FAPS_CALL cutToShot(const char* shot, float seconds) { try { return director::cut(text(shot), seconds) ? 1 : 0; } catch (...) { return 0; } }
 int FAPS_CALL addShotHere(const char* name, float at, float length) {
+    const outsiders::SdkCall sdk(_ReturnAddress(), "add_shot_here");
     try {
         const auto status = stage::status();
         std::array<float, 3> eye{}, forward{}, up{};
@@ -680,11 +758,41 @@ const FapsApi api{
     cameraState, setCamera, releaseCamera, cutToShot, addShotHere,
     attachObject, releaseObject, releaseObjects, sdkCarryCount, sdkCarryName, moveObject,
     addScreenEffect, removeScreenEffect, clearScreenEffects, screenEffectCount, screenEffectName,
+    playPackEx, setRate, holdCharacter, castable, characterPlace, stepCharacter, addFrameListener, removeFrameListener,
 };
 }
 
 // SDK 1 mods ask for version 1 and read only the first part of the same table.
-extern "C" __declspec(dllexport) const FapsApi* FAPS_CALL Faps_GetApi(std::uint32_t version) { return version >= 1 && version <= FAPS_VERSION ? &api : nullptr; }
-extern "C" __declspec(dllexport) int FAPS_CALL Faps_Trigger() { return triggerScene(); }
-extern "C" __declspec(dllexport) int FAPS_CALL Faps_TriggerNamed(const char* section_or_button) { return triggerNamed(section_or_button); }
-extern "C" __declspec(dllexport) int FAPS_CALL Faps_IsWaiting() { try { return stage::status().waiting; } catch (...) { return 0; } }
+// Each module using these is told once in FAPS.log, with the SDK version it asked for.
+// Outside the game (its crash reporter loads every .asi too) the SDK answers no one: no table, nothing triggered. Only
+// tests/sdk_tests.c, which drives the table from a test process, sets FAPS_SDK_OUTSIDE_GAME_FOR_TESTS=1 to be answered.
+namespace {
+bool sdkAnswers() {
+    if (hostIsGame()) return true;
+    static const bool forTests = [] {
+        wchar_t value[4]{};
+        return GetEnvironmentVariableW(L"FAPS_SDK_OUTSIDE_GAME_FOR_TESTS", value, 4) == 1 && value[0] == L'1';
+    }();
+    return forTests;
+}
+}
+extern "C" __declspec(dllexport) const FapsApi* FAPS_CALL Faps_GetApi(std::uint32_t version) {
+    if (!sdkAnswers()) return nullptr;
+    outsiders::sdkCaller(_ReturnAddress(), version);
+    return version >= 1 && version <= FAPS_VERSION ? &api : nullptr;
+}
+extern "C" __declspec(dllexport) int FAPS_CALL Faps_Trigger() {
+    if (!sdkAnswers()) return 0;
+    outsiders::sdkCaller(_ReturnAddress(), 0);
+    return triggerScene();
+}
+extern "C" __declspec(dllexport) int FAPS_CALL Faps_TriggerNamed(const char* section_or_button) {
+    if (!sdkAnswers()) return 0;
+    outsiders::sdkCaller(_ReturnAddress(), 0);
+    return triggerNamed(section_or_button);
+}
+extern "C" __declspec(dllexport) int FAPS_CALL Faps_IsWaiting() {
+    if (!sdkAnswers()) return 0;
+    outsiders::sdkCaller(_ReturnAddress(), 0);
+    try { return stage::status().waiting; } catch (...) { return 0; }
+}

@@ -45,6 +45,9 @@ struct Addresses {
     // A scene node's world transform, worked out from what it hangs on (and handed to its cached copy), and that
     // caching step: what the game draws an item with.
     std::uintptr_t nodeWorld = 0, nodeWorldCache = 0;
+    // The game's HUD pass, renderHud(renderer, pass, first, last), and its one call: routed to hide the HUD while the
+    // free camera has the view. Optional.
+    std::uintptr_t renderHud = 0, hudSite = 0;
 
     bool ready = false;
     std::string detail;   // what stopped it, or a summary

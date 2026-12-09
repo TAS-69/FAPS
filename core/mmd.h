@@ -162,8 +162,14 @@ struct MmdPose {
     std::array<std::array<float, 4>, mmdJointCount> turn{};
     std::array<std::array<float, 3>, mmdJointCount> place{};
 };
+// Choices in reading a motion, each as made by default (Settings > Advanced > Animation > MMD).
+struct MmdOptions {
+    bool legIk = true;      // legs follow the foot IK where the motion uses it; off, their own keys alone
+    bool twistLock = true;  // arm and wrist twist bones turn only about their limb, as models lock them
+    float centre = 1.f;     // how far the centre and groove bones' keys move the body
+};
 // Forward kinematics with shoulder P, then leg and toe IK as MMD solves them.
-void poseMmd(const MmdMotion& motion, const MmdRest& rest, float frame, MmdPose& pose);
+void poseMmd(const MmdMotion& motion, const MmdRest& rest, float frame, MmdPose& pose, const MmdOptions& options = {});
 
 // The motion's face morphs as blocks for the face lane: mouth open, eyes closed, and the parts of the happy, anger and
 // smug faces that the morphs move (a smirk the smug face's mouth, smiling brows the happy face's brows...).

@@ -8,7 +8,7 @@ own way, and listen to what happens.
 
 ![For mod authors](images/11-sdk.jpg)
 
-Everything is in **`faps.h`**, in the separate SDK download (`FAPS-SDK-1.0.2.zip`, under Optional files on Nexus), in
+Everything is in **`faps.h`**, in the separate SDK download (`FAPS-SDK-1.0.4.zip`, under Optional files on Nexus), in
 the main download's `SDK` folder, and [in the repository](https://github.com/TAS-69/FAPS/blob/main/sdk/include/faps.h)).
 It is plain C, works from C and C++ (and anything that can call C), and there is **nothing to link**: you find F.A.P.S's
 function table at runtime. The SDK is Zero-Clause BSD like the rest of my code, so copy what you need.
@@ -99,4 +99,4 @@ For scripts and other languages, `FAPS.asi` also exports three functions you can
 
 - [SDK reference](SDK-Reference): every call.
 - [SDK events](SDK-Events): what you can listen to, and in what order.
-- [SDK examples](SDK-Examples): three complete examples and some recipes.
+- [SDK examples](SDK-Examples): five complete examples and some recipes.

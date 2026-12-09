@@ -1,4 +1,4 @@
-/* FAPS SDK 3 - Framework for Animation and Posing Systems. Zero-Clause BSD.
+/* FAPS SDK 4 - Framework for Animation and Posing Systems. Zero-Clause BSD.
  *
  * Plays packs, presses their triggers and adds actions to their timelines, from another mod in the same Crimson Desert
  * process. Resolve Faps_GetApi from the loaded FAPS.asi; there is nothing to link.
@@ -14,7 +14,12 @@
  * that stand anywhere and follow or look at anyone, a shot made from the view now, and events when the view changes
  * hands, a shot begins and an MMD camera cuts. And carried objects: whatever the game hangs on a character's carrying
  * bones (a sheathed sword, a shield, what a hand holds) put on a hand or any part of them or of someone else.
- * Faps_GetApi(1) and (2) answer with the same table. */
+ * Faps_GetApi(1) and (2) answer with the same table.
+ *
+ * SDK 4 (FAPS 1.0.4) adds scenes that leave the player to the game and walk along with their cast, a hold whose
+ * holder is a character outside the scene (the player taking someone's hand, their arm reaching too), the scene's
+ * speed, whether F.A.P.S would cast a character, where a character stands, a short step for an NPC walking along, and
+ * a listener called once a frame. Faps_GetApi(1), (2) and (3) answer with the same table. */
 #ifndef FAPS_H
 #define FAPS_H
 
@@ -24,7 +29,7 @@
 extern "C" {
 #endif
 
-#define FAPS_VERSION 3u
+#define FAPS_VERSION 4u
 #define FAPS_CALL __cdecl
 
 /* Called on the game's thread. `actor` is the character (null if they have left), `undo` is 0 to do it and 1 to put it
@@ -99,7 +104,8 @@ enum { FAPS_WINDOW_MAIN, FAPS_WINDOW_PLAY, FAPS_WINDOW_STUDIO, FAPS_WINDOW_SETTI
 /* SDK 2 */
 enum { FAPS_SETTING_SWITCH = 0, FAPS_SETTING_NUMBER = 1 };
 /* One setting. Keys: "Settings.<key>" for the window's own (InterfaceSize, Volume, AudioOffset, Partners, HoldPlayer,
- * FreeCamera, FadeWhilePlaying, FadeOpacity, MmdCamera, GameFieldOfView) and "Simulation.<key>" for holds, bodies and
+ * FreeCamera, HideGameHud, ShowCameraHint, FadeWhilePlaying, FadeOpacity, MmdCamera, GameFieldOfView) and
+ * "Simulation.<key>" for holds, bodies and
  * everything under Advanced ([Simulation] in bin64\FAPS\Settings.ini, over the shipped FAPS.ini). */
 typedef struct FapsSettingInfo {
     uint32_t size;
@@ -180,6 +186,21 @@ typedef struct FapsCameraRig {
 
 /* Your way of doing an outfit action; see register_handler. Called on the game's thread. */
 typedef int (FAPS_CALL *FapsHandler)(void* user, void* actor, const char* action, const char* value, const char* extra, int undo);
+
+/* SDK 4: how play_pack_ex plays a pack. */
+enum {
+    FAPS_PLAY_PLAYER_FREE = 1u,  /* the scene never takes the player: keys, mouse, camera and HUD stay the game's, and no
+                                    F.A.P.S trigger prompt shows - whatever HoldPlayer and FreeCamera say */
+    FAPS_PLAY_WALK_ALONG = 2u    /* each role is drawn where the game has its character now, facing their way: no marks,
+                                    nobody moved at the start or taken back at the end, clips' steady travel taken out */
+};
+typedef struct FapsPlayOptions { uint32_t size; uint32_t flags; } FapsPlayOptions;
+/* SDK 4: hold_character's flags. REACH: the outside character's arm reaches too - F.A.P.S poses that arm alone over the
+ * game's own animation, and the two hands meet between them. */
+enum { FAPS_HOLD_REACH = 1u };
+#define FAPS_OUTSIDE 0xFFFFFFFFu  /* FapsHoldInfo.holder_role of a hold_character hold */
+/* SDK 4: called on the game's thread once a frame, before F.A.P.S poses anyone; `seconds` since the last. */
+typedef void (FAPS_CALL *FapsFrame)(void* user, float seconds);
 
 typedef struct FapsApi {
     uint32_t size, version;
@@ -367,6 +388,34 @@ typedef struct FapsApi {
     /* The kinds by id ("fade", "saturation"...). Copies the id into `out` and returns 1; 0 past the end. */
     uint32_t (FAPS_CALL *screen_effect_count)(void);
     int (FAPS_CALL *screen_effect_name)(uint32_t index, char* out, uint32_t capacity);
+
+    /* ---- SDK 4. Check size first. ---- */
+
+    /* play_pack with options (null: as play_pack). 1 when it starts. */
+    int (FAPS_CALL *play_pack_ex)(const char* pack, void* const* actors, uint32_t count, const FapsPlayOptions* options);
+    /* How fast the scene playing plays from now, times everything it says itself (0.1 to 4; 1 as authored). 0 with no
+     * scene. No jump blend: call it every frame if you like. Holds and faces added while it plays keep real seconds. */
+    int (FAPS_CALL *set_rate)(double rate);
+    /* A hold whose holder is outside the scene: `actor` (the player, say) at `actor_spot` holds the role's `spot`, read
+     * each frame from where the game last posed them. FAPS_HOLD_REACH: their arm reaches as well. Returns the hold's id
+     * for release_hold and hold_info (holder_role FAPS_OUTSIDE), 0 when it could not be added (a child either side,
+     * someone cast in the scene, unknown spots, no scene). */
+    uint32_t (FAPS_CALL *hold_character)(uint32_t role, const char* spot, void* actor, const char* actor_spot,
+                                         float blend_in, float seconds, float strength, uint32_t flags);
+    /* Whether F.A.P.S would cast this character: 1 yes; 0 never (a child by id or legs, not a person, the player,
+     * gone); -1 not known yet (not drawn and measured yet; ask again). Cheap. Never 1 for a child. */
+    int (FAPS_CALL *castable)(void* actor);
+    /* Where the game has a character: world metres, y up; yaw in radians, facing (-sin, 0, -cos). `yaw` may be null.
+     * 0 when it can't be read. Game thread; from another the place may be torn. */
+    int (FAPS_CALL *character_place)(void* actor, float place[3], float* yaw);
+    /* A short step (at most 0.6 m) for an NPC cast in a FAPS_PLAY_WALK_ALONG scene, facing `yaw`; the height is left
+     * to the game's gravity. 0 when refused (too far, not cast, not drawn just now, twice in a frame). Game thread,
+     * from a frame listener. */
+    int (FAPS_CALL *step_character)(void* actor, const float place[3], float yaw);
+    /* Called once a frame on the game's thread, before anyone is posed. The same callback and user are one listener;
+     * 16 at most. */
+    int (FAPS_CALL *add_frame_listener)(FapsFrame callback, void* user);
+    int (FAPS_CALL *remove_frame_listener)(FapsFrame callback, void* user);
 } FapsApi;
 
 typedef const FapsApi* (FAPS_CALL *Faps_GetApi_t)(uint32_t version);

@@ -13,7 +13,7 @@ game names them.
 | --- | --- |
 | **Hide outfit** / **Show outfit** | Everything they wear, at once |
 | **Hide underwear** / **Show underwear** | Their underwear, at once |
-| **Hide weapons** | Weapons and gear they carry |
+| **Hide weapons** / **Show weapons** | Weapons and gear they carry |
 
 ## Part by part
 
@@ -22,7 +22,9 @@ Below the buttons, every part is listed in groups: **Outfit**, **Underwear**, **
 
 ## How long a change lasts
 
-- **From the Outfit panel**, a change lasts until the game changes that part itself (changing equipment, for example).
+- **From the Outfit panel**, what you hide stays hidden, even when the game tries to show it again (it puts weapons back
+  on a character's back about a second after they're hidden), until you show it there again or the character is gone
+  (a loading screen, for example). What you show there is the game's again: it shows and hides it as it likes.
 - **From a scene** (an action on a pack's timeline), a change is kept while the scene plays, even if the game tries to
   show the part again, and is put back when the scene ends. See [Actions](Actions).
 

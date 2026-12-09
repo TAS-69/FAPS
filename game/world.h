@@ -39,6 +39,11 @@ std::vector<Character> nearbyCharacters(float metres);
 std::string whyNotNearby(std::uintptr_t actor, float metres);
 // True while the actor is loaded and still the character it was.
 bool actorAlive(std::uintptr_t actor);
+// The game's id for a character ("NHW_Adult_..."), as the cast lists read it. False when it cannot be read.
+bool characterId(std::uintptr_t actor, std::string& id);
+// By that id: a person (not an animal, monster, horse or gimmick), and a child (a word of the id says so).
+bool humanId(const std::string& id);
+bool childId(const std::string& id);
 bool readPlacement(std::uintptr_t actor, Placement& placement);
 // Where the game draws a character: their scene node alone. Just after a character is moved the game can take seconds
 // to bring the rest of them along (an NPC away from the player is updated now and then), and readPlacement waits for
@@ -48,6 +53,10 @@ bool readDrawnPlacement(std::uintptr_t actor, Placement& placement);
 // `firm` is for a short move (a few metres): the game takes a long one as a teleport and catches up, but puts a short
 // one back unless every record of the character's place is moved with it.
 bool moveCharacter(std::uintptr_t actor, const Vec3& position, float yaw, bool firm = false);
+// Game thread. A walking NPC's step: across to x, z (the world's), facing `yaw`, in their transform sync and physics
+// body only. The height is never written: it stays the game's, which keeps them on the ground, stairs and slopes, as
+// Kliffhanger's walker does. False when it cannot be done safely.
+bool stepBody(std::uintptr_t actor, float x, float z, float yaw);
 // The turn about the vertical a rotation faces, radians.
 float facingOf(const Quat& rotation);
 // The character a drawn model belongs to, or zero.

@@ -223,6 +223,14 @@ void style(float s) {
     c[ImGuiCol_Header] = rgb(247, 92, 124, .62f);
     c[ImGuiCol_HeaderHovered] = rgb(255, 158, 154, .45f);
     c[ImGuiCol_HeaderActive] = rgb(206, 52, 104, .9f);
+    // Tabs in the same pink as highlighted rows and folders: the one open as a chosen row, the others softer.
+    c[ImGuiCol_Tab] = rgb(247, 92, 124, .25f);
+    c[ImGuiCol_TabHovered] = rgb(255, 158, 154, .55f);
+    c[ImGuiCol_TabSelected] = c[ImGuiCol_Header];
+    c[ImGuiCol_TabSelectedOverline] = coralTop;
+    c[ImGuiCol_TabDimmed] = c[ImGuiCol_Tab];
+    c[ImGuiCol_TabDimmedSelected] = c[ImGuiCol_TabSelected];
+    c[ImGuiCol_TabDimmedSelectedOverline] = coralTop;
     c[ImGuiCol_CheckMark] = gold;
     c[ImGuiCol_SliderGrab] = coral;
     c[ImGuiCol_SliderGrabActive] = coralTop;

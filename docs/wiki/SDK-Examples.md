@@ -1,6 +1,6 @@
 # SDK examples
 
-*For mod authors.* Four complete examples come in the separate SDK download (`FAPS-SDK-1.0.2.zip`) and the main download's `SDK` folder (and
+*For mod authors.* Five complete examples come in the separate SDK download (`FAPS-SDK-1.0.4.zip`) and the main download's `SDK` folder (and
 [in the repository](https://github.com/TAS-69/FAPS/tree/main/sdk/examples)). Build them into your own ASI. All are
 Zero-Clause BSD: copy them freely.
 
@@ -89,6 +89,32 @@ faps->release_camera(0.f);              /* on FAPS_EVENT_CLOSED or FAPS_EVENT_FI
 ```
 
 It checks `faps->size` first, so on an older F.A.P.S, whose table ends before the camera calls, it simply does nothing.
+
+## walk_along.c: hand in hand (SDK 4)
+
+The player takes an NPC's hand and they walk along together, and the player is still just playing: their keys, mouse,
+camera and HUD stay the game's. F.A.P.S plays one of your packs on the NPC (a walk that walks on the spot), draws them
+where the game has them, and the player's arm reaches back for the hand. Your mod moves the NPC, one short step a frame.
+
+```c
+FapsPlayOptions options = {sizeof options, FAPS_PLAY_PLAYER_FREE | FAPS_PLAY_WALK_ALONG};
+if (faps->castable(npc) == 1 && faps->play_pack_ex("My walk", &npc, 1, &options)) {
+    /* their right hand in the player's left, the player's arm reaching too, till let go */
+    hand = faps->hold_character(0, "r_hand", faps->player(), "l_hand", .4f, 0.f, 1.f, FAPS_HOLD_REACH);
+    faps->add_frame_listener(frame, NULL);
+}
+
+/* frame(): half a metre to the player's left, at most 0.6 m a step; the height is the game's */
+faps->step_character(npc, to, yaw);
+
+/* letting go */
+faps->release_hold(hand, .3f);
+faps->stop();
+```
+
+`castable` never says yes to a child, and says -1 until F.A.P.S has drawn and measured someone: ask again a moment later.
+A step is refused (0) for someone the game didn't draw just now, so a partner flickering out of sight simply waits a
+frame. My Hold Hands example mod is the whole thing, with a prompt on the game's interaction wheel.
 
 ## Recipes
 
