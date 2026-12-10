@@ -18,7 +18,9 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 #include <unordered_map>
+#include <vector>
 
 // The layouts here follow Kliffhanger (game_actors.cpp and ai_hold.cpp, by TAS-69).
 namespace faps {
@@ -32,11 +34,143 @@ struct ActorList {
 };
 constexpr std::size_t maxActors = 8192;
 
+// The classes the game's objects are checked against. A build with their RTTI names gives them up front (addresses.cpp).
+// Game build 6b196c20 dropped RTTI from exactly these, so there each one is learned from the live game the first time its
+// place in the structures shows it, with every back-pointer on the way checked, and is logged once.
+struct Types {
+    std::atomic<std::uintptr_t> manager{0}, container{0}, player{0}, actor{0}, control{0}, owner{0}, tableGlobal{0};
+    std::atomic<ULONGLONG> actorTried{0};
+    std::atomic<bool> tableSearching{false};
+};
+Types types;
+
+// A vtable of the game's own: an address inside its image.
+bool inImage(const Addresses* a, std::uintptr_t type) { return a->size && type >= a->base + 0x1000 && type < a->base + a->size; }
+
+std::uintptr_t known(const Addresses* a, std::uintptr_t rva, const std::atomic<std::uintptr_t>& learned) {
+    return rva ? a->base + rva : learned.load(std::memory_order_acquire);
+}
+
+void learn(const Addresses* a, std::atomic<std::uintptr_t>& slot, std::uintptr_t type, const char* what) {
+    std::uintptr_t none = 0;
+    if (slot.compare_exchange_strong(none, type))
+        LOG("Learned the %s's class from the live game: game+%llx.", what, static_cast<unsigned long long>(type - a->base));
+}
+
+// The actor manager and its container, from the manager's global: two different classes of the game's own, and the
+// container's actor list whole.
+void learnManager(const Addresses* a) {
+    if ((a->manager || types.manager.load()) && (a->container || types.container.load())) return;
+    const auto manager = pointer(a->base + a->managerGlobal);
+    const auto container = manager ? pointer(manager + 8) : 0;
+    const auto managerType = manager ? pointer(manager) : 0, containerType = container ? pointer(container) : 0;
+    ActorList list;
+    if (!inImage(a, managerType) || !inImage(a, containerType) || managerType == containerType || !read(container + 0x58, list) ||
+        !list.entries || list.size > list.capacity || list.capacity > maxActors * 4)
+        return;
+    if (!a->manager) learn(a, types.manager, managerType, "actor manager");
+    if (!a->container) learn(a, types.container, containerType, "actor container");
+}
+
+// The player's class and the character control's: the manager's listed player, and the control its components hold,
+// which points back at it.
+void learnPlayer(const Addresses* a) {
+    if ((a->player || types.player.load()) && (a->control || types.control.load())) return;
+    learnManager(a);
+    const auto managerType = known(a, a->manager, types.manager);
+    const auto manager = pointer(a->base + a->managerGlobal);
+    if (!managerType || !manager || pointer(manager) != managerType) return;
+    const auto listed = pointer(manager + 0x50);
+    const auto components = listed ? pointer(listed + 0x68) : 0;
+    const auto control = components ? pointer(components + 0x40) : 0;
+    const auto playerType = listed ? pointer(listed) : 0, controlType = control ? pointer(control) : 0;
+    if (!inImage(a, playerType) || !inImage(a, controlType) || playerType == controlType || pointer(control + 8) != listed) return;
+    if (!a->player) learn(a, types.player, playerType, "player");
+    if (!a->control) learn(a, types.control, controlType, "character control");
+}
+
+std::size_t copyActors(std::vector<std::uintptr_t>& out);
+
+// Everyone else's class: among the listed actors whose character control points back at them, the most common class
+// that is not the player's, once eight agree. Looked at no more than once a second until then.
+void learnActor(const Addresses* a) {
+    if (a->actor || types.actor.load()) return;
+    const auto now = GetTickCount64();
+    if (now - types.actorTried.load() < 1000) return;
+    types.actorTried.store(now);
+    learnPlayer(a);
+    const auto playerType = known(a, a->player, types.player), controlType = known(a, a->control, types.control);
+    std::vector<std::uintptr_t> actors;
+    if (!playerType || !controlType || !copyActors(actors)) return;
+    std::unordered_map<std::uintptr_t, int> counts;
+    for (const auto actor : actors) {
+        const auto type = pointer(actor);
+        const auto components = pointer(actor + 0x68);
+        const auto control = components ? pointer(components + 0x40) : 0;
+        if (type != playerType && inImage(a, type) && control && pointer(control) == controlType && pointer(control + 8) == actor) ++counts[type];
+    }
+    const auto most = std::max_element(counts.begin(), counts.end(), [](const auto& x, const auto& y) { return x.second < y.second; });
+    if (most != counts.end() && most->second >= 8) learn(a, types.actor, most->first, "character");
+}
+
+// The character table's global, found in the game's own data by the table it points at: rows of 0x30 bytes at +0x18
+// and their count at +0x20, the first row Kliff's, its record holding its key and index 0.
+std::uintptr_t findTableGlobal(const Addresses* a) {
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(a->base);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(a->base + dos->e_lfanew);
+    const auto* section = IMAGE_FIRST_SECTION(nt);
+    for (unsigned s = 0; s < nt->FileHeader.NumberOfSections; ++s, ++section) {
+        const auto flags = section->Characteristics;
+        if (!(flags & IMAGE_SCN_MEM_WRITE) || (flags & IMAGE_SCN_MEM_EXECUTE)) continue;
+        const auto start = a->base + section->VirtualAddress;
+        for (std::uintptr_t at = start; at + 8 <= start + section->Misc.VirtualSize; at += 8) {
+            const auto table = pointer(at);
+            if (table < 0x10000 || table >= 0x800000000000ull || (table & 7) || (table >= a->base && table < a->base + a->size)) continue;
+            std::uint32_t count = 0, length = 0, key = 0, recordKey = 0, recordIndex = 1;
+            if (!read(table + 0x20, count) || count < 500 || count > 200000) continue;
+            const auto rows = pointer(table + 0x18);
+            const auto label = rows ? pointer(rows + 8) : 0;
+            const auto chars = label ? pointer(label) : 0;
+            char name[6]{};
+            if (!chars || !read(label + 8, length) || length != 5 || !mem::copy(name, chars, 5) || std::strcmp(name, "Kliff") != 0) continue;
+            const auto record = pointer(rows + 0x20);
+            if (record && read(rows, key) && read(record, recordKey) && read(record + 4, recordIndex) && key && recordKey == key && recordIndex == 0)
+                return at;
+        }
+    }
+    return 0;
+}
+
+// The character table: through the global the build's code reads it from, or, where that code is not found, the global
+// found by findTableGlobal on a thread of its own, every two seconds until the game has loaded its tables (ten minutes
+// at most). 0 until then, so a name is unknown for those seconds rather than wrong.
+std::uintptr_t characterTable(const Addresses* a) {
+    if (a->characterTable) return pointer(a->base + a->characterTable);
+    if (const auto global = types.tableGlobal.load(std::memory_order_acquire)) return pointer(global);
+    bool idle = false;
+    if (a->size && types.tableSearching.compare_exchange_strong(idle, true))
+        std::thread([a] {
+            for (int tries = 0; tries < 300; ++tries) {
+                if (const auto global = findTableGlobal(a)) {
+                    types.tableGlobal.store(global, std::memory_order_release);
+                    LOG("Found the character table in the game's data: game+%llx.", static_cast<unsigned long long>(global - a->base));
+                    return;
+                }
+                Sleep(2000);
+            }
+            LOG_ERR("The character table was not found in the game's data: characters' names stay unknown.");
+        }).detach();
+    return 0;
+}
+
 std::uintptr_t controlOf(std::uintptr_t actor) {
     const auto* a = addresses();
-    const auto components = a ? pointer(actor + 0x68) : 0;
+    if (!a) return 0;
+    if (!a->control && !types.control.load()) learnPlayer(a);
+    const auto type = known(a, a->control, types.control);
+    const auto components = type ? pointer(actor + 0x68) : 0;
     const auto control = components ? pointer(components + 0x40) : 0;
-    return control && pointer(control) == a->base + a->control && pointer(control + 8) == actor ? control : 0;
+    return control && pointer(control) == type && pointer(control + 8) == actor ? control : 0;
 }
 
 // The loaded actors, copied while the list stays put.
@@ -44,10 +178,12 @@ std::size_t copyActors(std::vector<std::uintptr_t>& out) {
     out.clear();
     const auto* a = addresses();
     if (!a) return 0;
+    learnManager(a);
     const auto manager = pointer(a->base + a->managerGlobal);
-    if (!manager || pointer(manager) != a->base + a->manager) return 0;
+    const auto managerType = known(a, a->manager, types.manager), containerType = known(a, a->container, types.container);
+    if (!manager || !managerType || pointer(manager) != managerType) return 0;
     const auto container = pointer(manager + 8);
-    if (!container || pointer(container) != a->base + a->container) return 0;
+    if (!container || !containerType || pointer(container) != containerType) return 0;
     ActorList first, last;
     if (!read(container + 0x58, first) || !first.entries || !first.size || first.size > first.capacity || first.size > maxActors) return 0;
     out.resize(first.size);
@@ -66,7 +202,7 @@ bool readIdentity(std::uintptr_t actor, std::uint32_t& key, std::string& name) {
     const auto character = components ? pointer(components + 0x20) : 0;
     std::uint16_t index = 0xffff;
     if (!a || !character || !read(character + 0x30, index) || index == 0xffff) return false;
-    const auto table = pointer(a->base + a->characterTable);
+    const auto table = characterTable(a);
     std::uint32_t count = 0, rowKey = 0, recordIndex = 0, length = 0;
     if (!table || !read(table + 0x20, count) || index >= count) return false;
     const auto rows = pointer(table + 0x18);
@@ -336,10 +472,13 @@ void notePlayer(std::uintptr_t played, std::uint32_t key, bool marked) {
 // it fall back on where they stand: the listed player if he stands somewhere, else a playable character who does.
 std::uintptr_t playerActor() {
     const auto* a = addresses();
-    const auto manager = a ? pointer(a->base + a->managerGlobal) : 0;
-    if (!manager || pointer(manager) != a->base + a->manager) return 0;
+    if (!a) return 0;
+    learnPlayer(a);
+    const auto manager = pointer(a->base + a->managerGlobal);
+    const auto managerType = known(a, a->manager, types.manager), playerType = known(a, a->player, types.player);
+    if (!manager || !managerType || pointer(manager) != managerType) return 0;
     const auto listed = pointer(manager + 0x50);
-    if (!listed || pointer(listed) != a->base + a->player || !controlOf(listed)) return 0;
+    if (!listed || !playerType || pointer(listed) != playerType || !controlOf(listed)) return 0;
     if (playedMarks(listed) == 2) {
         if (lastLogged.load() != listed) notePlayer(listed, 1, true);
         return listed;
@@ -358,7 +497,7 @@ std::uintptr_t playerActor() {
     for (const auto actor : actors) {
         std::uint32_t key = 0;
         std::string name;
-        if (pointer(actor) != a->base + a->player || !controlOf(actor) || !readIdentity(actor, key, name) || !playable(key)) continue;
+        if (pointer(actor) != playerType || !controlOf(actor) || !readIdentity(actor, key, name) || !playable(key)) continue;
         const int marks = playedMarks(actor);
         if (marks > most || (marks && marks == most && actor == listed)) {
             marked = actor;
@@ -384,7 +523,10 @@ std::uintptr_t playerActor() {
 bool actorAlive(std::uintptr_t actor) {
     const auto* a = addresses();
     const auto type = a && actor ? pointer(actor) : 0;
-    return type && (type == a->base + a->player || type == a->base + a->actor) && controlOf(actor);
+    if (!type) return false;
+    learnActor(a);
+    const auto playerType = known(a, a->player, types.player), actorType = known(a, a->actor, types.actor);
+    return ((playerType && type == playerType) || (actorType && type == actorType)) && controlOf(actor);
 }
 
 bool readPlacement(std::uintptr_t actor, Placement& placement) {
@@ -692,7 +834,8 @@ bool childId(const std::string& id) { return child(id); }
 std::uintptr_t drawnAs(std::uintptr_t actor) {
     const auto* a = addresses();
     const auto manager = a ? pointer(a->base + a->managerGlobal) : 0;
-    if (!actor || !manager || pointer(manager) != a->base + a->manager || pointer(manager + 0x50) != actor) return actor;
+    const auto managerType = a ? known(a, a->manager, types.manager) : 0;
+    if (!actor || !manager || !managerType || pointer(manager) != managerType || pointer(manager + 0x50) != actor) return actor;
     // Standing somewhere, the listed player is in the world as himself (an NPC while another is played): his body is his.
     Placement place;
     if (readPlacement(actor, place)) return actor;
@@ -712,9 +855,15 @@ std::uintptr_t actorOfModel(std::uintptr_t model) {
     const auto data = scene ? pointer(scene + 0x180) : 0;
     if (!data || pointer(data + 0x10) != scene) return 0;
     const auto owner = pointer(data + 0xb0);
-    if (!owner || pointer(owner) != a->base + a->owner || pointer(owner + 0x10) != data) return 0;
+    if (!owner || pointer(owner + 0x10) != data) return 0;
+    // Without RTTI for the scene owner its class is learned here: the first one whose actor is alive, after every
+    // back-pointer from the model on held.
+    const auto ownerType = known(a, a->owner, types.owner);
+    if (ownerType ? pointer(owner) != ownerType : !inImage(a, pointer(owner))) return 0;
     const auto actor = pointer(pointer(owner + 0x28) + 8);
-    return actor && actorAlive(actor) ? actor : 0;
+    if (!actor || !actorAlive(actor)) return 0;
+    if (!ownerType) learn(a, types.owner, pointer(owner), "scene owner");
+    return actor;
 }
 
 std::uintptr_t transformSyncOf(std::uintptr_t actor) {

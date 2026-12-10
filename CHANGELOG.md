@@ -3,6 +3,26 @@
 Release numbers only move when a release is published (1.0.0, 1.0.1 ... 1.0.9, 1.1.0). Local test builds carry their own
 dev number and say "dev" in `FAPS.log`, so the two never get mixed up.
 
+## 1.0.5 - The game moved the furniture (2026-12-10)
+
+### Crimson Desert's 2026-12-10 update (game build 6b196c20)
+- Tested in game on the update (Steam) beside Hex Appeal 1.2.1, Instant Surgery Remake 1.0.3 and Two Reasons Remake:
+  names, the free camera with the HUD out of the shot, a scene on Damiane with her sword carried, and one on an NPC.
+- The update left F.A.P.S standing down ("This game build (6b196c20) is not supported", nothing in the game changed): it
+  dropped the class names F.A.P.S found the actor manager, the actor list, the player, everyone else, the character
+  control, the scene owner and the camera manager by, and moved the code the character table was found through. F.A.P.S
+  now learns each of these from the live game the first time it shows, checking every back-pointer on the way, and says
+  so in `FAPS.log` ("Learned the player's class from the live game ..."). The character table is found in the game's
+  data by what it holds; the camera manager is the one whose scene node sits where the camera is. A build that still
+  has the names is read as before.
+- Scenes played but nobody moved: the update moved where a model keeps its palette index and its draw stream, and made
+  one of the game's mesh records bigger, so every model read as having no parts. F.A.P.S now reads those four values
+  out of the game's own upload code, so a later update that moves them again is followed by itself.
+- Carried objects' item update was compiled anew by the update and is found again (it is only routed for the developer
+  tools; carried objects themselves never needed it).
+- The Hold Hands example (a community example, not maintained) doesn't find its wheel prompt on this game build. F.A.P.S's
+  side of it, SDK 4, is unchanged.
+
 ## 1.0.4 - Folders, hand in hand, and who changed your packs (2026-12-09)
 
 ### Other mods touching F.A.P.S

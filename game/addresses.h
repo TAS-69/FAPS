@@ -9,16 +9,23 @@ namespace faps {
 
 struct Addresses {
     std::uintptr_t base = 0;
-    std::uint32_t stamp = 0;
+    std::uint32_t stamp = 0, size = 0;  // size: the image's, for telling the game's own vtables from anything else
 
-    // Classes, by their runtime type names.
+    // Classes, by their runtime type names. 0 where the build has no RTTI for one (game build 6b196c20 dropped it from
+    // exactly these): then world.cpp and camera.cpp learn the class from the live game, by structure and back-pointers.
     std::uintptr_t control = 0, manager = 0, container = 0, player = 0, actor = 0, owner = 0;
+    // The character table's global: 0 where its code is not found, and then found in the game's data (world.cpp).
     std::uintptr_t managerGlobal = 0, characterTable = 0;
+    std::string learned;  // what is learned in game instead, for the log
 
     // Call sites this mod routes, and what they call.
     std::uintptr_t frameSites[2]{}, frame = 0;
     std::uintptr_t helperSites[2]{}, helpers = 0;
     std::uintptr_t uploadSite = 0, upload = 0;
+    // Where the upload reads a model's parts from, read out of its own first instructions (game build 6b196c20 moved
+    // the first two and grew the mesh records): the model's palette index, the upload's matrix stream, and the size of a
+    // mesh record and of a part's skinning record. The values here are build 6b0d18e9's, kept where the code differs.
+    std::uint32_t modelPalette = 0x2bc, uploadStream = 0x3e8, meshRecord = 0x80, partRecord = 0x7c;
 
     // Optional: each feature waits without its own.
     std::uintptr_t buildAiEvent = 0, waitStart = 0, waitEnd = 0;

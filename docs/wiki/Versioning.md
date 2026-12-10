@@ -4,7 +4,7 @@ F.A.P.S has two version numbers, kept apart on purpose.
 
 ## Release numbers
 
-The number on Nexus, on GitHub and in `FAPS-1.0.4.zip`. It only goes up **when a release is published**.
+The number on Nexus, on GitHub and in `FAPS-1.0.5.zip`. It only goes up **when a release is published**.
 
 - The first public release is **1.0.0**.
 - Each release adds one to the last digit, and every digit stays below 10: 1.0.0, 1.0.1 ... 1.0.9, then **1.1.0** ...

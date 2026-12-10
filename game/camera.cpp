@@ -163,9 +163,39 @@ bool gameCamera(const void* camera) {
     return type == learnedType.load();
 }
 
+// The camera manager's class: the build's RTTI gives it, or (game build 6b196c20 has none) learnManager does.
+std::atomic<std::uintptr_t> learnedManager{0};
+
 bool isManager(std::uintptr_t object) {
     const auto* a = addresses();
-    return a && object >= 0x10000 && object < 0x800000000000ull && mem::pointer(object) == a->base + a->cameraManager;
+    const auto type = !a ? 0 : a->cameraManager ? a->base + a->cameraManager : learnedManager.load();
+    return type && object >= 0x10000 && object < 0x800000000000ull && mem::pointer(object) == type;
+}
+
+// Without RTTI, the camera manager is the one object under the world root whose scene node holds the game camera's own
+// position (within a metre, as three floats anywhere in the node's first 1 KB): the node the free camera carries along.
+// Two candidates that both hold it, or none, and nothing is learned.
+template<class Roots> void learnManager(const Addresses* a, const Roots& roots) {
+    if (a->cameraManager || learnedManager.load()) return;
+    const auto camera = mem::pointer(a->base + a->cameraCurrent);
+    float at[3]{};
+    if (!camera || !mem::copy(at, camera + 0xc8, sizeof at) || !std::isfinite(at[0] + at[1] + at[2])) return;
+    std::uintptr_t found = 0;
+    for (const auto candidate : roots) {
+        const auto type = candidate >= 0x10000 && candidate < 0x800000000000ull ? mem::pointer(candidate) : 0;
+        const auto node = type >= a->base + 0x1000 && type < a->base + a->size ? mem::pointer(candidate + managerScene) : 0;
+        std::array<float, 0x100> floats{};
+        if (!node || !mem::copy(floats.data(), node, sizeof floats)) continue;
+        bool holds = false;
+        for (std::size_t i = 0; i + 3 <= floats.size() && !holds; ++i)
+            holds = std::abs(floats[i] - at[0]) < 1.f && std::abs(floats[i + 1] - at[1]) < 1.f && std::abs(floats[i + 2] - at[2]) < 1.f;
+        if (!holds) continue;
+        if (found && found != type) return;
+        found = type;
+    }
+    std::uintptr_t none = 0;
+    if (found && learnedManager.compare_exchange_strong(none, found))
+        LOG("Camera: learned the camera manager's class from the live game: game+%llx.", static_cast<unsigned long long>(found - a->base));
 }
 
 // With the lock held: the camera manager under the world root, and its scene node.
@@ -179,6 +209,7 @@ void findScene() {
         const auto root = mem::pointer(a->base + a->worldRoot);
         std::array<std::uintptr_t, 0x800 / sizeof(void*)> roots{};
         if (!root || !mem::copy(roots.data(), root, sizeof roots)) return;
+        learnManager(a, roots);
         for (const auto candidate : roots)
             if (isManager(candidate)) {
                 scene.manager = candidate;
@@ -310,7 +341,7 @@ void* __fastcall updatePose(void* object, const float* rotation, const float* po
 
 bool install() {
     const auto* a = addresses();
-    if (!a || !a->cameraPose || !a->cameraScene || !a->cameraCurrent || !a->worldRoot || !a->cameraManager) {
+    if (!a || !a->cameraPose || !a->cameraScene || !a->cameraCurrent || !a->worldRoot) {
         unavailable = "this game version's camera was not found";
         route.store(Route::unavailable);
         return false;

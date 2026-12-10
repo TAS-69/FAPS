@@ -9,7 +9,7 @@
 
 | | |
 | --- | --- |
-| **Crimson Desert** | Built and tested on **2.06.01 (Steam)**. See [Other game versions](#other-game-versions) below. |
+| **Crimson Desert** | Built and tested on **2.06.01 (Steam)**; 1.0.5 on **the 10 December 2026 update (Steam)**. See [Other game versions](#other-game-versions) below. |
 | **[Definitive Mod Manager (DMM)](https://www.nexusmods.com/crimsondesert/mods/633)** | By AerowynX. F.A.P.S is an ASI mod and uses DMM's ASI loader. |
 | **Something to play** | An animation file (FBX, GLB, glTF or MMD's VMD) or a `.fapspack` from a pack author. |
 
@@ -18,7 +18,7 @@ Every other mod mentioned in this wiki is optional; see [Other mods](Other-Mods)
 ## Installing
 
 1. Close Crimson Desert completely.
-2. Open DMM and go to **Mods**. Choose **Import** and pick `FAPS-1.0.4.zip` (you do not need to unzip it).
+2. Open DMM and go to **Mods**. Choose **Import** and pick `FAPS-1.0.5.zip` (you do not need to unzip it).
 3. Go to **ASI Mods** and make sure **FAPS** is switched on.
 4. Start the game from DMM.
 5. Once you are in the world, press **numpad Enter**. The F.A.P.S window opens.

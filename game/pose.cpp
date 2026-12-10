@@ -667,12 +667,17 @@ std::uintptr_t descriptor(std::uintptr_t record, unsigned stride) {
 }
 
 unsigned readParts(std::uintptr_t upload, std::uintptr_t model, std::array<PartRoute, maxParts>& out) {
-    const auto parts = pointer(model + 0x190), stream = pointer(upload + 0x3e8);
+    // The palette index's place, the stream's and both records' sizes are the upload's own (addresses.cpp); without the
+    // game's addresses (the offline tests' pretend game) build 6b0d18e9's.
+    static const Addresses firstBuild{};
+    const auto* a = addresses();
+    if (!a) a = &firstBuild;
+    const auto parts = pointer(model + 0x190), stream = pointer(upload + a->uploadStream);
     std::uint32_t count = 0, stride = 0, flags = 0, meshOffset = 0;
     std::uint8_t palette = 0;
     if (!parts || !stream || !read(model + 0x198, count) || !count || count > maxParts || !read(stream + 0x10, stride) ||
-        stride != sizeof(Matrix) || !read(model + 0x2bc, palette) || palette > 22) return 0;
-    const auto mesh = descriptor(pointer(pointer(pointer(model + 0x40) + 0x30)), 0x80);
+        stride != sizeof(Matrix) || !read(model + a->modelPalette, palette) || palette > 22) return 0;
+    const auto mesh = descriptor(pointer(pointer(pointer(model + 0x40) + 0x30)), a->meshRecord);
     if (!mesh || !read(mesh + 0x10, flags) || !read(mesh + 0x38, meshOffset) || meshOffset > 0x1000000) return 0;
     const auto buffer = pointer(pointer(stream + 0x28) + ((flags >> 20) & 15) * sizeof(void*));
     const auto destination = buffer ? pointer(buffer + 0x38) : 0;
@@ -682,7 +687,7 @@ unsigned readParts(std::uintptr_t upload, std::uintptr_t model, std::array<PartR
         const auto part = pointer(parts + i * sizeof(void*));
         const auto reference = part ? pointer(part + 0xa8) : 0;
         const auto skeleton = skeletonOf(reference);
-        const auto info = descriptor(pointer(pointer(pointer(part + 0xb8) + 0xc0)), 0x7c);
+        const auto info = descriptor(pointer(pointer(pointer(part + 0xb8) + 0xc0)), a->partRecord);
         std::uint32_t offset = 0;
         if (!skeleton || !info || !read(info + 0x20 + palette * 4u, offset) || offset > 0x1000000 - meshOffset) continue;
         out[found++] = {part, reference, skeleton, destination + std::size_t(meshOffset + offset) * sizeof(Matrix), meshOffset + offset};
@@ -737,7 +742,8 @@ void noteLayout(std::uintptr_t model, const std::array<PartRoute, maxParts>& par
 // and is followed anyway, since each upload's parts are read afresh.
 void noteModel(std::uintptr_t actor, std::uintptr_t model, const std::array<PartRoute, maxParts>& parts, unsigned count) {
     std::uint8_t palette = 0;
-    read(model + 0x2bc, palette);
+    const auto* a = addresses();
+    read(model + (a ? a->modelPalette : Addresses{}.modelPalette), palette);
     std::string layout = "palette " + std::to_string(palette) + ":";
     const long long first = count ? static_cast<long long>(parts[0].start) : 0;
     for (unsigned i = 0; i < count; ++i) {

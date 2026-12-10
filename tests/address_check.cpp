@@ -10,6 +10,7 @@ int wmain(int argc, wchar_t** argv) {
     const auto a = faps::resolveAddresses(argv[1]);
     std::printf("build %08x: %s %s%s%s\n", a.stamp, a.ready ? "ready" : "NOT READY", a.detail.c_str(),
         a.missing.empty() ? "" : "; optional missing: ", a.missing.c_str());
+    if (!a.learned.empty()) std::printf("  learned in game instead (no RTTI or code on this build): %s\n", a.learned.c_str());
     const auto show = [](const char* name, unsigned long long value) { std::printf("  %-16s %llx\n", name, value); };
     show("control", a.control);
     show("manager", a.manager);

@@ -39,6 +39,13 @@ The full guide, with simple and advanced pages for every feature and the SDK, is
 
 ![For mod authors](docs/showcase/11-sdk.jpg)
 
+### New in 1.0.5
+
+- **Crimson Desert's 10 December 2026 update** - the update hid the names F.A.P.S finds characters and the camera by, and
+  moved where a body keeps what F.A.P.S poses it with. F.A.P.S now learns both from the running game, so it works on the
+  update (tested beside Hex Appeal 1.2.1, Instant Surgery Remake 1.0.3 and Two Reasons Remake 1.0.3) and should ride out
+  the next shuffle by itself. My Hold Hands example (not maintained) doesn't find its wheel prompt on this build.
+
 ### New in 1.0.4
 
 - **Tabs and folders in Play** - your packs by kind in tabs, and folders of your own (folders in folders too) to sort them
@@ -114,7 +121,7 @@ should work the same way, although they have not been tested with F.A.P.S yet.
 ## Install
 
 1. Close Crimson Desert.
-2. In DMM, **Mods > Import** the `FAPS-1.0.4.zip` file.
+2. In DMM, **Mods > Import** the `FAPS-1.0.5.zip` file.
 3. Under **ASI Mods**, make sure **FAPS** is switched on.
 4. Start the game and press **numpad Enter**.
 
@@ -144,7 +151,7 @@ same `[Keys]` section in `bin64\FAPS\Settings.ini` instead. See
 ## Is it safe for my game?
 
 F.A.P.S finds every game address it uses by signature when the game starts, and checks them before touching anything. It
-was built and tested on **Crimson Desert 2.06.01 (Steam)**. On another build, if anything is missing, F.A.P.S changes
+was built and tested on **Crimson Desert 2.06.01 (Steam)**, and 1.0.5 on **the 10 December 2026 update (Steam)**. On another build, if anything is missing, F.A.P.S changes
 nothing in the game and the panel tells you; `bin64\FAPS.log` has the details. Although not every animation, rig and
 mod combination has been tested, the
 [stress test notes](docs/stress-test-0.6.0/NOTES.md) list what has been, with screenshots.

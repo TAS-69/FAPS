@@ -311,14 +311,24 @@ Addresses resolve(const Image& image) {
         slot = value;
         if (!value) lost += (lost.empty() ? "" : ", ") + std::string(name);
     };
-    need("character control", a.control, find.rtti(".?AVClientCharacterControlActorComponent@pa@@"));
-    need("actor manager class", a.manager, find.rtti(".?AVClientActorManager@pa@@"));
-    need("actor container", a.container, find.rtti(".?AVClientActorContainer@pa@@"));
-    need("player class", a.player, find.rtti(".?AVClientChildOnlyInGameActor@pa@@"));
-    need("character class", a.actor, find.rtti(".?AVClientNormalInGameActor@pa@@"));
-    need("scene owner", a.owner, find.rtti(".?AVSceneObjectActorInfoContainer@pa@@"));
+    // The classes F.A.P.S checks the game's objects against, by their RTTI names. Game build 6b196c20 dropped RTTI from
+    // exactly these, so one not found here is learned from the live game instead (world.cpp, camera.cpp): by its place
+    // in the structures and the back-pointers round it, the first time it is seen.
+    a.size = image.size;
+    const auto learnable = [&](const char* name, std::uintptr_t& slot, std::uintptr_t value) {
+        slot = value;
+        if (!value) a.learned += (a.learned.empty() ? "" : ", ") + std::string(name);
+    };
+    learnable("character control", a.control, find.rtti(".?AVClientCharacterControlActorComponent@pa@@"));
+    learnable("actor manager class", a.manager, find.rtti(".?AVClientActorManager@pa@@"));
+    learnable("actor container", a.container, find.rtti(".?AVClientActorContainer@pa@@"));
+    learnable("player class", a.player, find.rtti(".?AVClientChildOnlyInGameActor@pa@@"));
+    learnable("character class", a.actor, find.rtti(".?AVClientNormalInGameActor@pa@@"));
+    learnable("scene owner", a.owner, find.rtti(".?AVSceneObjectActorInfoContainer@pa@@"));
     need("actor manager", a.managerGlobal, find.reference("48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B D8 48 8B 4D 97 48 8B 41 10", 3, 7));
-    need("character table", a.characterTable, find.reference(
+    // On 6b196c20 the code that reads the character table is not found either: the table is then found in the game's
+    // data by what it holds, once the game has loaded it (world.cpp).
+    learnable("character table", a.characterTable, find.reference(
         "BE FF FF FF FF 45 8B 4E 04 4C 8B 15 ?? ?? ?? ?? 41 83 7A 4C 00 74 4A 41 8B 4A 48 85 C9 74 42 33 D2", 12, 16));
 
     if (const auto match = find.one("C5 FA 10 49 6C 48 8B 4E 18 E8 ?? ?? ?? ?? 48 8B 4E 38")) a.frameSites[0] = match + 9;
@@ -334,6 +344,21 @@ Addresses resolve(const Image& image) {
     const auto upload = find.one("48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 8B 9A 90 01 00 00");
     if (const auto match = find.one("80 78 15 00 75 0B 48 8B CF C5 F8 77 E8 ?? ?? ?? ?? 48 83 C3 08 48 3B DE 75 D1")) a.uploadSite = match + 12;
     need("pose upload", a.upload, upload && find.call(static_cast<std::uint32_t>(a.uploadSite)) == upload ? upload : 0);
+    // What the upload reads a model's parts with, out of its own first instructions where they are as on 6b196c20:
+    // movsx esi,byte [rdx+palette]; mov r10,[r13+stream]; imul edx,[r8+30h],meshRecord; imul ecx,[r9+30h],partRecord.
+    // Where an instruction is not there as such, build 6b0d18e9's value stays (addresses.h).
+    if (a.upload) {
+        const auto start = static_cast<std::uint32_t>(a.upload);
+        const auto value = [&](const char* text, std::uint32_t skip, std::uint32_t size, std::uint32_t& slot) {
+            const auto at = find.inside(text, start, 0x100);
+            std::uint32_t read = 0;
+            if (at && copyRaw(&read, image.base + at + skip, size) && read && read < 0x1000) slot = read;
+        };
+        value("0F BE B2 ?? ?? ?? ??", 3, 4, a.modelPalette);
+        value("4D 8B 95 ?? ?? ?? ??", 3, 4, a.uploadStream);
+        value("41 69 50 30 ?? ?? ?? ??", 4, 4, a.meshRecord);
+        value("41 6B 49 30 ??", 4, 1, a.partRecord);
+    }
 
     // Everything below is optional.
     std::string optional;
@@ -369,8 +394,11 @@ Addresses resolve(const Image& image) {
     a.cameraScene = find.one("48 8B C4 48 89 58 08 48 89 68 10 48 89 70 18 57 48 81 EC E0 00 00 00 C5 F8 29 70 E8 C5 F8 29 78 D8 C5 78 29 40 C8 41 0F");
     a.cameraCurrent = find.reference("48 8B 05 ?? ?? ?? ?? C5 FB 10 B0 C8 00 00 00", 3, 7);
     a.worldRoot = find.reference("48 8B 0D ?? ?? ?? ?? 48 8B 49 10 E8 ?? ?? ?? ?? 90 40 38 74 24 38 0F 84", 3, 7);
+    // The camera manager's class: learned in game where the build has no RTTI for it (camera.cpp).
     a.cameraManager = find.rtti(".?AVCameraManager@pa@@");
-    if (!want("free camera", {a.cameraPose, a.cameraScene, a.cameraCurrent, a.worldRoot, a.cameraManager}))
+    if (!a.cameraManager && a.cameraPose && a.cameraScene && a.cameraCurrent && a.worldRoot)
+        a.learned += (a.learned.empty() ? "" : ", ") + std::string("camera manager");
+    if (!want("free camera", {a.cameraPose, a.cameraScene, a.cameraCurrent, a.worldRoot}))
         a.cameraPose = a.cameraScene = a.cameraCurrent = a.worldRoot = a.cameraManager = 0;
     // Its prologue, its ten saved vector registers and its first three moves: the update keeps the component in r14
     // and the incoming transform in rsi.
@@ -378,6 +406,14 @@ Addresses resolve(const Image& image) {
                                "C5 F8 29 70 B8 C5 F8 29 78 A8 C5 78 29 40 98 C5 78 29 48 88 C5 78 29 90 78 FF FF FF C5 78 29 98 68 FF FF FF "
                                "C5 78 29 A0 58 FF FF FF C5 78 29 A8 48 FF FF FF C5 78 29 B0 38 FF FF FF C5 78 29 B8 28 FF FF FF "
                                "49 8B F0 4C 8B F1 32 DB 48 8B 41 08");
+    // Game build 6b196c20 compiled it anew: rbx pushed as well, a bigger frame, the transform kept in rbx and the flag in
+    // dil, the component still in r14. The same function: the transform sync's vtable[0x1d8], taking the same arguments
+    // and keeping the same copy at sync + 0x658.
+    if (!a.itemTransform)
+        a.itemTransform = find.one("48 8B C4 4C 89 40 18 48 89 50 10 55 53 56 57 41 54 41 55 41 56 41 57 48 8D A8 ?? ?? FF FF 48 81 EC ?? ?? 00 00 "
+                                   "C5 F8 29 70 A8 C5 F8 29 78 98 C5 78 29 40 88 C5 78 29 88 78 FF FF FF C5 78 29 90 68 FF FF FF "
+                                   "C5 78 29 98 58 FF FF FF C5 78 29 A0 48 FF FF FF C5 78 29 A8 38 FF FF FF C5 78 29 B0 28 FF FF FF "
+                                   "C5 78 29 B8 18 FF FF FF 49 8B D8 4C 8B F1 40 32 FF 48 8B 41 08");
     a.nodeWorld = find.one("4C 8B DC 55 41 56 41 57 48 81 EC 90 00 00 00 48 8B 81 80 00 00 00 4C 8B F2 48 8B E9 48 85 C0 74 74 48 8B 40 08 "
                            "48 85 C0 74 6B 80 78 15 00 75 65");
     a.nodeWorldCache = find.one("4C 8B DC 49 89 73 10 49 89 7B 18 55 49 8D 6B A1 48 81 EC 90 00 00 00 83 B9 44 02 00 00 00 41 0F B6 F0 48 8B FA");
@@ -490,6 +526,9 @@ DWORD WINAPI worker(LPVOID) {
     }
     LOG("Game build %08x: all addresses found in %.1f s%s%s.", found.stamp, (GetTickCount64() - started) / 1000.,
         found.missing.empty() ? "" : "; unavailable: ", found.missing.c_str());
+    if (!found.learned.empty())
+        LOG("This build has no RTTI or code to find these by, so each is learned from the live game when it first shows: %s.",
+            found.learned.c_str());
     status({});
     published.store(&found, std::memory_order_release);
     return 0;
