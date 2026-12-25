@@ -191,8 +191,10 @@ prompt on the game's December 2026 updates.
 
 ## Building from source
 
-Run `build.cmd` with Visual Studio 2022's x64 C++ tools and Python 3 installed. It builds `FAPS.asi`, runs the offline
-tests and writes a dev package; `build.cmd release` builds the release package. Details are in
+You need Visual Studio 2026 or 2022 with the x64 C++ tools, and Python 3. Run `.\build.cmd` in the repository's folder:
+it builds `FAPS.asi`, runs the offline tests and writes a dev package; `.\build.cmd release` builds the release package.
+The tests read the installed game, so without it use `.\build.cmd notests`. 1.0.6 was built with Visual Studio 2026
+(MSVC 14.52.37025). Details, and how to check a release against its source, are in
 [Building from source](https://github.com/TAS-69/FAPS/wiki/Building-From-Source).
 
 ## Licence and credits

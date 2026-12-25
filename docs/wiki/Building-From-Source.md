@@ -5,24 +5,48 @@
 ## What you need
 
 - Windows x64
-- Visual Studio 2022 with the **Desktop development with C++** workload (MSVC x64 tools, the Windows SDK, `ml64`)
-- Python 3 with Pillow (Pillow only for the showcase cards)
-- For the in-game checks: Crimson Desert and DMM
+- Visual Studio 2026 or 2022 with the **Desktop development with C++** workload (MSVC x64 tools, the Windows SDK, `ml64`).
+  The free Community edition is fine
+- Python 3, as `python` on your PATH. Pillow as well, but only for the showcase cards
+- Crimson Desert in Steam's usual folder (`C:\Program Files (x86)\Steam\steamapps\common\Crimson Desert`), for the
+  tests: several of them read the installed game's files. `notests` builds without it. One of them, `census_tests`,
+  reads the files DMM serves as well, so a mod that gives Kliff another body makes it fail: turn that off first
+- DMM, only for checks in the game
 
 ## Building
 
-From any prompt, in the repository's folder:
+From any prompt, in the repository's folder. PowerShell needs the `.\` in front, and it does no harm elsewhere:
 
 | Command | What it does |
 | --- | --- |
-| `build.cmd` | Builds `build\FAPS.asi` carrying the dev number, runs every offline test, writes `build\FAPS-<dev>-dev.zip` |
-| `build.cmd notests` | The same without the tests, for a quick look |
-| `build.cmd release` | Builds with the release number, runs every test, writes `build\FAPS-<release>.zip`. Refuses `notests` |
-| `build.cmd fast`, `build.cmd release fast` | The same with every test, five at a time instead of one after another, each in a copy of the tree (`tools\suites.py`) |
+| `.\build.cmd` | Builds `build\FAPS.asi` carrying the dev number, runs every offline test, writes `build\FAPS-<dev>-dev.zip` |
+| `.\build.cmd notests` | The same without the tests, for a quick look |
+| `.\build.cmd release` | Builds with the release number, runs every test, writes `build\FAPS-<release>.zip`. Refuses `notests` |
+| `.\build.cmd fast`, `.\build.cmd release fast` | The same with every test, five at a time instead of one after another, each in a copy of the tree (`tools\suites.py`) |
 
-Every build also writes the SDK on its own, `build\FAPS-SDK-<version>.zip`. `build.cmd` finds Visual Studio itself
-(`tools\vs.cmd`). `package.py` checks the number inside the ASI before writing the packages, so a dev ASI can never end
-up in a release ZIP, and that no folder of your own computer is written in it.
+Every build also writes the SDK on its own, `build\FAPS-SDK-<version>.zip`. If a test fails, the build stops there:
+`build\FAPS.asi` is already built by then, but no package is written. `package.py` checks the number inside the ASI
+before writing the packages, so a dev ASI can never end up in a release ZIP, and that no folder of your own computer is
+written in it.
+
+`build.cmd` finds Visual Studio itself (`tools\vs.cmd`) and takes the newest one you have. To use another, start the
+build from that version's own **x64 Native Tools Command Prompt**.
+
+## Checking a release against its source
+
+You can build a published version yourself and compare it with the one you downloaded. It has to be the same compiler,
+though: another version gives different bytes, even when the source is the same.
+
+| Release | Built with |
+| --- | --- |
+| 1.0.6 | Visual Studio 2026 (18.13.1), MSVC 14.52.37025, Windows SDK 10.0.26100.0 |
+
+1. Get that version's source: `git clone --branch v1.0.6 https://github.com/TAS-69/FAPS.git`
+2. In its folder, run `.\build.cmd release`. Without the game the tests fail, but `build\FAPS.asi` is there all the same
+3. Compare it with `FAPS\FAPS.asi` from the release's ZIP: `fc.exe /b build\FAPS.asi <the ZIP's FAPS.asi>`
+
+Only the time it was built should differ. The linker writes it in two places, so that is a few bytes out of 7,870,976:
+4 when I did it with 1.0.6 on the same day, 6 or so on a later one, and never more than 8.
 
 ## The packages
 
