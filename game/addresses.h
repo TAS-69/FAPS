@@ -55,6 +55,16 @@ struct Addresses {
     // The game's HUD pass, renderHud(renderer, pass, first, last), and its one call: routed to hide the HUD while the
     // free camera has the view. Optional.
     std::uintptr_t renderHud = 0, hudSite = 0;
+    // The lens composer, composeLens(camera, first, second, description): fills a camera's description each frame (field
+    // of view, clip planes, depth of field) and ends by storing the game's "overlap character hide" flag in it. Routed
+    // so a close free camera can keep characters drawn (camera.cpp). With it: where that last store puts the flag in
+    // the description, read out of the instruction itself; the function's first bytes as the file on disk has them, up
+    // to and including its sub rsp,frame, which the running code is checked against before anything is hooked; and
+    // every direct call to it, for the log. Optional.
+    static constexpr std::uint32_t lensHeadSize = 34, maxLensSites = 8;
+    std::uintptr_t lensComposer = 0, lensSites[maxLensSites]{};
+    std::uint32_t lensHideFlag = 0, lensSiteCount = 0;
+    unsigned char lensHead[lensHeadSize]{};
 
     bool ready = false;
     std::string detail;   // what stopped it, or a summary

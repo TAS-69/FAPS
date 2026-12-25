@@ -4,7 +4,7 @@ F.A.P.S has two version numbers, kept apart on purpose.
 
 ## Release numbers
 
-The number on Nexus, on GitHub and in `FAPS-1.0.5.zip`. It only goes up **when a release is published**.
+The number on Nexus, on GitHub and in `FAPS-1.0.6.zip`. It only goes up **when a release is published**.
 
 - The first public release is **1.0.0**.
 - Each release adds one to the last digit, and every digit stays below 10: 1.0.0, 1.0.1 ... 1.0.9, then **1.1.0** ...
@@ -20,7 +20,7 @@ can never be mistaken for a release.
 ## SDK versions
 
 The SDK has its own version (`FAPS_VERSION` in `faps.h`), which only changes when the SDK's table grows: SDK 1 came with
-the first test builds, **SDK 2** with F.A.P.S 1.0. A mod built against an older SDK keeps working; see
+the first test builds, **SDK 2** with F.A.P.S 1.0, **SDK 3** with 1.0.2 and **SDK 4** with 1.0.4. A mod built against an older SDK keeps working; see
 [SDK quick start](SDK-Quick-Start#versions).
 
 ## For contributors

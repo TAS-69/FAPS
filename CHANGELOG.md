@@ -3,6 +3,457 @@
 Release numbers only move when a release is published (1.0.0, 1.0.1 ... 1.0.9, 1.1.0). Local test builds carry their own
 dev number and say "dev" in `FAPS.log`, so the two never get mixed up.
 
+## 1.0.6 - Through their eyes (2026-12-25)
+
+The big one: first person, MMD cameras that film the way MMD does, a Studio timeline you can do nearly everything on by
+hand, Skyrim scenes with their sounds, and a Play window that finds things for you. Your packs, folders and settings
+carry straight over, and with the new switches left as they come, your scenes play as they did, MMD cameras and the
+fixes below aside.
+
+### Before you update
+- Tested in game on Crimson Desert 2.07.03 (Steam, game build 6b2386b5), beside Hex Appeal 1.2.2, Instant Surgery Remake
+  1.0.4 and Witching Hour 2.0.04.
+- Changed your keys in `FAPS.ini` (DMM's Config)? The update puts that file back as shipped, so set them once more, in
+  game this time. They stay from then on. Keys in `FAPS\Settings.ini` are kept.
+- What you imported before stays as it was made then. Import a Skyrim scene once more to get its sounds, and a Blender FBX
+  that came in reversed to have it right. Each arrives as a new pack beside the old one.
+- A Skyrim pack made with its sounds needs 1.0.6: 1.0.5 won't open it. Worth a word to whoever you share one with.
+- An MMD dance's camera may look different from 1.0.5: it now films through its own field of view. **Settings > MMD
+  cameras use their own lens** puts that back.
+- The numpad's **.** is F.A.P.S's now, while a scene plays with the free camera: it changes whose eyes you look through.
+- Mods built with an older SDK keep working. It is still SDK 4, with a few more settings to ask for.
+- My Hold Hands example (not maintained) still doesn't find its wheel prompt on the game's December updates.
+
+### First person
+- You can watch a scene through a character's own eyes. While it plays with the free camera, **Num .** steps from the
+  free camera to your own eyes, then each other role's in turn, then back to the free camera. It's a new key,
+  **Camera**, changed with **Controls** in the first window like the others; **View** in the Play window is the same
+  choice by mouse. (With Num Lock off that key is Delete and does nothing here. Num Lock on, or give Camera another
+  key.)
+- The camera sits in the head and rides it as the game draws it, so it is right whatever moves the character: the
+  game's own clips, imported FBX and glTF, MMD dances, Skyrim scenes, you or anyone else cast, simulated skeleton on or
+  off. No per-format corrections, because there is nothing to correct: it is the same head bone either way.
+- **Head tracking** turns, nods and tilts the view exactly as the head does. **Level horizon** keeps the horizon level
+  while the eye still rides the head, and turns round with the character unless you untick **Turn with the head**. The
+  mouse looks round from there; **Recentre**, or a middle click with every window closed, looks straight ahead again.
+- Taking the view, changing whose eyes and changing mode all glide. A scrub, a stage going round or **Next stage** cuts
+  with the scene and keeps your look. The eye never goes under the floor. If the character you are looking through
+  leaves the scene, the view stays put and is yours to fly; cast someone in the role and first person picks up again.
+- **Settings > First person** has the rest, all live while a scene plays: Eye up, forward and side in centimetres
+  (dragged, a millimetre a step), mouse sensitivity, Invert Y, how far you may look left, right, up and down,
+  smoothing, and the floor margin.
+- The eye is put where the head was last drawn, a frame before the picture you see it in. Still or moving gently,
+  that is the same place; in a fast move your own body can sit a centimetre or so ahead of the eye. If the game stops
+  drawing the character you are looking through, the view carries on from the scene's own pose of their head.
+- Your own helmet, hat, mask, hood or glasses step out of the picture while you look through someone's eyes, and are
+  back the moment you leave, after a crash too. They're found by the game's names for them, so an oddly named one may
+  be missed. **Hide your own head too** is a trial for when your own face or hair still gets in the way.
+- **Close characters.** The game hides anyone its camera comes within about 0.8 m of, which is hard luck for an eye
+  inside a head. While F.A.P.S's camera has the view it asks the game not to, so you can film right up to a face. That
+  is **Settings > Keep characters drawn when the camera is close**, on unless you turn it off, and the line under it
+  says how it went, should a game update ever change that. Placed shots and other mods' cameras may come as near as
+  0.3 m to a head now rather than a metre.
+- Leaving first person takes you back to the view you had before it, rather than leaving the camera inside a head.
+- You can look round with the free camera and in first person when the game is streamed (Moonlight, Parsec, remote
+  desktop) or played with a tablet. The mouse was only heard there with a F.A.P.S window open.
+- Windows that fade while a scene plays stay for as long as it takes to read a tip, and the mouse wheel brings them back.
+- The game's HUD steps aside in first person exactly as it does for the free camera.
+- Settings has grown, so it is never taller than the screen now: what doesn't fit scrolls in a part of its own,
+  under the heading.
+- The Camera key does nothing where there is no view of F.A.P.S's to change: no scene, the free camera off, or a game
+  version where the free camera is unavailable (Settings says so, under **Camera:** and under First person).
+- For mods: while the player is in first person the camera's `who` is `FAPS_CAMERA_POV` (5), ahead of a mod's rig, and
+  `FAPS_EVENT_CAMERA` carries 5. The new settings are `Settings.FirstPerson...` and `Settings.KeepCloseCharacters`,
+  listed after every setting that was there before, so nothing an existing mod asks for answers differently.
+
+### MMD cameras film as they do in MMD
+- An MMD camera zooms, tilts and rolls, and sets its field of view shot by shot. The game now films through that same
+  field of view, frame by frame, so a shot looks as it does in MMD. Before, the game's own stayed and the camera moved
+  nearer to make up for it, which put long-lens portraits far too close.
+- The game's own field of view, or the one you set, is back as soon as the MMD camera lets go: when the scene stops, when
+  you take the camera yourself (it eases over), or when a placed shot takes over. None of the game's settings change.
+- A camera made for several dancers lays each shot over the dancer it is of. It used to go by the first one alone, so a
+  portrait of the fifth was framed by where the first stood and how tall they were. In Roly Poly the dancer in the shot is
+  now where MMD's own picture has them, whoever you cast.
+- There is no least distance for a close-up any more: it comes as near as it was made to, and is only kept out of heads.
+  That needs **Keep characters drawn when the camera is close** on and working. Without it the game makes people vanish
+  at 0.8 m, so the camera keeps its metre as before.
+- **Settings > MMD cameras use their own lens** turns it off, for small rooms say: then the game's field of view stays and
+  the camera moves instead, as before. F.A.P.S does that by itself where a game update has moved the lens, and says so.
+- F.A.P.S reads the game's field of view now, so **Game's field of view** is only there for when it can't.
+- For mods: `Settings.MmdCameraLens`, after the correction's three.
+
+### MMD cameras that film too low
+- Some MMD dances film lower on the characters than their authors meant: faces at the top of the frame, or out of it.
+  **Correct MMD camera** is for those: in the Play window under **MMD camera directs the view**, and in Settings. It
+  is off unless you turn it on.
+- **Auto** works the correction out while the scene plays, from the dance and whoever is cast. It takes the floor the
+  dance really stands on, where the camera used to take one floor for every dance. It matches the chest landmark, which
+  sits at the armpits on an MMD body and in the middle of the chest on the game's: left unmatched, that stretched
+  everything between chest and head downwards. A line under it says what it found: "Auto: chest matched, floor +4 cm".
+- **Offset** moves the camera, and what it looks at, straight up or down by up to 60 cm, on top of Auto or without it,
+  while the scene plays. MMD models come in many heights and a camera file doesn't say which one it was made on, so
+  that part no Auto can know. The offset is yours for it.
+- **This pack** keeps the switch, Auto and the offset for one pack alone; **All packs** is what every pack shares.
+  Nothing is written into any pack: your choices live in `Settings.ini` and, for a pack's own, in a new file beside
+  your folders, `bin64\FAPS\Library.json`. That file is never written over unread: if another program has it open,
+  **This pack** is greyed until it can be read, and a write that could not go through is tried again, with "Not saved
+  yet" in the window meanwhile. One caught half written by another program gets a second and a half to be finished.
+- `Folders.json` is kept with the same care. Before, if another program had it open just as F.A.P.S asked for it, your
+  folders looked empty, and the next one you made was written over all of them.
+- If a pack looks worse with Auto (it changes how shots are carried on to the body, so it can), untick Auto for that
+  pack and use the offset alone.
+- For mods: `Settings.MmdCameraCorrect`, `Settings.MmdCameraAuto` and `Settings.MmdCameraOffset`, listed after every
+  setting 1.0.5 has, so those keep their numbers.
+
+### Finding packs, and who may play in them
+- The Play window sorts by name, length, number of people, kind, author, date added, last played or most played, either
+  way round, with your favourites first if you like.
+- Filters combine: tags you want and tags you don't, favourites, number of people, length, and packs that fit whoever is
+  near. What you asked for stands under the search box with how many packs it leaves, and one button clears it. A filter
+  you left on whose last pack is gone is left out instead of emptying the list.
+- Give packs favourites and tags of your own, one pack or many at once, and hide an author's tags you don't want to see.
+  It all stays in `Library.json`; no pack is changed.
+- A pack can keep a part for someone: the player, a man, a woman, a build, or characters by name, and its author can lock
+  that. On a pack that isn't locked you can set your own rule, for you alone, and go back to the author's. On a pack you
+  say is yours, your rules go into the pack.
+- The list of people says why someone may not take a part, and an open part says why it is open.
+- Keep a cast by name and put everyone back with a click another day. If someone isn't near, their part waits for them,
+  and for nobody else of the same name.
+- Two people near with the same name are told apart: the second has a number behind it, in the list and in a part's box.
+- Everybody near can be chosen at once, wherever they stand and whether or not you have looked at them: F.A.P.S knows the
+  game's own people by who they are, those of later updates too. Only a character another mod makes up has to have been in
+  view once, and F.A.P.S looks at those in passing, before you ever open the list.
+- Everyone of whatever build can be cast: dwarves (Grimtok too), and a witch or a companion you've made smaller with
+  another mod's sliders, by you and by other mods.
+- Someone who leaves in the middle of a scene leaves their part open. It no longer goes to whoever the game puts in their
+  place, for whom nobody asked.
+- People no longer drop out of the list for a moment while they walk about, and a name keeps its place while the list is
+  open, so the one you're about to click is the one you get.
+- Somebody who hasn't moved since the game loaded them is in the list too. A shopkeeper standing in her hut as you
+  arrived by fast travel used to be missing from it until she took a step.
+- **Fill in** gives every part nobody has yet to the nearest person who may take it, up to 75 m away. By itself F.A.P.S
+  still only takes people within 12 m, so nobody across the square is roped in without your say.
+- A partner who is busy sitting on a cart or asleep at a table no longer keeps everyone waiting while the game gets them
+  up (seven seconds, for one of them). The scene starts after about a second, with them in it.
+- In a group dance everyone starts on one spot and dances metres away from it, and the game draws people by where it
+  thinks they stand, so dancers could vanish when that spot was out of the picture. Everyone but the first now stands in
+  the middle of where their part takes them. What you see of the dance is the same, only with all of the dancers in it.
+  Someone whose part starts later still waits where it starts, and nobody slides into place as the scene begins.
+- Somebody who leaves while the list is open reads "gone" for a few seconds before they go from it, rather than
+  vanishing from under your pointer. If the game brings them back meanwhile, they get their old place.
+- Townspeople who wander off in the middle of a scene are held again, and brought back to their mark if they got away.
+- Somebody the game can't bring to the scene at all (a guard on his post across town, say) no longer holds everyone up for
+  twelve seconds. After five the scene starts without waiting.
+- A name too long for its box is shown whole when you point at it.
+- Mounts, machines, ships and other things that aren't people no longer turn up in the list. A riding bear is a bear.
+- Harpies can be cast like anyone else, and a part can be kept for one (**a harpy's build**). So it is for any race a
+  later update brings with a body of its own: it turns up in the list of builds by itself.
+- A library of a thousand packs no longer slows the window down: only the rows in sight are drawn.
+- With no filter, rule or tag of your own, the list and your folders are exactly as they were, and so is who is cast among
+  people you have had in view.
+- A pack you import is shown even where your filters would hide it: they are cleared then, as the search already was.
+- Enter now accepts the name of a new folder; it needed the button before.
+- If `Library.json` or `Folders.json` is found damaged, F.A.P.S's windows say so, and where the old file went, until you
+  press **Got it**. Before, a damaged `Folders.json` just looked like no folders at all.
+- A part with a long name no longer runs on behind the drop-down beside it. Rest the pointer on it for all of it.
+
+### The Play window, tidier and handier
+- **Stage**: a list of the scene's stages to go straight to, and **Back** for the one before.
+- **Moves on**: stages that wait for their button can move on by themselves, after so many times round or so many
+  seconds, in any pack you play. Even one with a single stage.
+- **Speed**: from a tenth to twice as fast, with sounds keeping their pitch. **-1** and **+1** pause and go a frame at a
+  time. Back to normal every time you start the game, so nobody dances in slow motion for a week.
+- **Hide the game's HUD while you film** is in the Play window as well as in Settings, one tick in two places. In Settings
+  you now choose what it hides: the game's HUD, the line of camera keys (which had a switch of its own), the Next button,
+  F.A.P.S's notes. Tick all four, close the windows, and there is nothing left on the screen but the scene. The keys still
+  work. It can have a key: **HUD**.
+- A line beginning **Right now:** says what is hidden, muted or changed, for when you wonder why everyone is naked.
+- The mouse wheel sets how fast the free camera flies, from a quarter to four times as fast. Over one of F.A.P.S's windows
+  the wheel scrolls as ever. **Free camera speed** and **Mouse sensitivity** are in Settings too.
+- On a new install, F.A.P.S says hello the first time it opens and names its keys, as they are set now. **What's new**
+  and **Wiki / guides** are at the bottom of its first window: the first unfolds a list right there, sorted into what is
+  new, changed and fixed, and puts it away again; the second opens the wiki in your own browser. F.A.P.S itself never
+  goes online.
+- At a large interface size on a small screen, F.A.P.S's windows no longer open past its edge.
+- When a window has more in it than fits, its rows scroll inside its frame, with a bar beside them, and its title stays
+  where it is. They used to run on over the frame's lower edge.
+
+### Loop smoothly
+- A new tick in the Play window, **Loop smoothly**: the pack goes round and round until you stop it, and its end runs
+  straight on into its start. No pause, no dip back to the game's own pose. Holds, expressions and carried objects that
+  reach over the join stay on, and held bodies aren't dropped and picked up again.
+- It works for packs of one clip, packs with stages, duets and MMD dances with their cameras. It is kept for each pack
+  with your own files, never in the pack; **Loop packs smoothly** in Settings is for all of them.
+- Someone who walks off starts each round back where they began, like a cut in a film. Nobody slides home across the
+  floor.
+- Off as made, and packs end as they always have. So do packs that other mods play.
+
+### Exact alignment
+- A new tick in the Play window, **Exact alignment**: everyone stands and moves exactly as the animation has them. Holds
+  let go, hands don't reach, nobody is moved closer, and arms and legs aren't kept out of the body. For when the
+  animator got it right and F.A.P.S is being too helpful. Off as made; your other settings stay as they are, and count
+  again when it goes off.
+- It turns on and off in the middle of a scene without a jolt, and can have a key: **Exact**, under **Controls** in the
+  first window, which has none until you give it one.
+
+### Everyone's gear, hidden in one go
+- A new button in the Play window, **Hide everyone's gear**: outfits, underwear, weapons and whatever else the cast wear
+  or carry leave the picture at once. Never their bodies. Pressed again, or when the scene ends in whatever way, it all
+  comes back. For one character, their **Outfit** window has **Hide everything** and **Show everything**. It can have a
+  key: **Gear**, under **Controls** in the first window, which has none until you give it one.
+- What a scene hid goes back to what the game last wanted, not to how it was when the scene began. A sword sheathed or a
+  lantern put away meanwhile isn't drawn again by the scene ending, and what was hidden before stays hidden.
+- F.A.P.S forgets what it hid on someone once they have left the world, so a newcomer never gets "their" clothes back.
+- For pack makers: a new action, **Hide everything worn** (`outfit.all`). F.A.P.S 1.0.5 skips it.
+
+### Faces, as strong as you like
+- **Faces** in the Play window and in Settings. **As the scene says** is how it has always been. **Softer** plays the
+  scene's expressions less strongly. **Gentle** does too, and gives a mild face to whoever the scene gives none. A slider
+  sets how strong. Singing, shut eyes and blinks stay as they are, or eyes would hang half closed.
+
+### The Studio's timeline
+- Dragging on the timeline has been rebuilt, and every lane now does it the same way: blocks, their ends, the stages'
+  joins and the playhead. What you drag stays under the pointer, zoomed or scrolled in the middle of it or not, and
+  holding it at the edge of the lanes moves the view along. Every number is still there to drag or type.
+- Narrow blocks can be trimmed as well as moved, even with others right up against them.
+- A panel beside the pointer tells you what you're doing while you do it: where the block starts and ends, how long it
+  is, how far it has gone and what it has met. No more letting go to find out.
+- **Alt** is fine now, not just "no snapping": a tenth of the speed, in thousandths of a second. It's the same in the
+  numbers, where **Shift** is still ten times faster. Alt for slower and Shift for faster is how the free camera
+  has gone all along, so there's only one rule to remember.
+- Changed your mind halfway? **Right-click** before letting go and it's back where it was.
+- Blocks catch on the edges of every other block on every lane, the stages' ends, the playhead and the start, and a gold
+  line shows on what. **Snap** in the toolbar turns it off. An MMD dance's hundreds of expressions only join in once
+  you've zoomed in on them, or nothing would ever go anywhere else.
+- The playhead has a number of its own, beside Play: drag it, or type exactly where you want to be.
+- Times show in seconds or in frames (24, 30 or 60 a second), everywhere at once. In frames, drags land on whole ones.
+  Packs keep seconds either way.
+- **Beats**: tap along to the song, or type its tempo, and blocks catch on the beat. It's kept on your computer rather
+  than in the pack.
+- Redo survives a click. Selecting a block, or clicking into a number, used to count as a change and throw away
+  everything you could redo. Now only a change is a change: a drag is one step of Undo, and one put back is none.
+- Pushing a stage's join (or its **Ends**) over the stages after it and coming back no longer leaves them squashed.
+  Neither does taking any number past its limit and back leave it somewhere else.
+- Blocks that overlap get a row each, so nothing hides under anything any more. Actions can be dragged by any part of
+  them, a sound can be dragged as short as its number goes (0.02 s), and a click that wobbles a pixel or two moves
+  nothing.
+- The pack isn't saved in the middle of a drag any more, and a pack you only open, click around in and put back is left
+  alone, to the byte.
+- An import that finishes and opens its new pack no longer takes what you were doing along with it. A name or a
+  description you were typing, a block you were dragging, **Who may take part**, **Saved casts**: all of it stays with the
+  pack it was for. So does **Remove**, which asked about one pack and then took away the other.
+- What you delete while a pack is exported, or while a sound goes into it, stays deleted. And an export that is done just
+  says where the file is: it doesn't bring you back to that pack, or stop the scene you've moved on to.
+- A pack whose file can't be written (read-only, or open somewhere else) says so in a line of its own, by name. Your
+  changes hold, also while you're at another pack, and are saved as soon as the file lets them.
+- What you change in a pack while a newer version of it is still being installed no longer ends up mixed into the new
+  one.
+- **Undo** works while you're still typing, and **Duplicate** copies what you've just typed.
+- Missing a block no longer drags the whole Studio about, and in a small window a block you press stays in sight when
+  its controls need more room.
+- Click a block and it grows handles: round knobs along its top for how it blends in and out, a gold diamond for its loop
+  blend, and at its lower right one for which part of its file plays (the block stays put) and one for how fast (the
+  same part, slower or faster). They stay out of the way until a block is selected, and the numbers are all still there.
+- Drag a clip or an expression up or down and it goes to another character, at the same time.
+- Getting around: the wheel zooms where the pointer is, dragging the empty lanes moves the view, **Fit** shows everything,
+  one stage or the selection, and a strip over the ruler has the whole scene on it, with a box to drag about. **Follow**
+  keeps the playhead in view while it plays, and goes back to the start with it when you stop. A short pack opens as wide
+  as the timeline, not squeezed into a corner of it.
+- Scrubbing is smoother: the scene is only moved when the time really changes, and a scene that was playing carries on
+  when you let go. You can hear where you are as well: a moment of the pack's sounds plays as you go, or untick **Scrub
+  sound** for peace and quiet. The arrow keys work too: Left and Right for a tenth of a second or a frame (**Shift** for
+  ten, **Alt** for a tenth), Up and Down for where the next thing begins or ends.
+- The timeline now draws what it used to keep to itself: what a blend covers, where a loop goes back to, what a looping
+  stage cuts off, where a file has run out and holds, where the scene ends, and the tiny gap between two clips that made
+  someone twitch. Rest the pointer on any of it and it tells you, in words.
+- Several blocks at once: **Shift** and click, or **Shift** and drag a box over the empty lanes. They move, change
+  character and get deleted together, and it's one step of Undo however many there are.
+- Hold **Shift** while you drag a block and all that follows goes along, stages included. So a scene can be made longer in
+  the middle without moving everything after it by hand, one block at a time, while questioning your life choices.
+- A stage's join takes along the blocks that touch it: the animation that filled the stage still fills it. It stops
+  before it squashes any of them flat, and tells you which one is in the way. The **Ends** number still moves the join
+  alone.
+- **Copy**, **Paste**, **Duplicate** and **Split**, as buttons and as Ctrl+C, V, J and K, for one block or a hundred,
+  and Ctrl+X to cut. If you've made one of those letters, or Z or Y, a key of F.A.P.S's own, it does only what you gave
+  it. Pasting works in another pack too, and brings the animations, sounds and cameras along with it. If a split costs
+  you a **Loop blend** it says so, rather than leaving you to find out on the second lap.
+- With blocks selected, the Left and Right arrows nudge them: a hundredth of a second or a frame, **Shift** for ten,
+  **Alt** for a tenth. Click the ruler and they're the playhead's again.
+
+### For pack makers: tags, and who may play a part
+- A pack's tags are edited right in its controls, with suggestions as you type, and each idea only once however people
+  spell it. The ones F.A.P.S works out by itself are shown beside them, so there's no need to type "Two people" again.
+  In somebody else's pack the tags you add stay with you, and their pack isn't touched.
+- A character has **Who may play it**: anyone, the player only, never the player, or characters you name; men, women, or
+  a certain build. In your own packs it goes with the pack, and you can lock it for whoever downloads it. In somebody
+  else's it stays with you, and their pack isn't touched.
+- **This pack is mine** tells F.A.P.S that a pack is your own work. It asks first, and tells you if other packs signed
+  with that name come along with it. **This pack is not mine** takes that back. Packs made with **New** are yours from the
+  start.
+
+### Skyrim scenes bring their sounds
+- Importing a SexLab, SexLab P+ or OStim scene now brings the sounds its framework plays in Skyrim, timed to the
+  animation. SexLab scenes get SexLab's squishing, sucking and moans; OStim scenes get OStim's own sounds for their
+  actions (SexLab's stand in when OStim's files aren't around); Ballroom Dancing gets its songs.
+- The effects start on the animation's beats, the moments the bodies meet, worked out from the motion. Each character
+  gets a voice of its own (with OStim's own sounds, its standard one for women or men) and moans at SexLab's pace: quiet
+  where the scene says so, muffled with a busy mouth (or silent, where the voice has no such moans, as SexLab's older ones
+  don't), milder early on and hotter near the end, and the climax stage starts with the climax. The same scene gets the
+  same sounds at every import. The import's note says whose they are and where they came from, and each pack's **About**
+  who got which voice.
+- F.A.P.S looks in the pack's own folder, the folders around it (so a `SexLab Framework` folder kept beside your packs
+  is found), Skyrim's `Data` folder and Mod Organizer 2's mods. Sounds packed in `.bsa` archives are read, and Skyrim's
+  `.xwm` and `.fuz` audio is made into WAVs as it goes into the pack. Nothing from SexLab or OStim ships with F.A.P.S.
+- OSoundtracks songs (`OSoundtracks_*.ini` with `Sound\OSoundtracks`) play once from the start of their dance and carry
+  on over its loops and its speeds, ending with the scene, rather than being cut at the clip and started again every lap.
+  A song the ini sets to `loop` repeats for as long as the scene plays. A song kept beside a clip does the same over
+  stages that play that clip one after another.
+- A character still moaning as the stage changes finishes that moan, and takes a breath, before starting the next. A
+  looping stage's moans that would come sooner sit out until their turn comes round again, so its pace after that is
+  the same as ever; one that would have to sit out more than 64 laps is left out. Orgasms don't wait, as in SexLab: a
+  character's climax can start while its moan from the stage before is still finishing.
+- A stage that plays once (a P+ stage with a fixed length, an OStim transition) gets every sound of its one time
+  through, a beat or a moan right at its end included.
+- OStim's thrusts (and its other sounds that play on each peak) come on every thrust, as OStim plays them, not every
+  second or third. A hand on the character's own body gets its sound on the strokes too, and a footjob on the strokes
+  of the feet.
+- The same sound in many packs takes its room on the disk once: a scene's sounds that another pack already holds go in as
+  links to that file (on NTFS drives). Each pack still holds every file it plays, so packs can be removed, moved or
+  shared one by one. A whole SexLab pack's scenes take about the room of SexLab's sounds, not hundreds of copies.
+- A clip's `SoundPlay` markers find their sound through Skyrim's plugins (the sound records) when no file with that name
+  sits beside the clip.
+- **+ Sound** in the Studio, the import picker and a clip's `.faps.json` take Skyrim's `.xwm` and `.fuz` too.
+- Installing a `.fapspack` over a pack changes only that pack's sounds, never those of packs sharing the same files.
+- A plugin or archive too big to make sense (a damaged or deliberately bloated one) is passed over instead of filling
+  the game's memory.
+- A sound can now play on only some laps of a looping stage (**Every** and **Lap** in the Studio), so a stage's sounds
+  can follow a pattern longer than one lap. It can also sit out its stage's first laps (**From lap**), with its pattern
+  still counted from the stage's first lap. Packs that use these are saved as format 2, which 1.0.5 won't open.
+- OStim scenes that spell `modpack` in lower case (Ballroom Dancing, Open Animations) now show their pack's name.
+- Packs you export carry the sounds they took in. Those are SexLab's and OStim's authors' work as much as the scene is
+  the animator's, so the usual rule applies: ask first.
+
+### Sounds over loops and stages (every pack)
+- Paused and played again, a sound that plays through loops picks up exactly where it was, not where the loop's clock
+  has got to.
+- When a scene ends, a song's tail that plays through every lap still plays to its end. Anything else still playing
+  through the loops (a sound set to **Loop**, or one on a pattern of laps) fades out over a second with the scene.
+- The last **Next stage** works at the first press. Now and then it took a second, the stage looping once more.
+- Changing a pack while it plays keeps the stage's lap count and a **Next stage** already pressed, so a stage's
+  first-lap sounds don't play again.
+- Changing a sound's volume, or moving another block, while a scene plays in the Studio no longer stops the song.
+- Scrubbing, or starting a scene partway, into a later stage now plays a song laid over several stages from its place
+  there. One on a pattern of laps, as imported songs are, doesn't start again on a later stage or lap once it has
+  played to its end.
+- Sounds decoded for a scene are let go once another takes its place, so memory no longer grows over a long session.
+  An MP3 decoded at import only to learn its length is let go straight away, and a Skyrim sound whose file says how
+  long it is isn't decoded at import at all.
+
+### Animations exported from Blender
+- An animation taken through Blender and exported as FBX could come in with every pose reversed front to back, knees
+  and elbows bending the wrong way, or with the whole character turned. Only sometimes, which was the maddening part:
+  an FBX of the armature alone carries no rest pose, so it rests in whatever frame was showing when you pressed Export,
+  and a kneeling or lying frame (toes behind the hips) had F.A.P.S read the file as mirrored. F.A.P.S now looks through
+  the file's own takes for a frame that is a rest pose (standing straight on flat feet, the same on both sides) and
+  takes that, and such a file's toes only say which way a character faces when it stands on its feet. The same scene
+  exported from its rest frame or with its mesh reads exactly as it did.
+- A skeleton that rests upright on bent legs, as some creatures do, keeps that pose: only a rest that is plainly a frame
+  of the animation (lopsided, leaning, kneeling or sitting) is looked past. An animal's rest pose leans like one, back
+  level, so an animal still wants its mesh, or GLB. Without them most are told by their build (a long neck, long shins)
+  and left in the pose the file holds, as before; one built much like a person is stood up like one.
+- Two characters in one file, each animated by a take of its own, each get their own rest pose.
+- An animation with no such frame no longer needs a rest pose at all: a kneeling loop, a scene that lies down from
+  start to end, a single pose, or a dance exported while its first frame was showing (which stands, but is no rest
+  pose, and used to turn the whole dance by however far the dancer was turned). A skeleton's shape never changes while
+  it moves, so F.A.P.S works the rest pose out from that: arms, legs and hands come in as you posed them, whichever
+  frame was showing. A lean, a bow or lying down is kept, and so is a scene that begins with its back turned: the
+  character is taken to face the front of its armature (-Y in Blender). What a shape doesn't hold is the curve its
+  maker gave the back, so the back, neck and head can sit some degrees off (up to 8 on a Mixamo skeleton), the
+  shoulders 10 to 15 and the feet as much where it never stands: export GLB, or select the mesh, to have those exact too.
+- A skeleton mirrored against its bone names with no toe bones to show it is told by how its knees fold, when its rest
+  pose is worked out this way.
+- The import now says when a file had to be read around: no rest pose, a skeleton mirrored against its bone names, a
+  scene left Z-up (it is stood up), an animation that never leaves its rest pose, or one that only keys bones outside
+  the body. A file that imports cleanly says nothing.
+- glTF files whose nodes rest in a pose and have no skin (as game engines write them) get the same care.
+- A pole target or helper bone named `knee`, `elbow`, `ankle` or `wrist` no longer takes the calf's, forearm's, foot's
+  or hand's place when it comes first in the file: the joint that leads on to the limb's next one has it. This also
+  mends animations made on the game's own skeleton and exported as GLB, where the `Bip01 L Ankle` helper stood in for
+  the foot.
+- A GLB or glTF left Z-up (Blender's **+Y Up** unticked) is stood up, rather than playing flat on the floor with its
+  limbs scrambled.
+- The guide has a new part, **Exporting from Blender**, with the settings that were measured to work (140 exports of
+  one character, read back pose by pose). Short version: GLB, and if it must be FBX, select the mesh too.
+
+### Clips that overlap
+- Where one clip took over from another and they overlapped for less than the second one's **Blend in**, the first came
+  back for a moment. A clip lying wholly inside another could make the body snap back as it ended, too. Both now blend
+  as the Studio draws them.
+- Two clips over each other by a hair, 20 thousandths of a second or less, meet: the next takes over by its own **Blend
+  in**. Nobody means a crossfade that short, and it looked like the cut it was.
+
+### Women stand straight
+- With **Feet meet the floor** on, a standing woman's knees were bent by some 15 degrees and her heels stood 2 cm off the
+  floor: her skeleton's toes rest a tenth of a millimetre under it, and F.A.P.S took that for no toes at all. Her legs are
+  as straight as the animation's now. Nothing changes for men.
+
+### Outfits after a crash, and Hex Appeal
+- What a pack hides in its very last moment comes back as the scene ends, like the rest. It used to stay off until the
+  scene was stopped.
+- A scene that goes round (looping smoothly, or by its own stages) notes what it changed on someone's outfit once, not
+  every round. After a crash mid-scene, a Hex Appeal witch could be given the scene's outfit back instead of her own.
+- A Hex Appeal witch could stay undressed after a crash mid-scene, in every session from then on: F.A.P.S asked Hex Appeal
+  to dress her before Hex Appeal was ready, and took that for done. It now asks until Hex Appeal has done it. If one of
+  yours is still undressed from an earlier crash, show her outfit once in Hex Appeal's Wardrobe. The same goes for a
+  scene that had changed her outfit.
+- Hex Appeal needs up to a minute after the game has loaded before it can say how its witches are dressed. A scene
+  started before that leaves their outfits and options alone now, as there would be nothing to put them back to: an
+  option could end up at its default. **Hide everyone's gear** asks again until Hex Appeal is ready.
+
+### Keys set in game
+- F.A.P.S's keys are set in game now. The small **Controls** button in the first window shows them and puts them
+  away. Click a key, then press the one you want. Esc keeps the old one, right-click puts back F.A.P.S's
+  own, and **Default keys** puts them all back. Give an action a key another one has and the two swap, and the window
+  says so. The Scene key works on numpad Enter too now.
+- The keys are out of the way until you want them, except when the emergency key (below) opens F.A.P.S. Once you have
+  shown or hidden them yourself, that is how they stay, whichever key you open F.A.P.S with.
+- Keys are kept in `bin64\FAPS\Settings.ini`, which updates leave alone, so an update no longer resets them. A key
+  changed by hand in `FAPS.ini` (DMM's Config) is copied there the next time the game starts, unless `Settings.ini`
+  already has a key for that action (it's where keys set in game go), and `FAPS.log` says which it took and which it
+  didn't. Keys changed in `FAPS.ini` before this update are reset by the update itself, so set them once more in
+  F.A.P.S. Without a numpad, F11 gets you there (next point).
+- Some keys 1.0.5 took, written into the file by hand, can't be F.A.P.S's any more, because its windows, its camera or
+  Windows itself have a use for them: Space, Tab, Enter, Backspace, Esc, the arrows, Delete, W, A, S and D, Alt, Shift,
+  Ctrl, Caps Lock, Num Lock, Print Screen, Pause, the Windows keys and the mouse buttons. If you had one of those in
+  `Settings.ini`, its action is back on F.A.P.S's own key, and the first window tells you once which, and why.
+- No numpad, so no numpad Enter, so no way into the window where the keys are set: that was the catch. So **F11** opens
+  F.A.P.S as well, on an install where no key has been set yet, and shows you the keys straight away, with a
+  note on what to do. Once you're in the world, a line at the top of the screen says so for a few seconds, every start
+  until it's no longer needed.
+- F11 is an emergency key, not one more key. The moment you give Menu a key, or open F.A.P.S with Menu's
+  own key, it retires: `Settings.ini` remembers, no update brings it back, and F.A.P.S stops reading F11 altogether,
+  so a mod with its own menu on F11 has the key to itself. Until then F11 opens both. If one of these keys was already
+  set in `Settings.ini`, F11 never comes on at all.
+- It goes by Menu's key alone, so setting some other key first doesn't lock you out: F11 stays, since Menu may still
+  be on a key you don't have. Put Menu back on a key you didn't press for it (**Default keys**, a right-click, a swap)
+  and F11 comes back, and the window says so. Give F11 itself to another action before Menu has a key and it warns
+  you. Under the keys, it says how the emergency key stands ("Emergency key: F11, on" or "retired"), with
+  **Turn on again** just in case, and `FAPS.log` says the same at every start (a line starting `Keys:`).
+- `Emergency` under `[Keys]` in `FAPS.ini` puts it on another key (a key code; 122 is F11), and empty
+  or `0` means no emergency key at all.
+
+### F.A.P.S in German, French and Chinese
+- F.A.P.S's windows now come in German, French and Simplified Chinese as well as English, and follow the language of the
+  game's text by themselves (else Steam's for the game, else Windows'). The button with the flag in the first window,
+  beside **Controls**, or **Language** at the top of Settings, changes it at once, no restart needed. The button opens a
+  list of them right there, and it closes as soon as you pick one.
+- The three were made by machine and read through, not by a native speaker, so the odd line will sound odd. You can
+  correct any of them, or add a language of your own, with a file in `bin64\FAPS\Languages`: **Settings > Advanced >
+  Translating F.A.P.S** writes one to start from. Updates leave your file alone, and one wrong line in it costs only
+  that line.
+- `FAPS.log` stays in English, so whoever helps you can read it.
+
 ## 1.0.5 - The game moved the furniture (2026-12-10)
 
 ### Crimson Desert's 2026-12-10 update (game build 6b196c20)
@@ -102,6 +553,10 @@ dev number and say "dev" in `FAPS.log`, so the two never get mixed up.
   `Settings.ShowCameraHint`, read and set like the window's others.
 
 ### Fixes
+- **Interface size** in Settings sprang back to where it was when you let go of the slider with the mouse, which rather
+  defeated the point of having one. It stays where you put it now.
+- An outfit hidden for more than a few seconds could come back with a piece missing: Damiane got her dress back, but not
+  the sleeves. Everything that was hidden is shown again now, however long it was away.
 - "Hide weapons" in the Outfit panel hid them for about a second, then the shield was back on Kliff's arm like nothing
   happened. The game puts weapons back by itself, and the panel only hid them once. Anything you hide in the Outfit panel
   now stays hidden until you show it there again, the way a scene's changes always have. There's a **Show weapons**
@@ -136,6 +591,9 @@ dev number and say "dev" in `FAPS.log`, so the two never get mixed up.
   Studio's own copy instead of replacing it. Now a new pack's folder is named after it, installing a
   pack replaces the pack with the same id wherever it is in the library (packs made by an earlier Studio included), and
   a pack installed over the one being edited is read again as it was exported.
+- Installing a new version of a pack, saving one or removing one no longer fails because another program (a virus
+  scanner, say) has one of its files open for a moment. F.A.P.S waits for it, three seconds at most. Before, an update
+  could stop half way, with the old pack left beside some of the new files.
 - If your library already holds two copies of a pack you made, remove the one that is wrong (or both) and install its
   `.fapspack` again: from now on it stays one pack.
 - In duets, dancers' arms grabbed at each other as the dancers came close, and the dancers were dragged together.

@@ -72,14 +72,16 @@ the INI).
 | Setting | Range (default) | What it does | INI key |
 | --- | --- | --- | --- |
 | Holds come and go | curve (Smooth, 1) | The curve holds take hold and let go along, over their blend times | `HoldEase` |
-| After a jump, blend over | 0 to 2 s (0.3 s) | After you jump in the timeline (scrubbing, a loop starting again), bodies blend to the new moment over this long | `JumpBlend` |
+| After a jump, blend over | 0 to 2 s (0.3 s) | After you jump in the timeline (scrubbing, a loop starting again; not with [Loop smoothly](Play-Window#loop-smoothly)), bodies blend to the new moment over this long | `JumpBlend` |
 | After a jump, blend along | curve (Smooth, 1) | ...along this curve | `JumpEase` |
 | Let go far off, blend over | 0 to 2 s (0.3 s) | A body let go far from its animation blends back over this long | `LetGoBlend` |
 
 ## Fitting
 
 Fitting each animation to each body. Each switch can only turn **off** what a pack turned on; a pack that leaves one off
-keeps it off.
+keeps it off. While [Exact alignment](Play-Window#exact-alignment) is on, hands' contacts and keeping arms and thighs
+out of the body are left out whatever is set here; the feet still meet the floor, so turn that off too for the bare
+animation.
 
 | Setting | Default | What it does | INI key |
 | --- | --- | --- | --- |
@@ -97,6 +99,8 @@ Face expressions from packs and other mods.
 | --- | --- | --- | --- |
 | Expressions | on | Shows expressions at all | `Faces` |
 | Expression strength | 0x to 2x (1x) | Multiplies every expression's strength | `FaceStrength` |
+| Faces play | As the scene says, Softer, Gentle (as the scene says) | The same as **Faces** in the Play window. See [Your choice of faces](Expressions#your-choice-of-faces) | `FaceChoice` (0, 1, 2) |
+| Softer and Gentle: strength | 0.1 to 1 (0.5) | How strong those two are | `FaceGentle` |
 
 ## Animation
 

@@ -5,11 +5,14 @@
 
 #include <DirectXMath.h>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <memory>
+#include <thread>
 
 using namespace faps;
 
@@ -109,6 +112,8 @@ int main() {
 
     // Saving, loading and sharing.
     auto pack = sample();
+    pack.tags = parsePackTags(" Dance, partner work, , DANCE, ");
+    check(pack.tags == std::vector<std::string>{"Dance", "partner work"}, "tag lists trim and deduplicate, and keep full labels");
     pack.tidy();
     const auto home = folder / L"mine";
     check(savePack(home, pack, error), "a pack saves");
@@ -124,6 +129,34 @@ int main() {
     check(!installed.empty() && loadPack(installed, back, error) && packText(back) == packText(pack), "an exported pack installs the same");
     check(std::filesystem::file_size(installed / L"sounds" / L"song.mp3", ignored) == std::filesystem::file_size(home / L"sounds" / L"song.mp3", ignored), "a pack's files come with it");
     check(installPack(shared, folder / L"library", error) == installed, "installing the same pack again replaces it");
+    // Its pack.json open elsewhere for a moment, as a virus scanner has it: waited for. For good: refused, and nothing is lost.
+    {
+        const auto held = [&](int milliseconds, const auto& act) {
+            std::ifstream reading(installed / L"pack.json", std::ios::binary);
+            std::thread closes([&] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
+                reading.close();
+            });
+            const auto began = std::chrono::steady_clock::now();
+            const bool did = act();
+            const auto took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+            closes.join();
+            return std::pair{did, took};
+        };
+        const auto install = [&] { return installPack(shared, folder / L"library", error) == installed; };
+        Pack kept;
+        const auto save = [&] { return loadPack(installed, kept, error) && savePack(installed, kept, error); };
+        const auto brief = held(400, install), saved = held(60, save), never = held(4500, install), notSaved = held(1000, save);
+        // Tried again from the game's own frame, a file that would not go before is not waited for at all.
+        const auto again = held(300, [&] { return loadPack(installed, kept, error) && savePack(installed, kept, error, std::chrono::milliseconds(0)); });
+        std::printf("tried again without patience: %d after %.3f s\n", again.first, again.second);
+        check(!again.first && again.second < .1, "a file refused before is tried once more, not waited for");
+        std::printf("pack.json held 0.4 s: installed %d after %.2f s; 0.06 s: saved %d after %.2f s; held on: %d after %.2f s and %d after %.2f s\n",
+                    brief.first, brief.second, saved.first, saved.second, never.first, never.second, notSaved.first, notSaved.second);
+        check(brief.first && saved.first, "a pack is installed and saved though something has its pack.json open for a moment");
+        check(!never.first && never.second < 4. && !notSaved.first && notSaved.second < .5 && loadPack(installed, kept, error) && installPack(shared, folder / L"library", error) == installed,
+              "held for good it is refused, not waited for for ever, and the pack is as it was");
+    }
     std::filesystem::remove(home / L"motions" / L"b.motion", ignored);
     check(!exportPack(home, pack, folder / L"bad.fapspack", error) && !std::filesystem::exists(folder / L"bad.fapspack"), "a pack with a missing file does not export");
     {
@@ -138,6 +171,17 @@ int main() {
         damaged[damaged.find("content of a") + 3] ^= 1;
         std::ofstream(folder / L"damaged.fapspack", std::ios::binary) << damaged;
         check(installPack(folder / L"damaged.fapspack", folder / L"library3", error).empty(), "a damaged pack is refused");
+        check(std::filesystem::is_empty(folder / L"library3", ignored), "and nothing of it is left in the library");
+        {
+            // Over the same pack in the library: that one stays what it was, as its pack.json is the last to go in.
+            const auto there = installPack(shared, folder / L"library3", error);
+            Pack mine, after;
+            loadPack(there, mine, error);
+            mine.about = "What it was";
+            savePack(there, mine, error);
+            check(installPack(folder / L"damaged.fapspack", folder / L"library3", error).empty() && loadPack(there, after, error) && after.about == "What it was",
+                  "installed over the same pack, a damaged one leaves its pack.json as it was");
+        }
         for (std::size_t cut = 0; cut < bytes.size(); cut += 37) {
             std::ofstream(folder / L"cut.fapspack", std::ios::binary | std::ios::trunc) << bytes.substr(0, cut);
             check(installPack(folder / L"cut.fapspack", folder / L"library4", error).empty(), "a truncated pack is refused");
@@ -148,7 +192,21 @@ int main() {
     check(safeFile("My Song.mp3") && safeFile("walk_01.motion"), "ordinary file names are accepted");
     Pack odd;
     check(readPackText("{\"format\":1,\"clips\":[{\"motion\":\"a.motion\",\"start\":-5,\"length\":1e30,\"role\":99}],\"events\":[{\"section\":7}]}", odd, error) &&
-        odd.clips[0].start == 0 && odd.clips[0].role == 0 && odd.events[0].section == -1 && odd.roles.size() == 1, "odd values are put in range");
+        odd.clips[0].start == 0 && odd.clips[0].role == 0 && odd.events[0].section == -1 && odd.roles.size() == 1 && odd.tags.empty(),
+        "odd values are put in range and old packs need no tags");
+    check(readPackText(R"({"format":1,"tags":[" Turn ","turn",false," ","look, listen"]})", odd, error) &&
+        odd.tags == std::vector<std::string>{"Turn", "look, listen"}, "tag arrays skip empty and invalid entries and preserve punctuation");
+    {
+        Pack legacy;
+        const std::string about = "From the SexLab pack Duets. Tags: Dance, Slow, DANCE,";
+        check(readPackText(R"({"format":1,"source":"SexLab","about":"From the SexLab pack Duets. Tags: Dance, Slow, DANCE,"})", legacy, error) &&
+            legacy.about == about && legacy.tags == std::vector<std::string>{"Dance", "Slow"}, "old SexLab pack tags are recovered from the description");
+        legacy.tags.clear();
+        check(readPackText(packText(legacy), legacy, error) && legacy.about == about && legacy.tags.empty(),
+            "clearing recovered tags keeps them empty on reload");
+        check(readPackText(R"({"format":1,"source":"OStim","about":"From the OStim pack Duets. Tags: dance hand hold."})", legacy, error) &&
+            legacy.tags.empty(), "old OStim tag boundaries are left in the description");
+    }
     {
         Pack worded;
         check(readPackText("{\"format\":1,\"sections\":[{\"end\":1,\"mode\":\"loop\"},{\"end\":2,\"mode\":\"hold\",\"button\":\"Finish the dance\"}]}", worded, error) &&
@@ -265,6 +323,64 @@ int main() {
         }
         check(covered, "a hairline gap between two stages' clips still shows the body in a clip");
     }
+    // The same hair the other way round, one clip running a few milliseconds into the next: they meet, and the next takes
+    // over by its own blend. Crossed over their overlap they changed places within one frame, which is a cut.
+    {
+        for (const float over : {0.f, .0004f, .002f, .005f, .0167f, .0195f, .05f}) {
+            for (const bool backwards : {false, true}) {
+                Pack stages;
+                stages.roles = {{"Lead"}};
+                Clip first;
+                first.role = 0;
+                first.motion = "a.motion";
+                first.length = 2.f;
+                first.loop = true;
+                Clip next = first;
+                next.motion = "b.motion";
+                next.start = 2.f - over;
+                next.blendIn = .25f;
+                if (backwards) stages.clips = {next, first};
+                else stages.clips = {first, next};
+                float steepest = 0.f, before = 0.f, uneven = 0.f;
+                for (double t = 1.9; t < 2.4; t += 1. / 120.) {
+                    float all = 0.f, of = 0.f;
+                    for (const auto& layer : roleAt(stages, 0, t, motion)) {
+                        all += layer.weight;
+                        if (layer.clip->motion == "b.motion") of += layer.weight;
+                    }
+                    uneven = (std::max)(uneven, std::abs(all - 1.f));
+                    steepest = (std::max)(steepest, of - before);
+                    before = of;
+                }
+                const bool meets = over < .02f;
+                if (!(uneven < 1e-3f) || (steepest < .1f) != meets)
+                    std::printf("  %.1f ms over: the next comes in by up to %.2f a frame, all weights %.3f off one\n", over * 1000.f, steepest, uneven);
+                check(uneven < 1e-3f, "the body is never let go of between clips that run into each other");
+                check((steepest < .1f) == meets, "clips over by a hair meet, and the next takes over by its own blend; over by more, they cross over their overlap");
+            }
+        }
+    }
+
+    // With another lying under both, the one that runs a hair into the next is only gone, and the next comes over the one
+    // under them from nothing; it had the body to itself for that hair.
+    {
+        Pack three;
+        three.roles = {{"Lead"}};
+        Clip under;
+        under.role = 0;
+        under.motion = "a.motion";
+        under.length = 6.f;
+        under.loop = true;
+        Clip first = under, next = under;
+        first.start = 1.f;
+        first.length = 1.015f;
+        next.motion = "b.motion";
+        next.start = 2.f;
+        next.length = 4.f;
+        three.clips = {under, first, next};
+        const auto layers = roleAt(three, 0, 2.008, motion);
+        check(layers.size() == 2 && layers[1].clip->motion == "b.motion" && layers[1].weight < .01f && near(layers[0].weight + layers[1].weight, 1.), "over a clip under them both the next comes in from nothing");
+    }
 
     // A stage change between poses nearly half a turn apart (a kiss into all fours): the crossfade turns the body one way
     // round, steadily, while the new clip moves. Decided frame by frame, the way round flipped as the new clip's turn
@@ -361,6 +477,93 @@ int main() {
         check(near(weightAt(1.97).first, 1.f), "the last stage keeps hold of the body at its end while it goes round");
         clock.trigger();
         check(!clock.lap().wraps && weightAt(1.97).first < .5f, "and lets go at its end once it is finishing");
+    }
+
+    {
+        auto moved = still(1.f, 1.f, 1.f);
+        for (unsigned frame = 0; frame < moved->frames; ++frame) {
+            const auto along = static_cast<float>(frame) / (moved->frames - 1);
+            moved->places[std::size_t(frame) * sFingers + sPelvis][1] += along;
+            moved->turns[frame] = {std::sin(along * .5f), 0.f, 0.f, std::cos(along * .5f)};
+        }
+        Pack loops;
+        loops.roles = {{"Lead"}};
+        Clip looping;
+        looping.motion = "moving.motion";
+        looping.length = 4.f;
+        looping.in = .25f;
+        looping.speed = .5f;
+        looping.loop = looping.inPlace = true;
+        looping.blendIn = looping.blendOut = 0.f;
+        loops.clips = {looping};
+        const auto source = [&](const std::string&) { return moved.get(); };
+        const auto poseAt = [&](double time, const Lap* lap = nullptr) {
+            RoleSample pose;
+            check(sampleRole(loops, 0, roleAt(loops, 0, time, source, lap), 1.f, source, pose), "loop has a body to sample");
+            return pose.sample;
+        };
+        check(near(poseAt(1.5).place[sPelvis][1], 1.f), "an unsmoothed loop keeps the authored cut");
+        loops.clips[0].loopBlend = .20f;
+        const auto before = poseAt(1.4999), after = poseAt(1.5);
+        check(near(before.place[sPelvis][1], after.place[sPelvis][1]) &&
+              near(before.turn[sPelvis][0], after.turn[sPelvis][0]), "source wrap holds the outgoing joint positions and rotations");
+        check(near(after.place[sPelvis][0], 0.f) && near(poseAt(1.7).place[sPelvis][1], 1.1f),
+              "smoothing keeps in-place travel and gets back to the unshifted source clock");
+        const Lap first{0.f, .8f, false, true}, returning{0.f, .8f, true, true};
+        const auto end = poseAt(.7999, &first), start = poseAt(0., &returning);
+        check(near(end.place[sPelvis][1], start.place[sPelvis][1]) && near(end.turn[sPelvis][0], start.turn[sPelvis][0]) &&
+              near(poseAt(0., &first).place[sPelvis][1], 1.25f), "a stage wrap blends from its own end, only after the first lap");
+
+        Pack repeating = loops;
+        repeating.repeat = true;
+        repeating.clips[0].length = .8f;
+        Timeline clock;
+        clock.load(std::make_shared<const Pack>(repeating));
+        clock.play();
+        check(!clock.lap().packWrapped, "a pack plays its opening normally");
+        clock.advance(.5);
+        clock.advance(.31);
+        const auto rewind = clock.lap();
+        RoleSample whole;
+        check(rewind.packWrapped && sampleRole(repeating, 0, roleAt(repeating, 0, 0., source, &rewind), 1.f, source, whole) &&
+              near(whole.sample.place[sPelvis][1], end.place[sPelvis][1]), "a whole-pack wrap blends a clip spanning the pack");
+        clock.seek(0.);
+        check(!clock.lap().packWrapped, "seeking to the start previews the first lap");
+
+        Clip earlier = loops.clips[0];
+        earlier.start = .4f;
+        loops.clips.push_back(earlier);
+        const auto overlapping = roleAt(loops, 0, 0., source, &returning);
+        check(overlapping.size() == 1 && overlapping[0].outgoingWeight == 0.f,
+              "a stage passes through the existing blend when a second body clip plays at one edge");
+
+        auto overlay = std::make_shared<Motion>(*moved);
+        overlay->overlay[sHead] = true;
+        earlier.motion = "overlay.motion";
+        earlier.start = 0.f;
+        earlier.length = .8f;
+        earlier.blendIn = earlier.blendOut = .25f;
+        loops.clips[1] = earlier;
+        const auto withOverlay = [&](const std::string& name) { return name == earlier.motion ? overlay.get() : moved.get(); };
+        const auto overlayStart = roleAt(loops, 0, 0., withOverlay, &returning);
+        const auto overlayEnd = roleAt(loops, 0, .7999, withOverlay, &first);
+        const auto fullOverlay = [](const RoleLayer& layer) { return layer.overlay && near(layer.weight, 1.f); };
+        check(std::any_of(overlayStart.begin(), overlayStart.end(), fullOverlay) &&
+              std::any_of(overlayEnd.begin(), overlayEnd.end(), fullOverlay), "a polished overlay keeps its weight across the stage wrap");
+
+        loops.clips[0].length = 1.5f;
+        loops.clips[0].holdLast = true;
+        Clip next = looping;
+        next.start = 1.5f;
+        next.blendIn = .2f;
+        next.in = 0.f;
+        loops.clips[1] = next;
+        const auto cut = roleAt(loops, 0, 1.55, source);
+        check(cut.size() == 2 && cut[0].frozen && near(cut[0].seconds, moved->duration()),
+              "an end-to-end cut can hold the outgoing pose even when its source ends exactly at a wrap");
+        Pack saved;
+        check(readPackText(packText(loops), saved, error) && saved.clips.size() == 2 && near(saved.clips[0].loopBlend, .20f) &&
+              saved.clips[0].holdLast && !saved.clips[1].holdLast, "polish controls save in the existing clip format");
     }
 
     std::filesystem::remove_all(folder, ignored);
@@ -596,7 +799,9 @@ int main() {
         check(sexInName("him and her").empty(), "a name that says both says nothing");
         check(bodySex("character/model/1_pc/1_phm/phm_01.pab") == "male" && bodySex("character/model/1_pc/2_phw/phw_01.pab") == "female",
               "the game's man's and woman's bodies are told apart");
-        check(bodySex("character/model/1_pc/9_xyz/monster.pab").empty() && bodySex("").empty(), "other models say nothing");
+        check(bodySex("character/model/1_pc/19_ppdm/ppdm_01.pab") == "male" && bodySex("character\\model\\1_pc\\20_ppdw\\PPDW_01.pab") == "female" && std::string(skeletonSex("ppdm")) == "male",
+              "so are those of a people whose name takes two letters");
+        check(bodySex("character/model/1_pc/9_xyz/monster.pab").empty() && bodySex("cd_m0071_00_lamia.pab").empty() && bodySex("team_01.pab").empty() && bodySex("ppdm").empty() && bodySex("").empty(), "other models say nothing");
 
         Pack duet;
         duet.roles = {{"Character 1"}, {"Character 2"}};
@@ -674,6 +879,392 @@ int main() {
         women.roles = {{"Female 1"}, {"Female 2"}};
         fillParts(women, {{"male", true}, {"female", true}, {"female", true}}, cast, {false, false});
         check(cast[0] == 0 && cast[1] == 1, "the player is cast first even in a part not made for them");
+    }
+
+    // Sounds with lap patterns: a pattern longer than one time round a looping stage, as imported Skyrim scenes lay their
+    // sounds out (Every N laps, on lap `phase` of them).
+    {
+        std::string why;
+        const auto lapsOf = [](const Sound& s, int count) {
+            std::vector<int> on;
+            for (int lap = 0; lap < count; ++lap)
+                if (s.playsOnLap(lap)) on.push_back(lap);
+            return on;
+        };
+        Sound always, firstOnly, third;
+        firstOnly.every = 0;
+        third.every = 3;
+        third.phase = 2;
+        check(lapsOf(always, 5) == std::vector<int>{0, 1, 2, 3, 4}, "a sound plays on every lap unless told otherwise");
+        check(lapsOf(firstOnly, 5) == std::vector<int>{0}, "Every 0 plays on the first lap only");
+        check(lapsOf(third, 9) == std::vector<int>{2, 5, 8}, "Every 3 from lap 2 plays on laps 2, 5 and 8");
+        Sound wild;
+        wild.every = -7;
+        wild.phase = 40;
+        check(lapsOf(wild, 4) == std::vector<int>{0} && firstOnly.playsOnLap(-3), "counts not tidied yet never divide by nothing");
+        wild.every = 4;
+        check(lapsOf(wild, 200).empty(), "a lap past the pattern's length is never due");
+        // Laps sat out first: none before lap `after`, and the pattern still counted from the section's first lap.
+        Sound fromSecond, thirdLater = third, firstSatOut = firstOnly;
+        fromSecond.after = 1;
+        thirdLater.after = 3;
+        firstSatOut.after = 1;
+        check(always.after == 0 && lapsOf(fromSecond, 4) == std::vector<int>{1, 2, 3}, "a sound sits out no laps unless told; told one, it plays from the second");
+        check(lapsOf(thirdLater, 12) == std::vector<int>{5, 8, 11}, "sitting laps out does not move its pattern: Every 3 from lap 2, after 3, plays on 5, 8 and 11");
+        check(lapsOf(firstSatOut, 4).empty() && !fromSecond.playsOnLap(-1), "a first-lap sound that sits out the first lap never plays");
+
+        // Written only where it differs; format 2 only for a pack that has a pattern.
+        Pack flat;
+        flat.id = "lap-pattern-test";
+        flat.name = "Laps";
+        flat.sounds.push_back({"hit.wav", "Hit", 1.f, .5f});
+        flat.tidy();
+        const auto flatText = packText(flat);
+        check(flatText.rfind("{\n  \"format\": 1,", 0) == 0 && flatText.find("\"every\"") == std::string::npos &&
+              flatText.find("\"phase\"") == std::string::npos && flatText.find("\"after\"") == std::string::npos,
+              "sounds without a pattern are written as before, as format 1");
+        Pack patterned = flat;
+        patterned.sounds.push_back(flat.sounds[0]);
+        patterned.sounds.push_back(flat.sounds[0]);
+        patterned.sounds[1].every = 4;
+        patterned.sounds[1].phase = 3;
+        patterned.sounds[2].every = 0;
+        patterned.tidy();
+        const auto patternText = packText(patterned);
+        std::size_t everyKeys = 0;
+        for (auto at = patternText.find("\"every\""); at != std::string::npos; at = patternText.find("\"every\"", at + 1)) ++everyKeys;
+        check(patternText.rfind("{\n  \"format\": 2,", 0) == 0 && everyKeys == 2 && patternText.find("\"every\": 4, \"phase\": 3}") != std::string::npos &&
+              patternText.find("\"every\": 0}") != std::string::npos, "a pack with a lap pattern is format 2, and only patterns are written");
+        Pack patternBack;
+        check(readPackText(patternText, patternBack, why) && patternBack.sounds.size() == 3 && patternBack.sounds[0].every == 1 &&
+              patternBack.sounds[0].phase == 0 && patternBack.sounds[1].every == 4 && patternBack.sounds[1].phase == 3 &&
+              patternBack.sounds[2].every == 0 && patternBack.sounds[2].phase == 0 && packText(patternBack) == patternText,
+              "lap patterns read back the same");
+        {
+            // Saved, shared and installed, the patterns come along.
+            const auto lapRoot = std::filesystem::temp_directory_path() / L"faps-pack-test-laps";
+            std::filesystem::remove_all(lapRoot, ignored);
+            Pack loaded, installedLaps;
+            const bool saved = savePack(lapRoot / L"mine", patterned, why) && loadPack(lapRoot / L"mine", loaded, why);
+            std::ofstream(lapRoot / L"mine" / L"sounds" / L"hit.wav", std::ios::binary) << "RIFF";
+            const bool shares = exportPack(lapRoot / L"mine", patterned, lapRoot / L"laps.fapspack", why);
+            const auto landed = installPack(lapRoot / L"laps.fapspack", lapRoot / L"library", why);
+            check(saved && packText(loaded) == patternText && shares && !landed.empty() && loadPack(landed, installedLaps, why) &&
+                  packText(installedLaps) == patternText, "lap patterns are saved, exported and installed with the pack");
+            std::filesystem::remove_all(lapRoot, ignored);
+        }
+        patternBack.sounds[1].every = 1;
+        patternBack.sounds[1].phase = 0;
+        patternBack.sounds[2].every = 1;
+        check(packText(patternBack).rfind("{\n  \"format\": 1,", 0) == 0, "a pack whose patterns are all taken off is format 1 again");
+        check(readPackText(R"({"format":2,"sounds":[{"file":"a.wav","every":3,"phase":1},{"file":"b.wav"}]})", patternBack, why) &&
+              patternBack.sounds.size() == 2 && patternBack.sounds[0].every == 3 && patternBack.sounds[0].phase == 1 &&
+              patternBack.sounds[1].every == 1 && patternBack.sounds[1].phase == 0, "format 2 packs are read");
+        check(readPackText(R"({"format":1,"sounds":[{"file":"a.wav","every":2,"phase":1}]})", patternBack, why) &&
+              patternBack.sounds[0].every == 2 && patternBack.sounds[0].phase == 1, "a hand-written format 1 pack may use patterns too");
+        for (const char* text : {R"({"format":3,"sounds":[]})", R"({"format":0})", R"({"sounds":[]})", R"({"format":"2"})", R"({"format":2.6})"}) {
+            why.clear();
+            check(!readPackText(text, patternBack, why) && why == "This pack needs a newer FAPS.", "other formats are refused as needing a newer F.A.P.S");
+        }
+        check(patternBack.sounds.size() == 1 && patternBack.sounds[0].every == 2, "a refused pack leaves the one read before alone");
+
+        // Out of range in a file: put in range by tidy.
+        check(readPackText(R"({"format":2,"sounds":[{"file":"a.wav","every":-5,"phase":3},{"file":"a.wav","every":1e30,"phase":-9},)"
+                           R"({"file":"a.wav","every":4,"phase":9},{"file":"a.wav","every":1,"phase":2},{"file":"a.wav","every":2.6,"phase":"x"},)"
+                           R"({"file":"a.wav","every":true,"phase":null},{"file":"a.wav","every":64,"phase":1e30}]})", patternBack, why) &&
+              patternBack.sounds.size() == 7 &&
+              patternBack.sounds[0].every == 0 && patternBack.sounds[0].phase == 0 &&
+              patternBack.sounds[1].every == 64 && patternBack.sounds[1].phase == 0 &&
+              patternBack.sounds[2].every == 4 && patternBack.sounds[2].phase == 3 &&
+              patternBack.sounds[3].every == 1 && patternBack.sounds[3].phase == 0 &&
+              patternBack.sounds[4].every == 3 && patternBack.sounds[4].phase == 0 &&
+              patternBack.sounds[5].every == 1 && patternBack.sounds[5].phase == 0 &&
+              patternBack.sounds[6].every == 64 && patternBack.sounds[6].phase == 63, "lap patterns read from a file are put in range");
+        Pack clamped;
+        clamped.sounds.push_back({"a.wav"});
+        clamped.sounds[0].every = 99;
+        clamped.sounds[0].phase = 99;
+        clamped.tidy();
+        check(clamped.sounds[0].every == 64 && clamped.sounds[0].phase == 63, "tidy keeps Every to 64 laps and the lap within it");
+        clamped.sounds[0].after = 99;
+        clamped.tidy();
+        const int satHigh = clamped.sounds[0].after;
+        clamped.sounds[0].after = -4;
+        clamped.tidy();
+        check(satHigh == 64 && clamped.sounds[0].after == 0, "tidy keeps the laps sat out to 0 to 64");
+        // A first-lap-only sound that sat out the first lap would never play: tidy lets it have its lap, also from a file.
+        clamped.sounds[0].every = 0;
+        clamped.sounds[0].after = 3;
+        clamped.tidy();
+        const int firstOnlySat = clamped.sounds[0].after;
+        clamped.sounds[0].every = 2;
+        clamped.sounds[0].after = 3;
+        clamped.tidy();
+        check(firstOnlySat == 0 && clamped.sounds[0].after == 3 && clamped.sounds[0].playsOnLap(4) && !clamped.sounds[0].playsOnLap(2),
+              "tidy takes the laps sat out off a first-lap-only sound, and leaves them on any other");
+        Pack firstOnlyRead;
+        check(readPackText(R"({"format":2,"sounds":[{"file":"a.wav","every":0,"after":2},{"file":"a.wav","every":-3,"after":5}]})", firstOnlyRead, why) &&
+              firstOnlyRead.sounds.size() == 2 && firstOnlyRead.sounds[0].every == 0 && firstOnlyRead.sounds[0].after == 0 &&
+              firstOnlyRead.sounds[0].playsOnLap(0) && firstOnlyRead.sounds[1].every == 0 && firstOnlyRead.sounds[1].after == 0 &&
+              packText(firstOnlyRead).find("\"after\"") == std::string::npos,
+              "a first-lap-only sound read from a file sitting out laps plays on the first lap, and is written without them");
+
+        // Laps sat out are written only where there are some, and make a pack format 2 on their own.
+        Pack sitting = flat;
+        sitting.sounds.push_back(flat.sounds[0]);
+        sitting.sounds.push_back(flat.sounds[0]);
+        sitting.sounds[1].every = 4;
+        sitting.sounds[1].after = 1;
+        sitting.sounds[2].after = 2;
+        sitting.tidy();
+        const auto sittingText = packText(sitting);
+        std::size_t afterKeys = 0;
+        for (auto at = sittingText.find("\"after\""); at != std::string::npos; at = sittingText.find("\"after\"", at + 1)) ++afterKeys;
+        Pack sittingBack;
+        check(sittingText.rfind("{\n  \"format\": 2,", 0) == 0 && afterKeys == 2 && sittingText.find("\"every\": 4, \"after\": 1}") != std::string::npos &&
+              sittingText.find("\"clock\": false, \"after\": 2}") != std::string::npos, "laps sat out are written where there are some, as format 2");
+        check(readPackText(sittingText, sittingBack, why) && sittingBack.sounds.size() == 3 && sittingBack.sounds[0].after == 0 &&
+              sittingBack.sounds[1].after == 1 && sittingBack.sounds[1].every == 4 && sittingBack.sounds[2].after == 2 &&
+              sittingBack.sounds[2].every == 1 && packText(sittingBack) == sittingText, "laps sat out read back the same");
+        sittingBack.sounds[1].every = 1;
+        sittingBack.sounds[1].after = 0;
+        sittingBack.sounds[2].after = 0;
+        check(packText(sittingBack).rfind("{\n  \"format\": 1,", 0) == 0, "with none left, the pack is format 1 again");
+        check(readPackText(R"({"format":2,"sounds":[{"file":"a.wav","after":-3},{"file":"a.wav","after":1e30},{"file":"a.wav","after":"x"},)"
+                           R"({"file":"a.wav","after":7},{"file":"a.wav","after":2.6}]})", sittingBack, why) &&
+              sittingBack.sounds.size() == 5 && sittingBack.sounds[0].after == 0 && sittingBack.sounds[1].after == 64 &&
+              sittingBack.sounds[2].after == 0 && sittingBack.sounds[3].after == 7 && sittingBack.sounds[4].after == 3,
+              "laps sat out read from a file are put in range");
+
+        // Damaged text: refused, or read with every pattern in range. Never more.
+        bool sane = true;
+        int readable = 0;
+        const auto saneRead = [&](const std::string& text) {
+            Pack partial;
+            if (!readPackText(text, partial, why)) return;
+            ++readable;
+            for (const auto& s : partial.sounds)
+                sane &= s.every >= 0 && s.every <= 64 && s.phase >= 0 && s.phase <= (std::max)(0, s.every - 1) && s.after >= 0 && s.after <= 64 &&
+                        (s.every != 0 || s.after == 0);
+        };
+        for (const auto* text : {&patternText, &sittingText}) {
+            for (std::size_t cut = 0; cut < text->size(); ++cut) saneRead(text->substr(0, cut));
+            for (std::size_t at = 0; at < text->size(); ++at)
+                for (const char c : {'9', '-', 'e', '"', '}', ',', '\0'}) {
+                    auto mangled = *text;
+                    mangled[at] = c;
+                    saneRead(mangled);
+                }
+        }
+        check(sane && readable > 0, "a damaged pack with patterns is refused or read in range");
+
+        // The clock counts the times round; the sounds read the count after it moved, so a wrap's own frame is already
+        // the new lap's.
+        Pack staged;
+        staged.sections = {{"Intro", 0.f, 1.f}, {"Stage 1", 1.f, 3.f, Section::Mode::loop}, {"Outro", 3.f, 4.f}};
+        Sound offBeat{"a.wav", "A", 1.f, .5f};  // the stage's first half second, every other lap from the second
+        offBeat.every = 2;
+        offBeat.phase = 1;
+        Sound opening{"b.wav", "B", 1.f, .5f};  // the first lap only
+        opening.every = 0;
+        Sound late{"c.wav", "C", 2.f, .5f};  // the stage's second second, every third lap from the third
+        late.every = 3;
+        late.phase = 2;
+        staged.sounds = {offBeat, opening, late};
+        staged.tidy();
+        Timeline lapClock;
+        lapClock.load(std::make_shared<const Pack>(staged));
+        lapClock.play();
+        check(lapClock.laps() == 0, "a scene starts on its first lap");
+        std::vector<int> wrapLaps;
+        std::vector<std::vector<int>> heardOn(staged.sounds.size());
+        bool countsOnlyAtWraps = true, offBeatOnItsWrap = false;
+        int was = 0;
+        for (int i = 0; i < 60 * 8 + 30; ++i) {
+            const auto step = lapClock.advance(1. / 60.);
+            const int lap = lapClock.laps();
+            if (step.wrapped) wrapLaps.push_back(lap);
+            else countsOnlyAtWraps &= lap == was;
+            was = lap;
+            for (std::size_t k = 0; k < staged.sounds.size(); ++k) {
+                const auto& s = staged.sounds[k];
+                const double into = lapClock.time() - s.start;
+                if (into >= 0. && into < s.length && s.playsOnLap(lap)) {
+                    if (heardOn[k].empty() || heardOn[k].back() != lap) heardOn[k].push_back(lap);
+                    if (k == 0 && step.wrapped && lap == 1) offBeatOnItsWrap = true;
+                }
+            }
+        }
+        check(wrapLaps == std::vector<int>{1, 2, 3} && countsOnlyAtWraps && lapClock.section() == 1, "the count goes up by one at each wrap, and only then");
+        check(offBeatOnItsWrap, "a sound at the stage's start plays from the very frame its lap comes round");
+        check(heardOn[0] == std::vector<int>{1, 3} && heardOn[1] == std::vector<int>{0} && heardOn[2] == std::vector<int>{2},
+              "each sound is heard on its own laps of the stage");
+        lapClock.trigger();
+        for (int i = 0; i < 60 * 2 && lapClock.section() == 1; ++i) lapClock.advance(1. / 60.);
+        check(lapClock.section() == 2 && lapClock.laps() == 0, "the next section starts counting from 0");
+        lapClock.seek(2.);
+        check(lapClock.section() == 1 && lapClock.laps() == 0, "a seek starts the count again");
+        lapClock.play();
+        for (int i = 0; i < 60 * 4; ++i) lapClock.advance(1. / 60.);
+        check(lapClock.laps() == 2, "and it counts on from there");
+
+        // The whole pack starting over starts the count over.
+        staged.ending = Pack::Ending::loop;
+        staged.tidy();
+        lapClock.load(std::make_shared<const Pack>(staged));
+        lapClock.play();
+        for (int i = 0; i < 60 * 4; ++i) lapClock.advance(1. / 60.);
+        lapClock.trigger();
+        bool restarted = false;
+        for (int i = 0; i < 60 * 4 && !restarted; ++i) {
+            const auto step = lapClock.advance(1. / 60.);
+            restarted = step.wrapped && lapClock.section() == 0;
+        }
+        check(restarted && lapClock.laps() == 0, "a pack that plays again starts its count again");
+
+        // Past a looping last section that played out, the clock is in no section: lap 0.
+        Pack tail;
+        tail.sections = {{"Stage 1", 0.f, 2.f, Section::Mode::loop}};
+        tail.sounds = {{"a.wav", "A", 0.f, 3.f}};
+        tail.tidy();
+        lapClock.load(std::make_shared<const Pack>(tail));
+        lapClock.play();
+        for (int i = 0; i < 60 * 5; ++i) lapClock.advance(1. / 60.);
+        check(lapClock.laps() == 2, "a last section counts its laps too");
+        lapClock.trigger();
+        bool past = false, pastFirst = false;
+        for (int i = 0; i < 60 * 4 && !past; ++i) {
+            lapClock.advance(1. / 60.);
+            if (lapClock.time() > 2. && lapClock.section() == 0 && !lapClock.finished()) {
+                past = true;
+                pastFirst = lapClock.laps() == 0;
+            }
+        }
+        check(past && pastFirst, "after the last section, the time to the pack's end is lap 0");
+
+        // A pack without sections is always on lap 0, even playing again.
+        Pack sectionless;
+        sectionless.sounds = {{"a.wav", "A", 0.f, 1.f}};
+        sectionless.ending = Pack::Ending::loop;
+        sectionless.tidy();
+        lapClock.load(std::make_shared<const Pack>(sectionless));
+        lapClock.play();
+        bool wrappedOpen = false, alwaysFirst = true;
+        for (int i = 0; i < 60 * 3; ++i) {
+            wrappedOpen |= lapClock.advance(1. / 60.).wrapped;
+            alwaysFirst &= lapClock.laps() == 0;
+        }
+        check(wrappedOpen && alwaysFirst, "a pack without sections is always on its first lap");
+    }
+
+    // A last stage's final Next finishes the scene however the frames fall. A sound block may end a hair past its stage
+    // (its start and length each written to four decimals), which makes the pack that much longer than the stage: the
+    // frame that ended the lap left the clock just past the stage's end, and the next went back into it and round again,
+    // so Next was needed once more.
+    {
+        Pack spill;
+        spill.sections = {{"Stage 1", 0.f, 1.1333f, Section::Mode::loop}, {"Stage 2", 1.1333f, 2.3666f, Section::Mode::loop}};
+        Sound tail{"a.wav", "A", 2.f, .3667f};
+        tail.every = 4;
+        tail.phase = 1;
+        spill.sounds = {tail};
+        spill.tidy();
+        const auto spilling = std::make_shared<const Pack>(spill);
+        const double last = spill.sections.back().start, lap = spill.sections.back().end - last;
+        check(spill.duration() > spill.sections.back().end, "a sound block can end a hair past its stage");
+        Timeline clock;
+        int unfinished = 0, waitedPast = 0;
+        for (const double fps : {60., 144.})
+            for (unsigned seed = 1; seed <= 400; ++seed) {
+                clock.load(spilling);
+                clock.seek(last + .01);
+                clock.play();
+                unsigned random = seed;
+                const double pressAt = 1. + std::fmod(seed * .6180339887, 1.) * lap;  // anywhere in a lap
+                bool pressed = false;
+                for (double real = 0.; real < 4. * lap + 2. && !clock.finished();) {
+                    if (!pressed && real >= pressAt) {
+                        clock.trigger();
+                        pressed = true;
+                    }
+                    // Frames a tenth longer or shorter than even, as a game's are.
+                    random = random * 1664525u + 1013904223u;
+                    const double frame = (1. + ((random >> 8) / double(1u << 24) - .5) * .2) / fps;
+                    real += frame;
+                    clock.advance(frame);
+                    if (clock.time() > spill.sections.back().end && !clock.finished() && clock.waiting()) ++waitedPast;
+                }
+                if (!clock.finished()) ++unfinished;
+            }
+        if (unfinished) std::printf("%d of 800 final Next presses did not finish the scene\n", unfinished);
+        check(unfinished == 0, "a last stage's final Next always finishes the scene, however the frames fall");
+        check(waitedPast == 0, "playing out past the last stage, nothing waits for Next");
+    }
+
+    // An edit while the scene plays loads the pack again at the same time: on the same stage it keeps the count of laps
+    // (a first-lap-only sound would play again) and a Next already pressed.
+    {
+        Pack staged;
+        staged.sections = {{"Stage 1", 0.f, 1.f, Section::Mode::loop}, {"Stage 2", 1.f, 2.f, Section::Mode::loop}};
+        staged.tidy();
+        const auto stages = std::make_shared<const Pack>(staged);
+        Timeline clock;
+        clock.load(stages);
+        clock.play();
+        for (int i = 0; i < 60 * 3 + 20; ++i) clock.advance(1. / 60.);
+        const double time = clock.time();
+        check(clock.section() == 0 && clock.laps() == 3, "the clock has gone round the first stage three times");
+        clock.reload(stages);
+        check(!clock.playing() && clock.time() == time && clock.section() == 0 && clock.laps() == 3 && clock.lap().lapped,
+              "an edit keeps the time and the count of laps on the same stage");
+        clock.trigger();
+        clock.reload(stages);
+        check(clock.pending(), "and a Next already pressed");
+        clock.play();
+        for (int i = 0; i < 60 && clock.section() == 0; ++i) clock.advance(1. / 60.);
+        check(clock.section() == 1 && clock.laps() == 0, "which then moves on, counting the next stage's laps from 0");
+        for (int i = 0; i < 60 * 2 + 20; ++i) clock.advance(1. / 60.);
+        check(clock.section() == 1 && clock.laps() == 2, "twice round the second stage");
+        // The edit moved the first stage's end past the time: the clock is in another stage now, counted afresh.
+        Pack moved = staged;
+        moved.sections[0].end = moved.sections[1].start = 1.6f;
+        moved.tidy();
+        clock.trigger();
+        clock.reload(std::make_shared<const Pack>(moved));
+        check(clock.section() == 0 && clock.laps() == 0 && !clock.pending(), "an edit that puts the time in another stage starts its count");
+    }
+
+    // Reinstalling a pack never writes into a sound it shares with another pack (an identical imported sound is one file,
+    // hard-linked into each pack that has it): the reours pack gets a new file of its own, the others keep theirs.
+    {
+        const auto root = std::filesystem::temp_directory_path() / L"faps-pack-test-links";
+        std::filesystem::remove_all(root, ignored);
+        const auto write = [](const std::filesystem::path& file, const char* text) { std::ofstream(file, std::ios::binary | std::ios::trunc) << text; };
+        const auto read = [](const std::filesystem::path& file) {
+            std::ifstream in(file, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)), {});
+        };
+        Pack linked;
+        linked.id = "linked-sound-test";
+        linked.name = "Linked";
+        linked.sounds.push_back({"moan.wav", "Moan", 0.f, 1.f});
+        linked.tidy();
+        const auto library = root / L"library", ours = library / L"Linked", other = library / L"Other", newer = root / L"newer";
+        std::string why;
+        bool made = savePack(ours, linked, why) && savePack(newer, linked, why);
+        write(ours / L"sounds" / L"moan.wav", "OLD SOUND");
+        std::filesystem::create_directories(other / L"sounds", ignored);
+        std::error_code unlinked;
+        std::filesystem::create_hard_link(ours / L"sounds" / L"moan.wav", other / L"sounds" / L"moan.wav", unlinked);
+        // A later release of the same pack, its sound changed.
+        write(newer / L"sounds" / L"moan.wav", "NEW SOUND");
+        made = made && !unlinked && exportPack(newer, linked, root / L"Linked.fapspack", why);
+        const auto landed = made ? installPack(root / L"Linked.fapspack", library, why) : std::filesystem::path();
+        check(made && landed == ours, "a later release of a pack installs over it");
+        check(read(ours / L"sounds" / L"moan.wav") == "NEW SOUND" && read(other / L"sounds" / L"moan.wav") == "OLD SOUND",
+              "reinstalling a pack leaves alone a sound it shared with another pack");
+        check(!std::filesystem::exists(ours / L"sounds" / L"moan.wav.part", ignored), "and leaves no half-written file behind");
+        std::filesystem::remove_all(root, ignored);
     }
 
     std::printf(failures ? "%d checks failed\n" : "Pack and timeline checks passed\n", failures);

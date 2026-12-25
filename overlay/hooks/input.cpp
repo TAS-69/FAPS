@@ -1,5 +1,6 @@
 #include "input.h"
 
+#include <cstdlib>
 #include <MinHook.h>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -267,6 +268,19 @@ namespace ml::input
             const int sh = GetSystemMetrics(virt ? SM_CYVIRTUALSCREEN : SM_CYSCREEN);
             POINT p = { static_cast<LONG>(m.lLastX * sw / 65535.0), static_cast<LONG>(m.lLastY * sh / 65535.0) };
             ScreenToClient(g_hwnd, &p);
+            // A streamed game (Moonlight, Parsec, remote desktop), a virtual machine or a tablet says where the pointer
+            // is, not how far it went: how far is from where it last was. A pen set down elsewhere after a rest is no look.
+            static POINT was = {};
+            static unsigned long long wasAt = 0;
+            const auto now = GetTickCount64();
+            const long movedX = p.x - was.x, movedY = p.y - was.y;
+            const bool rested = now - wasAt > 200;
+            if (wasAt && !(rested && (std::abs(movedX) > w / 4 || std::abs(movedY) > hgt / 4)))
+            {
+                g_dx += static_cast<float>(movedX);
+                g_dy += static_cast<float>(movedY);
+            }
+            was = p; wasAt = now;
             g_vx = static_cast<float>(p.x); g_vy = static_cast<float>(p.y);
         }
         else

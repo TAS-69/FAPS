@@ -3,6 +3,7 @@
 #pragma once
 
 #include "../core/archive.h"
+#include "../core/children.h"
 #include "../game/actions.h"
 #include "../game/addresses.h"
 #include "../game/objects.h"
@@ -23,6 +24,7 @@
 #include <DirectXMath.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -44,6 +46,8 @@ void check(bool ok, const char* what) {
     std::printf("FAILED: %s\n", what);
 }
 
+// The game's own time in milliseconds, for what it does by itself: the machine's, unless a suite has a clock of its own.
+unsigned long long (*gameTicks)() = [] { return static_cast<unsigned long long>(GetTickCount64()); };
 struct Person {
     Placement place;
     std::shared_ptr<const Binding> binding;
@@ -55,18 +59,38 @@ struct Person {
     std::uint32_t key = 0;  // the game's key for who they are (4 Damiane, 1 Kliff); 0 for an NPC of no account
     bool drawn = true;      // the game draws (and updates) them; an NPC it has set aside is in its list but not drawn
     std::string id = "NHW_Adult_Pretend";  // the game's id for them
+    std::vector<Matrix> kept{};  // what was last read of them, watched and drawn: out of view it stays that, as in game/pose.cpp
     // The ground under them, as the game settles a walker on it each frame (groundFrame), and where it draws them: a frame
     // behind what was last written into the body, as the game does (HH-01 B: a step read back a frame later read 4 cm short).
     std::function<float(float x, float z)> ground;
     Vec3 drawnAt{}, wasAt{};
     float wallX = 1e9f;  // the game keeps them short of a wall across x (a step past it is held back)
+    // On their way along x (m/s), taking no notice of the first holds sent them; and the holds they were sent.
+    float strolls = 0.f;
+    int deafTo = 0, holds = 0;
+    unsigned long long strolledAt = 0;
 };
 std::map<std::uintptr_t, Person> people;
 std::vector<std::string> ran;
+std::map<std::uintptr_t, std::vector<std::string>> ranOn;  // the same, by whom it was done to
 int undone = 0;
+std::vector<std::vector<std::string>> undoneAfter;  // the actions run by then, each time what a scene changed was put back
+std::vector<std::uintptr_t> gearOff;  // whose gear the scene had hidden last (stage::hideGear)
 double heard = -1;
 ULONGLONG heardAt = 0;
 bool sounding = false;
+double soundLength = 100;  // seconds, what every pretend sound file decodes to
+// Sounds voice by voice, for checks that follow several at once (soundsApart on): each voice's file, where in it it
+// started and when on soundClock (the scene's test clock), ending soundLength into the file unless it loops. Off, every
+// voice shares the one flag above, as the checks written before them expect.
+bool soundsApart = false;
+double (*soundClock)() = nullptr;
+struct PretendVoice { std::filesystem::path file; double from = 0., at = 0.; bool loop = false; };
+std::map<std::uint64_t, PretendVoice> voices;
+// 'p'lay (from: where in the file), 's'top, 'a'll stopped, 'f'orget (from: its `lately`), 'v'olume (from: the volume)
+struct SoundCall { char what; std::uint64_t id; double from; float fade; };
+std::vector<SoundCall> soundCalls;
+std::vector<std::vector<std::filesystem::path>> forgets;  // each sound::forget's keep list, in turn
 
 XMVECTOR v(const Vec3& p) { return XMVectorSet(p[0], p[1], p[2], 0); }
 XMVECTOR q(const Quat& p) { return XMVectorSet(p[0], p[1], p[2], p[3]); }
@@ -149,7 +173,7 @@ struct LateMove { std::uintptr_t actor; Vec3 position; Quat rotation; ULONGLONG 
 std::vector<LateMove> lateMoves;
 void carryOutMoves() {
     for (auto it = lateMoves.begin(); it != lateMoves.end();)
-        if (GetTickCount64() >= it->at) {
+        if (gameTicks() >= it->at) {
             people[it->actor].place.position = it->position;
             people[it->actor].place.rotation = it->rotation;
             it = lateMoves.erase(it);
@@ -160,6 +184,11 @@ void carryOutMoves() {
 bool readPlacement(std::uintptr_t actor, Placement& place) {
     carryOutMoves();
     if (!actorAlive(actor)) return false;
+    if (auto& p = people[actor]; p.strolls != 0.f) {
+        const auto now = gameTicks();
+        if (p.strolledAt && (!p.held || p.holds <= p.deafTo)) p.place.position[0] += p.strolls * (now - p.strolledAt) * .001f;
+        p.strolledAt = now;
+    }
     place = people[actor].place;
     if (people[actor].ground) place.position = people[actor].drawnAt;
     return true;
@@ -183,7 +212,7 @@ bool moveCharacter(std::uintptr_t actor, const Vec3& position, float yaw, bool f
     const float dx = position[0] - was[0], dz = position[2] - was[2];
     if (shortMovesPutBack && !firm && std::sqrt(dx * dx + dz * dz) < 3.f) return true;
     if (moveDelay && !firm) {
-        lateMoves.push_back({actor, position, yawed(yaw), GetTickCount64() + moveDelay});
+        lateMoves.push_back({actor, position, yawed(yaw), gameTicks() + moveDelay});
         return true;
     }
     people[actor].place.position = position;
@@ -199,13 +228,21 @@ bool stepBody(std::uintptr_t actor, float x, float z, float yaw) {
     return true;
 }
 float facingOf(const Quat& r) { const auto f = XMVector3Rotate(XMVectorSet(0, 0, -1, 0), q(r)); return std::atan2(-XMVectorGetX(f), -XMVectorGetZ(f)); }
-void holdCharacter(std::uintptr_t actor, bool held) { people[actor].held = held; }
+void holdCharacter(std::uintptr_t actor, bool held) {
+    if (held && !people[actor].held) ++people[actor].holds;
+    people[actor].held = held;
+}
+void holdAgain(std::uintptr_t actor) { people[actor].holds += people[actor].held; }
 void releaseHolds() { for (auto& [id, p] : people) p.held = false; }
 void tickHolds() {}
 void setBindings(std::vector<std::shared_ptr<const Binding>>) {}
 void setFaceHeads(const std::string&, std::vector<FaceHead>) {}
-void watchActor(std::uintptr_t actor, bool on) { if (people.count(actor)) people[actor].watched = on; }
-void forgetActors() { for (auto& [id, p] : people) p.watched = false; }
+void watchActor(std::uintptr_t actor, bool on) {
+    if (!people.count(actor)) return;
+    people[actor].watched = on;
+    if (!on) people[actor].kept.clear();
+}
+void forgetActors() { for (auto& [id, p] : people) p.watched = false, p.kept.clear(); }
 // Bodies here are drawn as their builds have them: their fullness read from those, as the game's would be.
 bool actorGirth(std::uintptr_t actor, Girth& girth) {
     if (!people.count(actor) || !people[actor].binding) return false;
@@ -215,10 +252,16 @@ bool actorGirth(std::uintptr_t actor, Girth& girth) {
 std::uint64_t actorSeenAgo(std::uintptr_t actor) {
     return actorAlive(actor) && people[actor].watched && people[actor].drawn ? 0 : ~0ull;
 }
+std::uint64_t actorBuiltAgo(std::uintptr_t actor) { return actorSeenAgo(actor); }
 bool actorBuild(std::uintptr_t actor, std::shared_ptr<const Binding>& binding, std::vector<Matrix>& locals) {
-    if (!actorAlive(actor) || !people[actor].watched || !people[actor].drawn) return false;
+    if (!actorAlive(actor) || !people[actor].watched) return false;
     auto& p = people[actor];
+    if (!p.drawn && p.kept.empty()) return false;
     binding = p.binding;
+    if (!p.drawn) {
+        locals = p.kept;
+        return true;
+    }
     locals = p.build;
     if (p.pose) {
         const auto set = [&](int bone, const Quat& turn, const Vec3* place) {
@@ -230,6 +273,7 @@ bool actorBuild(std::uintptr_t actor, std::shared_ptr<const Binding>& binding, s
         // A joint placed against its parent (a carried object's bone) sits there; the rest keep their build's length.
         for (const auto& joint : p.pose->fit.joints) set(joint.bone, joint.local, joint.placed ? &joint.place : nullptr);
     }
+    p.kept = locals;
     return true;
 }
 // The game's own pose: their build as it stands, before any pose of the scene's, and where they stand.
@@ -246,15 +290,8 @@ bool characterId(std::uintptr_t actor, std::string& id) {
     id = people[actor].id;
     return !id.empty();
 }
-bool humanId(const std::string& id) {
-    for (const auto* other : {"Animal_", "Monster_", "Vehicle_", "Horse", "Gimmick"}) if (id.rfind(other, 0) == 0) return false;
-    return true;
-}
-bool childId(const std::string& id) {
-    std::string lower(id);
-    for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return lower.find("child") != std::string::npos;
-}
+bool humanId(const std::string& id) { return !notPersonsId(id); }
+bool childId(const std::string& id) { return childsId(id); }
 void setPose(std::uintptr_t actor, std::shared_ptr<const BodyPose> pose) { people[actor].pose = std::move(pose); }
 bool poseShown(std::uintptr_t actor) { return people[actor].pose != nullptr; }
 void probeJoint(std::uintptr_t, int) {}
@@ -315,20 +352,66 @@ std::vector<Seen> itemsNear(const double place[3], float metres) {
 }
 }
 namespace actions {
-void run(const std::string& id, std::uintptr_t, const std::string& value, const std::string&, bool) { ran.push_back(id + "=" + value); }
-void undoAll() { ++undone; }
-void tick() {}
-void runNow(const std::string& id, std::uintptr_t, const std::string& value, const std::string&) { ran.push_back("now " + id + "=" + value); }
+void run(const std::string& id, std::uintptr_t actor, const std::string& value, const std::string&, bool) {
+    ran.push_back(id + "=" + value);
+    ranOn[actor].push_back(ran.back());
+}
+void undoAll() {
+    ++undone;
+    undoneAfter.push_back(ran);
+}
+void hideGear(const std::vector<std::uintptr_t>& actors) { gearOff = actors; }
+std::atomic<unsigned> frames{0};  // the scene runtime calls tick once a frame
+void tick() { ++frames; }
+void runNow(const std::string& id, std::uintptr_t actor, const std::string& value, const std::string&) {
+    ran.push_back("now " + id + "=" + value);
+    ranOn[actor].push_back(ran.back());
+}
 }
 namespace sound {
+double pretendNow() { return soundClock ? soundClock() : gameTicks() / 1000.; }
 void prepare(const std::filesystem::path&) {}
-double length(const std::filesystem::path&) { return 100; }
-bool play(std::uint64_t, const std::filesystem::path&, double from, float, bool) { heard = from; heardAt = GetTickCount64(); sounding = true; return true; }
-void stop(std::uint64_t, float) { sounding = false; }
-void stopAll() { sounding = false; }
-bool active(std::uint64_t) { return sounding; }
+double length(const std::filesystem::path&) { return soundLength; }
+bool play(std::uint64_t id, const std::filesystem::path& file, double from, float, bool loop) {
+    heard = from;
+    heardAt = gameTicks();
+    sounding = true;
+    voices[id] = {file, from, pretendNow(), loop};
+    soundCalls.push_back({'p', id, from, 0.f});
+    return true;
+}
+void stop(std::uint64_t id, float fade) {
+    sounding = false;
+    voices.erase(id);
+    soundCalls.push_back({'s', id, 0., fade});
+}
+void stopAll() {
+    sounding = false;
+    voices.clear();
+    soundCalls.push_back({'a', 0, 0., 0.f});
+}
+bool active(std::uint64_t id) {
+    if (!soundsApart) return sounding;
+    const auto found = voices.find(id);
+    return found != voices.end() && (found->second.loop || found->second.from + pretendNow() - found->second.at < soundLength);
+}
 void setRate(std::uint64_t, double) {}
-std::optional<double> position(std::uint64_t) { if (!sounding) return {}; return heard + (GetTickCount64() - heardAt) / 1000.; }
+void setVolume(std::uint64_t id, float volume) { soundCalls.push_back({'v', id, volume, 0.f}); }
+std::optional<double> position(std::uint64_t id) {
+    if (!soundsApart) {
+        if (!sounding) return {};
+        return heard + (gameTicks() - heardAt) / 1000.;
+    }
+    if (!active(id)) return {};
+    const auto& voice = voices[id];
+    const double at = voice.from + pretendNow() - voice.at;
+    return voice.loop ? std::fmod(at, soundLength) : at;
+}
+void forget(const std::vector<std::filesystem::path>& keep, double lately) {
+    forgets.push_back(keep);
+    soundCalls.push_back({'f', 0, lately, 0.f});
+}
+void forget(const std::filesystem::path&) {}
 }
 }
 

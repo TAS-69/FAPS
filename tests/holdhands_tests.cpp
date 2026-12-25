@@ -139,7 +139,7 @@ int wmain(int argc, wchar_t** argv) {
     if (file.motions.empty() || !woman || !man) return 1;
 
     // The walking pack as the example's recipe lays it out: Idle, Walk, Brisk and Run, back to back, each going round.
-    const auto folder = std::filesystem::temp_directory_path() / L"faps-holdhands-test";
+    const auto folder = std::filesystem::temp_directory_path() / (L"faps-holdhands-test-" + std::to_wstring(GetCurrentProcessId()));
     std::error_code ignored;
     std::filesystem::remove_all(folder, ignored);
     std::filesystem::create_directories(folder / L"motions", ignored);
@@ -287,6 +287,7 @@ int wmain(int argc, wchar_t** argv) {
     check(where == people[2].place.position && !people[2].held, "she stays where she was let go, her AI her own again");
 
     stage::removeFrameListener(reinterpret_cast<stage::FrameListener>(&onFrame), &session);
+    std::filesystem::remove_all(folder, ignored);
     std::printf(failures ? "%d checks failed\n" : "Hold Hands checks passed\n", failures);
     return failures ? 1 : 0;
 }

@@ -250,9 +250,16 @@ int wmain(int argc, wchar_t** argv) {
     if (argc > 4 && std::wstring(argv[3]) == L"tour") {
         constexpr float seconds = 4.f;
         const auto poses = followerPoses();
-        const auto tourFolder = std::filesystem::temp_directory_path() / L"faps-hold-tour";
-        std::error_code gone;
-        std::filesystem::remove_all(tourFolder, gone);
+        const auto tourFolder = std::filesystem::temp_directory_path() / (L"faps-hold-tour-" + std::to_wstring(GetCurrentProcessId()));
+        struct Gone {  // however it ends
+            std::filesystem::path folder;
+            void clear() const {
+                std::error_code ignored;
+                std::filesystem::remove_all(folder, ignored);
+            }
+            ~Gone() { clear(); }
+        } const gone{tourFolder};
+        gone.clear();
         std::vector<std::shared_ptr<Motion>> poseMotions, single, both;
         for (std::size_t i = 0; i < poses.size(); ++i) {
             poseMotions.push_back(motionOf(base, poses[i].name, seconds, poses[i].floor, [&](float, Turns& t) { poses[i].pose(t); }));
@@ -437,7 +444,7 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     }
 
-    const auto folder = std::filesystem::temp_directory_path() / L"faps-hold-matrix";
+    const auto folder = std::filesystem::temp_directory_path() / (L"faps-hold-matrix-" + std::to_wstring(GetCurrentProcessId()));
     std::error_code ignored;
     std::filesystem::remove_all(folder, ignored);
     const auto poses = followerPoses();
@@ -801,5 +808,6 @@ int wmain(int argc, wchar_t** argv) {
     std::printf("\n");
     check(bad.empty(), "every hold holds, smoothly");
     if (failures) std::printf("%d checks failed\n", failures);
+    std::filesystem::remove_all(folder, ignored);
     return failures ? 1 : 0;
 }

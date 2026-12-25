@@ -1,0 +1,340 @@
+# Strings that stay English on purpose, for tools\strings.py: file | text | why.
+# The text is as the source has it. One that ends in ... is every string that begins so, and * is the whole file; a file of *
+# is every file. What is in a call to LOG, compared, a settings key or an ID needs no line here: the tool knows those.
+
+# What another mod is told through the SDK.
+api.cpp | * | what another mod is told: English in every language, as the SDK promises
+
+# FAPS.log's own lines and the developer's: whoever helps somebody has to be able to read them.
+main.cpp | * | goes to FAPS.log
+core/changes.cpp | * | what the [outside] lines of FAPS.log say was changed in a pack
+game/outsiders.cpp | * | the [outside] lines of FAPS.log
+game/addresses.cpp | * | what was looked for in the game's code: detail for a report
+game/routes.cpp | * | the game's functions by what they do: detail for a report
+game/pose.cpp | * | the steps of the game's poses: detail for a report
+game/watch.cpp | * | the developer's tool
+game/language.cpp | the game's text | goes to FAPS.log: where Automatic had the language from
+game/language.cpp | Steam's language for the game | the same
+game/language.cpp | Windows' language | the same
+game/language.cpp | nothing says otherwise | the same
+game/language.cpp | , for which there is no table) | the same
+
+# What the game and the character files are read with: these end in FAPS.log, or are counted and seen by nobody.
+game/world.cpp | actor manager | goes to FAPS.log: what of the game a call or a pointer was for
+game/world.cpp | actor container | the same
+game/world.cpp | character control | the same
+game/world.cpp | an unknown place | the same
+game/world.cpp | AI event (the hold that keeps a character in place) | the same
+game/world.cpp | part switch (showing and hiding outfit parts) | the same
+game/world.cpp | part name lookup | the same
+game/world.cpp | Characters are not held again this session, so NPCs may wander while they play | the same
+game/world.cpp | Outfit parts are not shown or hidden again this session | the same
+game/world.cpp | scene owner | the same
+game/world.cpp | their place is not written yet | the same: why a body was not moved
+game/world.cpp | their scene node is elsewhere, and they have not moved yet | the same
+game/world.cpp | %s (not found); | the same
+game/world.cpp | (not sent) | the same
+game/world.cpp | INTO THE RESULT | the same
+game/world.cpp | ONTO THIS STACK | the same
+game/world.cpp | game image | the same
+game/world.cpp | no control | goes to FAPS.log: why a character is not near, was not moved or their part not switched
+game/world.cpp | no scene node | the same
+game/world.cpp | no tile or world place | the same
+game/world.cpp | no physics body | the same
+game/world.cpp | no transform sync | the same
+game/world.cpp | the transform sync is someone else's | the same
+game/world.cpp | an object is no longer the game's | the same
+game/world.cpp | the physics body is elsewhere | the same
+game/world.cpp | the transform sync is elsewhere | the same
+game/world.cpp | not a character here | the same
+game/world.cpp | not in the game's list of actors | the same
+game/world.cpp | no longer alive to the game | the same
+game/world.cpp | their place cannot be read | the same
+game/world.cpp | farther than | the same
+game/world.cpp | who they are cannot be read | the same
+game/world.cpp | not a person | the same
+game/world.cpp | the game's part switch was not found | the same
+game/world.cpp | the game faulted in its part switch earlier this session (see FAPS.log) | the same
+game/world.cpp | no part name | the same
+game/world.cpp | the character is gone | the same
+game/world.cpp | the player is not a character here | the same
+game/world.cpp | the character has no look to change | the same
+game/world.cpp | the game does not know that part's name | the same
+game/world.cpp | the game refused the change on the player | the same
+game/world.cpp | the game refused the change | the same
+game/world.cpp | it went through when tried again | the same
+game/world.cpp | Gimmick | part of the game's own names for what stands about
+game/world.cpp | Horse | the same
+game/world.cpp | Damiane | a character's name
+game/world.cpp | Kliff | the same
+game/world.cpp | Oongka | the same
+game/hud.cpp | the game's HUD call | goes to FAPS.log: which hook another mod changed
+game/camera.cpp | the free camera's lens step | goes to FAPS.log: which hook another mod changed
+game/camera.cpp | the free camera's pose step | the same
+game/camera.cpp | the free camera's scene step | the same
+game/objects.cpp | %s could not be routed (%d, %d) | the developer's: how pinned items are drawn where the scene has them
+game/objects.cpp | Item and scene node updates routed; %d item(s) pinned. | the same
+game/objects.cpp | Item updates not routed yet. | the same
+game/objects.cpp | Item updates not routed: | the same
+game/journal.cpp | # F.A.P.S: what a scene changed and has not put back yet... | the head of a file F.A.P.S keeps
+game/stage.cpp | not drawn | goes to FAPS.log: how the simulated skeletons do
+game/stage.cpp | | group of %zu... | the same
+game/stage.cpp | | role %d... | the same
+game/stage.cpp | | hold %zu... | the same
+game/stage.cpp | left arm | the same
+game/stage.cpp | left leg | the same
+game/stage.cpp | right arm | the same
+game/stage.cpp | right leg | the same
+game/stage.cpp | MMD camera '%s'... | goes to FAPS.log: how an MMD camera was corrected
+game/stage.cpp | not on the game's thread | goes to FAPS.log: why a character walking along was not moved
+game/stage.cpp | not a number | the same
+game/stage.cpp | the player, or gone | the same
+game/stage.cpp | no walk-along scene | the same
+game/stage.cpp | not cast in it, or not known to be grown yet | the same
+game/stage.cpp | stepped already this frame | the same
+game/stage.cpp | not drawn a moment ago | the same
+game/stage.cpp | their place can't be read | the same
+game/stage.cpp | too long a step | the same
+game/stage.cpp | the move was refused | the same
+game/stage.cpp | a child's body | goes to FAPS.log: why somebody is in no scene
+game/stage.cpp | small, and the game's files don't agree that they are grown | the same
+game/stage.cpp | small, and in none of the game's files | the same
+core/fit.cpp | This skeleton has no | goes to FAPS.log: why a character's build is not used
+core/fit.cpp | it has another number of bones | the same
+core/fit.cpp | m and its arm | the same
+core/fit.cpp | its legs measure | the same
+core/rig.cpp | The skeleton file is truncated. | one of the game's skeletons that is not read is passed over
+core/rig.cpp | Unsupported skeleton format. | the same
+core/rig.cpp | The skeleton has an invalid bone count. | the same
+core/rig.cpp | The skeleton has an invalid bone record. | the same
+core/rig.cpp | The skeleton has an unsupported hierarchy or rest rotation. | the same
+core/rig.cpp | Head | part of the skeletons' own names for bones
+core/rig.cpp | Neck | the same
+core/rig.cpp | Pelvis | the same
+core/rig.cpp | Spine | the same
+core/rig.cpp | Finger | the same
+core/motion.cpp | Hips | part of the names the bones of an MMD motion get
+core/motion.cpp | Spine | the same
+core/motion.cpp | Neck | the same
+core/motion.cpp | Head | the same
+core/motion.cpp | Left | the same
+core/motion.cpp | Right | the same
+core/motion.cpp | Thumb | the same
+core/motion.cpp | Index | the same
+core/motion.cpp | Middle | the same
+core/motion.cpp | Ring | the same
+core/motion.cpp | Pinky | the same
+core/motion.cpp | This face clip is for another skeleton. | one of the game's faces that is not read is passed over
+core/motion.cpp | This skeleton has no face. | the same
+core/motion.cpp | This clip moves no face. | the same
+core/archive.cpp | Invalid PAMT... | one of the game's indexes that is not read is counted in FAPS.log
+core/archive.cpp | Unreadable PAMT index | the same
+core/archive.cpp | Unsupported PAMT layout | the same
+core/archive.cpp | PAMT name nesting too deep | the same
+core/archive.cpp | Truncated PAMT index | the same
+
+# What is not found or not read in Skyrim's data is passed over: the sounds' own notes say what a scene goes without.
+core/plugin.cpp | * | a plugin that is not read is passed over, and nobody is told
+core/bsa.cpp | The archive could not be opened. | an archive that is not read is passed over, and nobody is told
+core/bsa.cpp | The file is not a BSA archive. | the same
+core/bsa.cpp | The archive is of a version F.A.P.S doesn't read (Fallout 4's and Starfield's are BA2). | the same
+core/bsa.cpp | The archive is an Xbox 360 one. | the same
+core/bsa.cpp | The archive keeps no folder or file names. | the same
+core/bsa.cpp | The archive's index... | the same
+core/bsa.cpp | The archive could not be read. | the same
+core/bsa.cpp | The archive's folder records are damaged. | the same
+core/bsa.cpp | The archive's file records are damaged. | the same
+core/bsa.cpp | The archive's file names are damaged. | the same
+core/bsa.cpp | The archive's names are longer than F.A.P.S reads. | the same
+core/skydata.cpp | It could not be opened. | an archive or plugin that is passed over, and nobody is told
+core/skydata.cpp | There was not enough memory to open it. | the same
+core/skydata.cpp | archives past the first | the same
+core/skydata.cpp | plugins past the first | the same
+core/skydata.cpp | were left out. | the same
+core/skydata.cpp | Default | the name of Mod Organizer's first profile
+core/skysound.cpp | It is too large. | a file of OStim's that is passed over, and nobody is told
+core/skysound.cpp | It isn't a JSON object. | the same
+core/skysound.cpp | : no such sound in the plugins found. | the same
+core/skysound.cpp | : none of its sound files are there. | the same
+core/skysound.cpp | skse\\plugins\\ostim\\voice sets | a folder in Skyrim's data
+
+# Names that are written into packs or read from files: in every language they are what they are.
+core/skysound.cpp | Average | SexLab's and OStim's names for their voices, written into packs
+core/skysound.cpp | Breathy | the same
+core/skysound.cpp | Classic | the same
+core/skysound.cpp | Excitable | the same
+core/skysound.cpp | Mature | the same
+core/skysound.cpp | Quiet | the same
+core/skysound.cpp | Stimulated | the same
+core/skysound.cpp | Light | the same
+core/skysound.cpp | Calm | the same
+core/skysound.cpp | Neutral | the same
+core/skysound.cpp | Rough | the same
+core/skysound.cpp | Flat | the same
+core/skysound.cpp | Seductive | the same
+core/skysound.cpp | Shy | the same
+core/skysound.cpp | OStim female | the same
+core/skysound.cpp | OStim male | the same
+core/skyaudio.cpp | PCM WAV | a kind of sound file
+core/mmd.cpp | Vocaloid Motion Data 0002 | how a file of MMD's begins
+core/mmd.cpp | Vocaloid Motion Data file | the same
+core/mmd.cpp | Vocaloid Pose Data file | the same
+core/mmd.cpp | Missing MMD reference joint. | a table of F.A.P.S's own that cannot lack it
+core/mmd.cpp | mouth open | a face as packs name it
+core/mmd.cpp | eyes closed | the same
+game/stage.cpp | mouth open | a face as packs name it
+game/library.cpp | mouth open | a face as packs name it
+game/library.cpp | New pack | the name of a new pack, and what clips are for: written into packs
+game/library.cpp | Loop | the same
+game/library.cpp | Transition | the same
+game/library.cpp | Studio | what a pack was made from, written into it: core/tags.cpp has it for the windows
+game/library.cpp | Skyrim HKX | the same
+game/library.cpp | Other | the same
+game/library.cpp | SexLab P+ | the same
+game/library.cpp | From the SexLab pack | what a pack says about itself, written into it
+game/library.cpp | From the OStim pack | the same
+game/library.cpp | From the SexLab P+ pack | the same
+game/library.cpp | A transition into | the same
+
+# What F.A.P.S tells of its keys and its own files in FAPS.log.
+game/keys.h | it isn't a key code | goes to FAPS.log: a key in a settings file that is not used
+game/keys.h | is left out: | the same
+game/keys.h | Settings.ini's [Keys] | the same
+game/keys.h | FAPS.ini's [Keys] | the same
+game/keys.h | ) isn't used: Settings.ini's | the same
+game/keys.h | is. Change it in F.A.P.S's Settings. | the same
+game/keys.h | both have | goes to FAPS.log: two actions the files give one key
+game/keys.h | keeps it, | the same
+game/keys.h | has no key. | the same
+game/keys.h | again (turned on in Settings) | goes to FAPS.log: how the emergency key stands
+game/keys.h | again (Menu's key was changed without being pressed) | the same
+game/keys.h | still (a key was set, but not Menu's) | the same
+game/keys.h | (Settings.ini's EmergencyRetired=0 keeps it on) | the same
+game/keys.h | , is on | the same
+game/keys.h | : it opens F.A.P.S until Menu is given a key in Settings or F.A.P.S is opened with | the same
+game/keys.h | The emergency key, | the same
+game/keys.h | Menu was given a key in Settings | the same
+game/keys.h | F.A.P.S was opened with its own key | the same
+game/keys.h | keys were set already | the same
+game/keys.h | Settings.ini's EmergencyRetired says so | the same
+game/keys.h | ): F.A.P.S doesn't read it, so another mod can have it. | the same
+game/keys.h | , is retired ( | the same
+game/keys.h | 's key. | the same
+game/keys.h | No emergency key:... | the same
+game/keys.h | FAPS.ini | the name of a file
+game/keys.h | Settings.ini | the same
+core/shelf.cpp | is empty just now: another program may be writing it. | goes to FAPS.log: how reading and writing the player's own files went
+core/shelf.cpp | is not whole just now: another program may be writing it. | the same
+core/shelf.cpp | is there but cannot be read just now: another program may have it open, or it is blocked. | the same
+core/shelf.cpp | Until it can be read, nothing new is kept in it and it is not written. | the same
+core/shelf.cpp | could not be read, so it starts afresh. The file as it was is kept beside it as | the same
+core/shelf.cpp | has been read now. | the same
+core/shelf.cpp | has been written now. | the same
+core/shelf.cpp | could not be written just now: another program may have it open, or it is read-only. What was changed holds until the game closes, and writing it is tried again. | the same
+
+# The windows: settings, IDs and names of files.
+ui/menu.cpp | FirstPerson... | what a setting is called in Settings.ini
+ui/menu.cpp | KeepCloseCharacters | the same
+ui/menu.cpp | MmdCamera... | the same
+ui/menu.cpp | ExactAlignment | the same
+ui/menu.cpp | LoopPacks | the same
+ui/menu.cpp | AutoNext... | the same
+ui/menu.cpp | FreeCameraSpeed | the same
+ui/menu.cpp | FreeCameraSensitivity | the same
+ui/menu.cpp | mmdCamera.... | what a pack's own correction is called in Library.json
+ui/menu.cpp | translating | an ID
+ui/menu.cpp | Advanced: ... | which settings of the simulated skeletons go together (game/stage.cpp): each has its own heading beside it
+ui/menu.cpp | / Language | beside the player's own word for it, so that somebody who can't read what is chosen finds the way back
+ui/menu.cpp | Folders.json | the name of a file
+ui/menu.cpp | Library.json | the same
+ui/menu.cpp | \\Fonts\\ | Windows' own folder of fonts
+ui/menu.cpp | YuGothM.ttc | one of Windows' fonts
+
+# What a pack was made from, as it is kept and compared; core/tags.cpp has those a language may have its own word for.
+ui/library_panel.cpp | All | which tab of the library is open: drawn as TRLC("tab", "All")
+ui/library_panel.cpp | FBX | a kind of file, or what a pack was made for
+ui/library_panel.cpp | GLB | the same
+ui/library_panel.cpp | glTF | the same
+ui/library_panel.cpp | MMD | the same
+ui/library_panel.cpp | Skyrim HKX | the same
+ui/library_panel.cpp | SexLab | the same
+ui/library_panel.cpp | SexLab P+ | the same
+ui/library_panel.cpp | OStim | the same
+ui/library_panel.cpp | Studio | the same: core/tags.cpp has it for the windows
+core/tags.cpp | Skyrim HKX | a kind of file, or what a pack was made for
+core/tags.cpp | SexLab P+ | the same
+core/tags.cpp | Devious Devices | the name of a mod
+core/tags.cpp | Open Animations | who made a pack: a name
+core/tags.cpp | Billyy | the same
+core/tags.cpp | Leito | the same
+core/tags.cpp | Earlier imports | what a pack of before is said to be made from, as it is compared: in the vocabulary above it is marked
+core/cast.cpp | Horse | part of the game's own names for what is no person
+core/cast.cpp | Gimmick | the same
+
+# The Studio, and the tables it and Settings are made of.
+ui/builder.cpp | Action | what an action is called until it is chosen, as packs keep it
+ui/builder.cpp | Section... | the name of a new stage, written into the pack
+ui/builder.cpp | Shot... | the name of a new shot, written into the pack
+ui/builder.cpp | Character... | the name of a new character, written into the pack
+ui/builder.cpp | Hide... | the name of an action, written into the pack
+ui/builder.cpp | Show... | the same
+ui/builder.cpp | New pack | the name of a new pack, written into it
+ui/builder.cpp | NHW_Lyselia_Unique | the game's own name for somebody, as an example
+game/actions.cpp | Lyselia | a character's name
+game/actions.cpp | Bari | the same
+game/actions.cpp | Areciel | the same
+game/actions.cpp | Elowen | the same
+game/actions.cpp | Sylvia | the same
+game/actions.cpp | White Crow | the same
+game/actions.cpp | Hex Appeal | the name of a mod
+game/compat.cpp | Hex Appeal | the name of a mod
+game/compat.cpp | Witching Hour | the same
+game/compat.cpp | Instant Surgery | the same
+game/compat.cpp | Kliffhanger | the same
+core/pack.cpp | Pack | a folder's name, where a pack's own cannot be one
+core/pack.cpp | the end | what a pack's button says for {next} after its last stage: another mod is told it too, through the SDK
+core/pack.cpp | Next stage | a pack's buttons as it is kept; where it is drawn it is marked (ui/menu.cpp, ui/builder.cpp)
+core/pack.h | Next stage | the same
+core/pack.cpp | Shot | the name of a new shot, written into its pack
+core/pack.h | Shot | the same
+core/tuning.cpp | Speed | a setting's name in FAPS.ini; what Settings calls it is marked beside it
+core/tuning.cpp | Travel | the same
+core/tuning.cpp | Floor | the same
+core/tuning.cpp | Contacts | the same
+core/tuning.cpp | Clearance | the same
+core/tuning.cpp | Face | the same
+core/tuning.cpp | Offsets | the same
+core/tuning.cpp | Spacing | the same
+core/tuning.cpp | Height | the same
+core/tuning.cpp | Centre | the same
+core/tuning.cpp | Blinks | the same
+core/tuning.cpp | Anim | part of a section's name in FAPS.ini
+core/tuning.cpp | Mmd | the same
+core/tuning.cpp | Skyrim | the same
+game/stage.cpp | On | a setting's name in FAPS.ini; what Settings calls it is marked beside it
+game/stage.cpp | Speed | the same
+game/stage.cpp | Gravity | the same
+game/stage.cpp | Damping | the same
+game/stage.cpp | Rounds | the same
+game/stage.cpp | Faces | the same
+
+# Added with 0.6.106.
+ui/menu.cpp | HudHidesGame | a settings key
+ui/menu.cpp | HudHidesNext | a settings key
+ui/menu.cpp | HudHidesNotes | a settings key
+ui/menu.cpp | KeysPage | a settings key
+game/keys.h | again (turned on by the player) | goes to FAPS.log: how the emergency key stands
+game/keys.h | : it opens F.A.P.S until Menu is given a key or F.A.P.S is opened with | the same
+game/keys.h | Menu was given a key | the same
+core/pack.cpp | Pack | the folder of a pack whose name cannot be one
+core/pack.cpp | the end | stands inside the words an author gave a button
+core/pack.cpp | Next stage | written into packs
+core/pack.cpp | Shot | written into packs
+core/pack.h | Next stage | written into packs
+core/pack.h | Shot | written into packs
+game/compat.cpp | Hex Appeal | the name of a mod
+game/compat.cpp | Witching Hour | the name of a mod
+game/compat.cpp | Instant Surgery | the name of a mod
+game/compat.cpp | Kliffhanger | the name of a mod
+core/children.h | * | compared with the game's own names for things
+core\census.cpp | * | parts of the game's own files, and words for the log

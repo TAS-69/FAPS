@@ -33,7 +33,26 @@ On the timeline:
 
 - **drag** a block to move it;
 - **drag its ends** to trim it;
+- **drag it up or down** to give it to another character;
+- **click it** for its handles: the round knobs along its top set how gently it comes in and goes;
+- hold **Alt** as you drag to go slowly and precisely, or **right-click** before letting go to put it back;
 - **click or drag the ruler** to scrub, and the characters show that moment straight away.
+
+Working on more than one block?
+
+- hold **Shift** and click blocks, or drag a box over the empty lanes, to select several: they move, copy and delete
+  together;
+- hold **Shift** as you drag a block and everything after it goes along, which is how you make room in the middle;
+- **Copy** what is selected, move the playhead, and **Paste**, here or in another pack;
+- **Split** cuts what is selected in two at the playhead.
+
+A panel by the pointer shows the times as you drag, and blocks catch on each other's edges, so two animations meet
+without a gap. A gold stitch between them says they do; a red mark says there is still a sliver of a gap, and the body
+would twitch in it. Rest the pointer on anything you wonder about and it says what it means.
+
+To get around, turn the **wheel** to zoom at the pointer, and **drag the lanes** where they are empty to move along. Lost?
+**Fit**, then **Everything**. [Getting around](Studio#getting-around), [Dragging](Studio#dragging),
+[Several at once](Studio#several-at-once) and [Handles](Studio#handles) have the rest.
 
 ## 4. Add music
 
@@ -57,7 +76,13 @@ Already have an animation where hands rest on a partner? **Find holds** finds th
 ## 6. Give it a name and save it
 
 Click empty space on the timeline to see the pack's own controls: **Pack name**, **Author**, **Version**, **At the end**,
-**Buttons say** and **About**. There is no Save button: it is already saved.
+**Buttons say**, **About** and **Tags**, the words people find it by. There is no Save button: it is already saved.
+
+Is a part meant for somebody in particular? Click the character's name and choose **Who may play it**: the player only,
+never the player, or characters you name. See [Character](Studio#character-role).
+
+A pack made with **New** is yours from the start, so its tags and rules are written into it. If the Studio says that a
+pack isn't marked as yours and you did make it, press **This pack is mine**.
 
 ## 7. Share it
 

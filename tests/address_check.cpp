@@ -46,5 +46,10 @@ int wmain(int argc, wchar_t** argv) {
     show("nodeWorld", a.nodeWorld);
     show("renderHud", a.renderHud);
     show("HUD site", a.hudSite);
+    show("lensComposer", a.lensComposer);
+    // 7e0 on every build seen (Kliffhanger's two and 6b2386b5): the composer stands just after the camera's pose update.
+    if (a.lensComposer && a.cameraPose) show("lens - pose", a.lensComposer - a.cameraPose);
+    show("lens hide flag", a.lensHideFlag);
+    for (std::uint32_t i = 0; i < a.lensSiteCount; ++i) show("lens site", a.lensSites[i]);
     return a.ready && a.missing.empty() ? 0 : 1;
 }

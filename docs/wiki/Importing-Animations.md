@@ -15,8 +15,9 @@
 | **SexLab scene lists** (`.json`) | A SexLab Animation Loader pack's `SLAnims\json\*.json`: every scene in it becomes a pack. See [Skyrim animations](#skyrim-animations) |
 
 The file needs a humanoid skeleton and at least one animation. A mesh is not needed; F.A.P.S only reads the skeleton and
-its motion. MMD files carry no skeleton, so F.A.P.S poses a standard MMD skeleton of its own for them. Skyrim's clips
-carry none either; F.A.P.S reads Skyrim's own.
+its motion (an FBX from Blender is the one place a mesh helps: see [Exporting from Blender](#exporting-from-blender)).
+MMD files carry no skeleton, so F.A.P.S poses a standard MMD skeleton of its own for them. Skyrim's clips carry none
+either; F.A.P.S reads Skyrim's own.
 
 ## Where animations come from
 
@@ -58,8 +59,14 @@ Unreal, Unity, VRM (`J_Bip_`), 3ds Max Biped (`Bip01`, `Bip001`), Character Crea
 as `Hips`, `Spine`, `LeftUpperArm`.
 
 **A neutral starting point.** The file's most neutral rest pose is used: its skin bind pose, else its bind pose, else
-its joint orientations, else its nodes' defaults. Both the file's skeleton and the game's are brought to one reference
-stance, so a **T-pose** or **A-pose** file lands exactly on the game's bent-armed skeletons.
+its joint orientations, else its nodes' defaults. A file with no bind pose whose nodes plainly rest in a frame of the
+animation (kneeling, lying, lopsided: whatever was showing when it was exported) has its own animation searched for a
+frame that is a rest pose, standing straight on flat feet and the same on both sides, and that is taken. Where there is
+none, the rest pose is worked out from the skeleton's own shape, which never changes while it moves: where each joint
+sits on the next says where every limb points, the hip and shoulder joints say what is level, and the knees and toes
+say which side is the left. That gives a person's stance, so a skeleton built like an animal's keeps the pose its nodes
+rest in instead. Both the file's skeleton and the game's are brought to one reference stance, so a **T-pose** or
+**A-pose** file lands exactly on the game's bent-armed skeletons.
 
 **Any build.** Turns come from the file; lengths and scale come from the character as drawn, so presets, sliders and
 mods that reshape the skeleton are followed. Characters animated together are fitted at one scale, so a duet stays
@@ -88,11 +95,51 @@ between them. A single animation can be up to 30 minutes long.
 - **Blender**: any armature with recognisable bone names works; Rigify is not needed. A Rigify rig exports as it is:
   F.A.P.S reads its deform (`DEF-`) bones and leaves its controls, mechanism bones and widgets alone, so "Only Deform
   Bones" is tidier but not required. Apply scale on the armature before exporting, turn "Add Leaf Bones" off, and use
-  FBX's "Bake Animation" or glTF's default export.
+  FBX's "Bake Animation" or glTF's default export. The settings that matter are under
+  [Exporting from Blender](#exporting-from-blender).
 - **Floors**: F.A.P.S takes the floor as the flat ground under the first character. Slopes and stairs are not followed
   yet, so play lying and kneeling scenes on flat ground.
 - **Hands through bodies?** If the character's replacement body is fuller than their skeleton suggests, set
   [Body](Bodies).
+
+## Exporting from Blender
+
+One simple character was exported from Blender (5.3) 140 ways and read back pose by pose. What came of it:
+
+- **GLB is the safe choice.** Blender writes the character's real rest pose into a GLB whatever frame is showing. One
+  character with one action needs nothing changed; leave **+Y Up** ticked.
+- **An FBX of the armature alone has no rest pose.** It rests in whatever frame is showing when you press Export, and
+  a kneeling or turned frame used to come in with every pose reversed or turned. F.A.P.S now does without one: it
+  looks through the animation for a frame that is a rest pose (standing straight on flat feet, the same on both
+  sides), and where there is none (a kneeling loop, a single pose, a dance whose first frame was showing) it works the
+  rest pose out from the skeleton's own shape, standing as a person does. Arms, legs and hands then come in as you
+  posed them, and a lean, a bow or lying down is kept, whichever frame was showing. The character is taken to be made
+  facing the front of its armature (-Y in Blender, where most rigs face), so a scene that begins with its back turned
+  begins that way here too.
+- **What still wants the mesh, or GLB.** A skeleton's shape does not hold the curve its maker gave the back or how
+  the shoulders lie at rest. Worked out from the shape, the back and head can sit up to 8 degrees off on a Mixamo
+  skeleton (the neck of some rigs 15), the shoulders 10 to 15, and the feet as much where the character never stands
+  flat on them. To have those exact too, select the body mesh together with the armature, or export GLB. Always do that
+  for an animal, for a character made hunched, crouched or facing another way, and for a skeleton without toe bones
+  that never stands: a shape says too little of those.
+- **Bake Animation** (FBX) or **Sampling Animations** (glTF) on. Keys on IK controls only reach the body's own bones
+  that way; without it the limbs stay in the rest pose.
+- **Pose Position, not Rest Position** (the armature's Data tab) when you export. In Rest Position Blender writes the
+  rest pose into every frame and nothing moves.
+- **One action.** Blender exports every action in the file, and each comes in as a take, one after another. Delete or
+  unlink the ones you don't want, or export with glTF's Animation mode **Active Actions merged** (FBX: **All Actions**
+  and **NLA Strips** off). The same settings keep two characters in one file moving together.
+- **No negative scale** on the armature; apply rotation and scale (Ctrl+A) before animating, and mirror a pose with
+  Paste Flipped. A skeleton whose `.L` bones are on its right plays as the bones are named, the mirror image of what
+  Blender shows. Keep the toe bones: they tell F.A.P.S which way a character faces. To lay a character down, turn its
+  root or hips bone, not the armature object.
+- **Control bones**: name IK targets and poles with a prefix (`IK_`, `POLE_`, `CTRL_`) rather than a bare `knee`,
+  `elbow`, `ankle`, `wrist`, `hips` or `pelvis`, and keep the thighs and the spine parented under the hips bone. "Only
+  Deform Bones" is fine either way.
+
+The import's note says when a file had to be read around: no rest pose, a skeleton mirrored against its bone names, a
+scene left Z-up (it is stood up), an animation that never leaves its rest pose, or one that only keys bones outside the
+body.
 
 ## Skyrim animations
 
@@ -101,6 +148,9 @@ setup (getting XP32's skeleton, where it goes, what to import) see [Skyrim anima
 
 - **A clip** (`.hkx`): import it like any other animation. Spline-compressed and uncompressed clips both read, fingers
   included, and the clip is fitted to each Crimson Desert body as any animation is.
+- **Companion faces and sounds** from matching audio (Skyrim's own `.xwm` and `.fuz` too), binary `SoundPlay` markers
+  (loose audio beside the clip, or the plugins' sound records), and timed face and audio cues from a matching
+  `.faps.json`. See [Faces and sounds](Skyrim-Animations#faces-and-sounds).
 - **A SexLab pack**: import its scene list, `SLAnims\json\<name>.json`, from the pack's own folder (or from Skyrim's
   `Data` folder once installed). Every scene becomes a pack:
   - its actors are the characters (Female 1, Male 1...), standing where their clips put them, so partners stay together;
@@ -108,8 +158,8 @@ setup (getting XP32's skeleton, where it goes, what to import) see [Skyrim anima
   - each actor's offsets for a stage (forward, side, up, turn) move their clip;
   - an open mouth in a stage is the **mouth open** face.
 
-  The import's note names what is not carried over yet: creatures, props (animated objects), strap-ons, the schlong's
-  bend (SOS) and SexLab's sound sets.
+  The import's note names what is not carried over yet: creatures, props (animated objects), strap-ons and the
+  schlong's bend (SOS).
 - **An OStim NG scene**: import a scene file from the pack's `SKSE\Plugins\OStim\scenes` (pick as many as you like).
   Each becomes a pack: its actors are the characters, each of its speeds is a stage that loops until **Next stage** (a
   transition plays once), and an actor whose feet are off the ground, or a scene on furniture, is not pulled down to
@@ -119,6 +169,9 @@ setup (getting XP32's skeleton, where it goes, what to import) see [Skyrim anima
   position's offset moving its clip, and a stage of fixed length playing once. A P+ patch holds only the scenes, so
   import it from Skyrim's `Data` folder with the SexLab pack it patches installed. The pack's own SexLab scene list
   imports from there too, P+ or not.
+- **Their sounds**: SexLab's effects and moans for SexLab and P+ scenes, OStim's sounds for OStim scenes, and an
+  OSoundtracks song (Ballroom Dancing's) come along when their files are found, timed to the animation's beats. See
+  [A scene's own sounds](Skyrim-Animations#a-scenes-own-sounds).
 
 Clips may be in Havok's binary form or its XML form (as Leito's and some of BakaFactory's are). Clips made for a newer
 XP32 Maximum Skeleton than yours move a few bones yours lacks (breasts, genitals and the like): the body is read as
@@ -128,7 +181,7 @@ animations made for people. Packs' deep folders are fine, past Windows' old 260-
 **Skyrim's skeleton.** Skyrim's clips name no bones; they drive Skyrim's skeleton in order. F.A.P.S takes the skeleton from
 `meshes\actors\character\character assets\skeleton.hkx`: the one beside the clip when the clip lies in such a folder, or
 else Skyrim Special Edition's own. SexLab and OStim packs are made for XP32 Maximum Skeleton, so have it installed in
-Skyrim. Plain Skyrim keeps its skeleton inside its archives, which F.A.P.S does not read, and Mod Organizer keeps XP32
+Skyrim. Plain Skyrim keeps its skeleton inside its archives, which F.A.P.S reads for sounds only, and Mod Organizer keeps XP32
 out of `Data`; then, or without Skyrim on the computer, keep the skeleton with your packs: see
 [Skyrim animations](Skyrim-Animations#step-1-put-the-skeleton-where-faps-finds-it).
 

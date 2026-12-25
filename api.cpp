@@ -398,8 +398,7 @@ std::uint32_t FAPS_CALL actionList(FapsActionInfo* out, std::uint32_t capacity) 
 int FAPS_CALL runAction(const char* action, void* actor, const char* value, const char* extra) {
     try {
         if (text(action).empty() || !actor) return 0;
-        stage::runNow(text(action), reinterpret_cast<std::uintptr_t>(actor), text(value), text(extra));
-        return 1;
+        return stage::runNow(text(action), reinterpret_cast<std::uintptr_t>(actor), text(value), text(extra)) ? 1 : 0;
     } catch (...) { return 0; }
 }
 std::uint32_t FAPS_CALL partList(void* actor, FapsPart* out, std::uint32_t capacity) {
@@ -460,6 +459,78 @@ std::vector<AnySetting> allSettings() {
     }
     for (const auto& s : stage::simulationSettings())
         out.push_back({"Simulation." + s.key, s.label, s.group, s.flag, s.low, s.high, s.fallback, s.value});
+    // Stages that move on by themselves, clean screen and the free camera's feel, the window's own as well. After every
+    // setting 1.0.5 lists; before exact alignment and those below it, which are held to come right after one another.
+    const struct { const char* key; const char* label; bool flag; double low, high, fallback; } eased[]{
+        {"AutoNext", "Stages move on (0 with Next, 1 after laps, 2 after seconds)", false, 0., 2., 0.},
+        {"AutoNextLaps", "Stages move on after (laps)", false, 1., 50., 3.},
+        {"AutoNextSeconds", "Stages move on after (seconds)", false, 1., 600., 15.},
+        {"HudHidesGame", "Hiding the HUD hides the game's HUD", true, 0., 1., 1.},
+        {"HudHidesNext", "Hiding the HUD hides the Next button", true, 0., 1., 0.},
+        {"HudHidesNotes", "Hiding the HUD hides F.A.P.S's notes", true, 0., 1., 0.},
+        {"KeysPage", "F.A.P.S's keys in its first window", false, 0., 2., 0.},
+        {"FreeCameraSpeed", "Free camera speed", false, .25, 4., 1.},
+        {"FreeCameraSensitivity", "Free camera mouse sensitivity", false, .1, 5., 1.},
+    };
+    for (const auto& w : eased) {
+        float now = 0.f;
+        ui::uiSetting(w.key, now);
+        out.push_back({std::string("Settings.") + w.key, w.label, "Settings", w.flag, w.low, w.high, w.fallback, now});
+    }
+    // Exact alignment and packs looping, also the window's own ("Settings.<key>"; a pack's own Loop, given in the Play
+    // window, is in the player's Library.json). After every setting 1.0.5 lists, and before those below, which are held
+    // to come right after one another.
+    const struct { const char* key; const char* label; } playing[]{
+        {"ExactAlignment", "Exact alignment"},
+        {"LoopPacks", "Loop packs smoothly"},
+    };
+    for (const auto& w : playing) {
+        float now = 0.f;
+        ui::uiSetting(w.key, now);
+        out.push_back({std::string("Settings.") + w.key, w.label, "Settings", true, 0., 1., 0., now});
+    }
+    // MMD cameras corrected, as every pack has it ("Settings.<key>"; a pack's own, given in the Play window, is in the
+    // player's Library.json and not a setting). After every setting 1.0.5 lists, so each of those is still found by
+    // its number; and before first person's, which no release has listed yet and which are held to be the last
+    // (tests\sdk_pov_tests.c).
+    const struct { const char* key; const char* label; bool flag; double low, high, fallback; } corrected[]{
+        {"MmdCameraCorrect", "Correct MMD cameras", true, 0., 1., 0.},
+        {"MmdCameraAuto", "Correct MMD cameras: Auto", true, 0., 1., 1.},
+        {"MmdCameraOffset", "Correct MMD cameras: offset (cm)", false, -60., 60., 0.},
+        {"MmdCameraLens", "MMD cameras use their own lens", true, 0., 1., 1.},
+    };
+    for (const auto& w : corrected) {
+        float now = 0.f;
+        ui::uiSetting(w.key, now);
+        out.push_back({std::string("Settings.") + w.key, w.label, "Settings", w.flag, w.low, w.high, w.fallback, now});
+    }
+    // First person and the close-character switch, also the window's own ("Settings.<key>"). After everything that was
+    // there before them, so each setting a mod finds by its number is still the one it was.
+    const struct { const char* key; const char* label; bool flag; double low, high, fallback; } later[]{
+        {"FirstPerson", "First person view", true, 0., 1., 0.},
+        {"FirstPersonRole", "Whose eyes (0 your own role, or the role's number)", false, 0., 16., 0.},
+        {"FirstPersonHeadTracking", "Head tracking (off: level horizon)", true, 0., 1., 1.},
+        {"FirstPersonTurnWithHead", "Turn with the head (level horizon)", true, 0., 1., 1.},
+        {"FirstPersonEyeUp", "Eye up (cm)", false, pov::eyeRange.low, pov::eyeRange.high, 0.},
+        {"FirstPersonEyeForward", "Eye forward (cm)", false, pov::eyeRange.low, pov::eyeRange.high, 0.},
+        {"FirstPersonEyeSide", "Eye side (cm)", false, pov::eyeRange.low, pov::eyeRange.high, 0.},
+        {"FirstPersonSensitivity", "Mouse sensitivity", false, pov::sensitivityRange.low, pov::sensitivityRange.high, 1.},
+        {"FirstPersonInvertY", "Invert Y", true, 0., 1., 0.},
+        {"FirstPersonLookYaw", "Look left and right (degrees)", false, pov::yawLimitRange.low, pov::yawLimitRange.high, 90.},
+        {"FirstPersonLookPitch", "Look up and down (degrees)", false, pov::pitchLimitRange.low, pov::pitchLimitRange.high, 60.},
+        {"FirstPersonSmoothing", "Smoothing (seconds)", false, pov::smoothRange.low, pov::smoothRange.high, 0.},
+        {"FirstPersonAboveFloor", "Keep above the floor", true, 0., 1., 1.},
+        {"FirstPersonFloorMargin", "Floor margin (cm)", false, pov::floorMarginRange.low, pov::floorMarginRange.high, 5.},
+        {"FirstPersonHideHeadgear", "Hide your own headgear", true, 0., 1., 1.},
+        {"FirstPersonHideHead", "Hide your own head too (trial)", true, 0., 1., 0.},
+        {"KeepCloseCharacters", "Keep characters drawn when the camera is close", true, 0., 1., 1.},
+    };
+    for (const auto& w : later) {
+        float now = 0.f;
+        ui::uiSetting(w.key, now);
+        out.push_back({std::string("Settings.") + w.key, w.label, std::string(w.key).rfind("FirstPerson", 0) == 0 ? "First person" : "Settings", w.flag,
+                       w.low, w.high, w.fallback, now});
+    }
     return out;
 }
 

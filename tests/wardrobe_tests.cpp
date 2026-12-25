@@ -1,5 +1,6 @@
 // Drives the wardrobe's held-part guard against a pretend part switch: the game's own changes that go against a held
-// part are left out, F.A.P.S's own pass, and everything else goes through as asked.
+// part are left out, F.A.P.S's own pass, and everything else goes through as asked; and letting go of a part goes back to
+// what the game last asked for it, which is what it was before unless the game went to change it meanwhile.
 #include "../game/addresses.h"
 #include "../game/routes.h"
 #include "../game/wardrobe.h"
@@ -96,7 +97,10 @@ bool installRoutes(Route* routes, std::size_t count, std::string&, bool&) {
     }
     return true;
 }
-bool actorAlive(std::uintptr_t actor) { return actor == kliff.id() || actor == witch.id(); }
+bool gone = false;  // the game has lost the witch
+std::uint32_t witchKey = 1002940;
+bool actorAlive(std::uintptr_t actor) { return actor == kliff.id() || (actor == witch.id() && !gone); }
+std::uint32_t characterKey(std::uintptr_t actor) { return actor == kliff.id() ? 101 : witchKey; }
 std::uint32_t partKey(const std::string& part) { return keys.count(part) ? keys[part] : 0; }
 bool ownPartChange() { return own; }
 // F.A.P.S's own switching goes through partSet, so through the last routed site, marked as its own.
@@ -113,6 +117,9 @@ bool showPart(std::uintptr_t actor, const std::string& part, bool visible, bool*
     return true;
 }
 }
+
+unsigned long long now = 100000;
+unsigned long long clockNow() { return now; }
 
 int main() {
     using namespace faps;
@@ -211,6 +218,126 @@ int main() {
     gameSwitch(0, k2, {keys["Bow"]}, false);
     gameSwitch(1, w, {keys["Quiver"]}, true);
     check(switchCalls == 2 && !shownNow(kliff, "Bow") && shownNow(witch, "Quiver"), "nothing is held back once nothing is held");
+
+    std::printf("Let go of, a part goes back to what the game last asked for it\n");
+    const auto put = [&](const char* part, bool shown) { state[{k2, keys[part]}] = shown; };
+    put("Shield", true);
+    put("Bow", false);
+    put("Helm", true);
+    bool back = true;
+    check(!wardrobe::goesBackTo(kliff.id(), "Shield", back), "a part not held goes back to nothing");
+    for (const auto* part : {"Shield", "Bow", "Helm"}) wardrobe::hold(kliff.id(), part, false);
+    check(wardrobe::goesBackTo(kliff.id(), "Shield", back) && back && wardrobe::goesBackTo(kliff.id(), "Bow", back) && !back,
+          "with nothing asked, to what it was before");
+    gameSwitch(0, k2, {keys["Shield"]}, false);
+    gameSwitch(0, k2, {keys["Bow"]}, true);
+    check(wardrobe::goesBackTo(kliff.id(), "Shield", back) && !back && wardrobe::goesBackTo(kliff.id(), "Bow", back) && back,
+          "a shield sheathed and a bow drawn meanwhile, to that");
+    gameSwitch(0, k2, {keys["Bow"]}, false);
+    wardrobe::hold(kliff.id(), "Bow", true);  // the scene shows it now: still the same hold
+    check(shownNow(kliff, "Bow") && wardrobe::goesBackTo(kliff.id(), "Bow", back) && !back, "the last ask counts, whatever the scene holds it as");
+    for (const auto* part : {"Shield", "Bow", "Helm"}) wardrobe::release(kliff.id(), part);
+    check(!shownNow(kliff, "Shield") && !shownNow(kliff, "Bow") && shownNow(kliff, "Helm"), "and each is so once let go of");
+    // An ask in the very frame it is let go, and all at once.
+    wardrobe::hold(kliff.id(), "Helm", false);
+    wardrobe::hold(kliff.id(), "Bow", false);
+    gameSwitch(1, k2, {keys["Helm"], keys["Bow"]}, true);
+    gameSwitch(1, k2, {keys["Helm"]}, false);
+    wardrobe::releaseAll();
+    check(!shownNow(kliff, "Helm") && shownNow(kliff, "Bow"), "asked in the same frame, and all let go at once, too");
+    // Asked for before it was held is not asked since.
+    gameSwitch(0, k2, {keys["Helm"]}, true);
+    wardrobe::hold(kliff.id(), "Helm", false);
+    check(wardrobe::goesBackTo(kliff.id(), "Helm", back) && back, "a new hold begins from what the part was then");
+    std::vector<std::uint32_t> long_(100, 99);
+    long_[7] = keys["Helm"];
+    gameSwitch(0, k2, long_, false);
+    check(wardrobe::goesBackTo(kliff.id(), "Helm", back) && !back, "a list too long to thin out is heard as well");
+    wardrobe::releaseAll();
+
+    std::printf("The game loses the witch for a moment\n");
+    wardrobe::setClockForTests(&clockNow);
+    // As the game has her: what is so many ticks of a sixtieth of a second later.
+    const auto after = [&](int ticks) {
+        for (int i = 0; i < ticks; ++i) {
+            now += 16;
+            wardrobe::tick();
+        }
+    };
+    const auto wear = [&](bool shield, bool quiver) {
+        state[{w, keys["Shield"]}] = shield;
+        state[{w, keys["Quiver"]}] = quiver;
+    };
+    wear(true, false);
+    wardrobe::hold(witch.id(), "Shield", false);
+    wardrobe::hold(witch.id(), "Quiver", true);
+    after(2);
+    gone = true;
+    after(3);
+    check(wardrobe::goesBackTo(witch.id(), "Shield", back) && back, "what is held of someone lost for a moment is still held");
+    gameSwitch(0, w, {keys["Shield"]}, true);
+    check(shownNow(witch, "Shield"), "though nothing of the game's is held back meanwhile: their place may be another's");
+    gone = false;
+    after(1);
+    check(!shownNow(witch, "Shield") && shownNow(witch, "Quiver"), "back, they are as the scene wants them, in that frame");
+    gameSwitch(0, w, {keys["Shield"]}, true);
+    check(!shownNow(witch, "Shield"), "and the guard is up again");
+    wardrobe::releaseAll();
+    check(shownNow(witch, "Shield") && !shownNow(witch, "Quiver"), "let go of, each goes back to what it was before");
+    // Let go of while the game has lost her.
+    wardrobe::hold(witch.id(), "Shield", false);
+    after(1);
+    gone = true;
+    after(2);
+    wardrobe::release(witch.id(), "Shield");
+    check(!wardrobe::goesBackTo(witch.id(), "Shield", back), "let go of while they are away, it is not held any more");
+    after(3);
+    gone = false;
+    after(1);
+    check(shownNow(witch, "Shield"), "and is put back once they are there again");
+    gameSwitch(0, w, {keys["Shield"]}, false);
+    check(!shownNow(witch, "Shield"), "and the game's own from then on");
+    // Let go of in the very frames she is away.
+    wear(true, false);
+    wardrobe::hold(witch.id(), "Shield", false);
+    after(1);
+    gone = true;
+    wardrobe::release(witch.id(), "Shield");
+    gone = false;
+    after(1);
+    check(shownNow(witch, "Shield"), "however short that was");
+    // Held anew by the next scene before she is back.
+    wardrobe::hold(witch.id(), "Shield", false);
+    after(1);
+    gone = true;
+    after(1);
+    wardrobe::release(witch.id(), "Shield");
+    gone = false;
+    wardrobe::hold(witch.id(), "Shield", false);
+    after(20);
+    check(!shownNow(witch, "Shield") && wardrobe::goesBackTo(witch.id(), "Shield", back) && back, "held again before it was put back, it goes back to what it was before either");
+    // Gone for good, and somebody else in her place in memory.
+    gone = true;
+    after(300);
+    gone = false;
+    wear(false, false);
+    after(20);
+    check(!wardrobe::goesBackTo(witch.id(), "Shield", back) && !shownNow(witch, "Shield"), "of someone gone for more than a few seconds nothing is kept");
+    wear(true, false);
+    wardrobe::hold(witch.id(), "Shield", false);
+    after(1);
+    gone = true;
+    after(2);
+    gone = false;
+    witchKey = 204;
+    state[{w, keys["Shield"]}] = true;
+    after(20);
+    check(shownNow(witch, "Shield") && !wardrobe::goesBackTo(witch.id(), "Shield", back), "and somebody else in their place in memory is left alone");
+    wardrobe::hold(witch.id(), "Shield", false);
+    wardrobe::givesBack(witch.id(), "Shield", false);
+    wardrobe::release(witch.id(), "Shield");
+    check(!shownNow(witch, "Shield"), "a part held anew goes back to what it is said to, should that be known better");
+    wardrobe::setClockForTests(nullptr);
 
     std::printf("%s\n", failures ? "Held part checks FAILED" : "Held part checks passed");
     return failures ? 1 : 0;

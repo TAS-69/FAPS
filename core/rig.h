@@ -40,8 +40,8 @@ struct Rig {
 
 // Reads a .pab skeleton. Throws std::runtime_error when the bytes are not one.
 Rig readRig(std::string path, const Bytes& bytes);
-// Whose body a game model is, by its file (character/model/1_pc/2_phw/phw_01.pab: human, woman): "male", "female", or
-// empty when it does not say.
+// Whose body a game model is, by its file (character/model/1_pc/2_phw/phw_01.pab: human, woman; 19_ppdm/ppdm_01.pab: a
+// man too): "male", "female", or empty when it does not say.
 std::string bodySex(const std::string& modelPath);
 
 // The standard humanoid joints. Source skeletons and game skeletons meet here.

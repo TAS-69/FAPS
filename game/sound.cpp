@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include "sound.h"
+#include "../core/lang.h"
 
 #include <mfapi.h>
 #include <mfidl.h>
@@ -19,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -42,6 +44,7 @@ struct File {
     State state = State::loading;
     std::shared_ptr<const Track> track;
     std::string error;
+    ULONGLONG asked = 0;  // when it was last asked for: a scene playing it, or a pack showing its wave, asks every frame
 };
 
 // A voice is streamed through a time stretcher, so it can play faster or slower and keep its pitch: overlapping
@@ -61,6 +64,9 @@ struct Stream final : IXAudio2VoiceCallback {
     static constexpr int queued = 4;
     std::array<std::vector<std::int16_t>, queued> out;
     int next = 0;
+    // A fade to silence as the voice stops: the sound itself lowered frame by frame (XAudio2's own volume ramp lasts a few
+    // milliseconds), then the stream ends.
+    float gain = 1.f, fall = 0.f;  // fall: the gain lost each frame, 0 while not fading
     std::uint64_t produced = 0;
     struct Mark { std::uint64_t out; double in; float rate; };
     std::deque<Mark> marks;
@@ -95,6 +101,7 @@ struct Stream final : IXAudio2VoiceCallback {
         const float r = std::clamp(rate.load(), .1f, 4.f);
         const auto total = static_cast<double>(track->frames());
         if (!loop && read >= total + hop) return false;
+        if (fall > 0.f && gain <= 0.f) return false;
         auto target = static_cast<std::int64_t>(std::floor(read));
         if (!first) {
             // Where the last window would have gone on, and the place near `target` that sounds most like it.
@@ -119,13 +126,15 @@ struct Stream final : IXAudio2VoiceCallback {
                 target = chosen;
             }
         }
-        for (int n = 0; n < hop; ++n)
+        for (int n = 0; n < hop; ++n) {
             for (int c = 0; c < channels; ++c) {
                 const auto i = static_cast<std::size_t>(n * channels + c);
                 const float v = tail[i] + at(target + n, c) * shape[static_cast<std::size_t>(n)];
-                to[i] = static_cast<std::int16_t>(std::clamp(v * 32768.f, -32768.f, 32767.f));
+                to[i] = static_cast<std::int16_t>(std::clamp(v * gain * 32768.f, -32768.f, 32767.f));
                 tail[i] = at(target + hop + n, c) * shape[static_cast<std::size_t>(hop + n)];
             }
+            if (fall > 0.f) gain = (std::max)(0.f, gain - fall);
+        }
         marks.push_back({produced, read, r});
         while (marks.size() > 64) marks.pop_front();
         produced += static_cast<std::uint64_t>(hop);
@@ -134,6 +143,10 @@ struct Stream final : IXAudio2VoiceCallback {
         if (loop && read >= total) read -= total;
         first = false;
         return true;
+    }
+    void fadeOut(double seconds) {
+        std::lock_guard hold(lock);
+        fall = static_cast<float>(1. / (std::max)(1., seconds * track->format.nSamplesPerSec));
     }
     void submit() {
         std::lock_guard hold(lock);
@@ -193,6 +206,7 @@ std::deque<std::filesystem::path> wanted;
 struct Closing { Voice voice; ULONGLONG at; };
 std::deque<Closing> closing;
 bool started = false;
+bool held = false;  // tests: files asked for wait (holdDecodingForTests)
 
 double now() {
     static const double frequency = [] {
@@ -208,7 +222,7 @@ double now() {
 std::shared_ptr<Track> decode(const std::filesystem::path& path, std::string& error) {
     ComPtr<IMFSourceReader> reader;
     if (FAILED(MFCreateSourceReaderFromURL(path.c_str(), nullptr, &reader))) {
-        error = "The sound could not be opened. Use WAV, MP3, M4A, AAC, WMA or FLAC.";
+        error = TR_MARK("The sound could not be opened. Use WAV, MP3, M4A, AAC, WMA or FLAC.");
         return {};
     }
     constexpr auto stream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM);
@@ -218,7 +232,7 @@ std::shared_ptr<Track> decode(const std::filesystem::path& path, std::string& er
         FAILED(type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio)) || FAILED(type->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM)) ||
         FAILED(type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16)) || FAILED(reader->SetCurrentMediaType(stream, nullptr, type.Get())) ||
         FAILED(reader->GetCurrentMediaType(stream, &actual))) {
-        error = "The file has no sound that can be decoded.";
+        error = TR_MARK("The file has no sound that can be decoded.");
         return {};
     }
     auto track = std::make_shared<Track>();
@@ -230,7 +244,7 @@ std::shared_ptr<Track> decode(const std::filesystem::path& path, std::string& er
     f.nBlockAlign = static_cast<WORD>(f.nChannels * 2);
     f.nAvgBytesPerSec = f.nSamplesPerSec * f.nBlockAlign;
     if (f.nChannels < 1 || f.nChannels > 8 || f.nSamplesPerSec < 8000 || f.nSamplesPerSec > 192000) {
-        error = "The sound's channel layout or rate is not supported.";
+        error = TR_MARK("The sound's channel layout or rate is not supported.");
         return {};
     }
     const auto limit = static_cast<std::size_t>(longest * f.nSamplesPerSec) * f.nChannels;
@@ -238,7 +252,7 @@ std::shared_ptr<Track> decode(const std::filesystem::path& path, std::string& er
         DWORD flags = 0;
         ComPtr<IMFSample> sample;
         if (FAILED(reader->ReadSample(stream, 0, nullptr, &flags, nullptr, &sample))) {
-            error = "The sound is damaged.";
+            error = TR_MARK("The sound is damaged.");
             return {};
         }
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
@@ -247,19 +261,19 @@ std::shared_ptr<Track> decode(const std::filesystem::path& path, std::string& er
         BYTE* data = nullptr;
         DWORD bytes = 0;
         if (FAILED(sample->ConvertToContiguousBuffer(&buffer)) || FAILED(buffer->Lock(&data, nullptr, &bytes))) {
-            error = "Part of the sound could not be decoded.";
+            error = TR_MARK("Part of the sound could not be decoded.");
             return {};
         }
         const auto* values = reinterpret_cast<const std::int16_t*>(data);
         track->samples.insert(track->samples.end(), values, values + bytes / 2);
         buffer->Unlock();
         if (track->samples.size() > limit) {
-            error = "The sound is longer than 30 minutes.";
+            error = TR_MARK("The sound is longer than 30 minutes.");
             return {};
         }
     }
     if (!track->frames()) {
-        error = "The file holds no sound.";
+        error = TR_MARK("The file holds no sound.");
         return {};
     }
     track->peaks.assign(peakCount, 0.f);
@@ -288,13 +302,13 @@ void work() {
         std::vector<Voice> dead;
         {
             std::unique_lock lock(guard);
-            wake.wait_for(lock, std::chrono::milliseconds(closing.empty() ? 5000 : 30), [] { return !wanted.empty(); });
+            wake.wait_for(lock, std::chrono::milliseconds(closing.empty() ? 5000 : 30), [] { return !wanted.empty() && !held; });
             const auto t = GetTickCount64();
             while (!closing.empty() && closing.front().at <= t) {
                 dead.push_back(std::move(closing.front().voice));
                 closing.pop_front();
             }
-            if (!wanted.empty()) {
+            if (!wanted.empty() && !held) {
                 next = wanted.front();
                 wanted.pop_front();
             }
@@ -305,8 +319,8 @@ void work() {
         std::shared_ptr<Track> track;
         try {
             if (media) track = decode(next, error);
-            else error = "Windows Media Foundation is not available.";
-        } catch (...) { error = "The sound could not be decoded."; }
+            else error = TR_MARK("Windows Media Foundation is not available.");
+        } catch (...) { error = TR_MARK("The sound could not be decoded."); }
         std::lock_guard lock(guard);
         auto& file = files[next.wstring()];
         file.state = track ? State::ready : State::failed;
@@ -315,12 +329,19 @@ void work() {
     }
 }
 
+// Longer than this, a fade lowers the sound itself rather than leaving it to XAudio2's short ramp.
+constexpr float gentleFade = .25f;
+
 void close(Voice& voice, float fade) {
     if (!voice.voice) return;
-    // A short ramp to silence, then the worker lets it go.
-    voice.voice->SetVolume(0.f);
+    // A short ramp to silence, or a gentle fade after the buffers already queued (Stream::queued hops of 20 ms); then the
+    // worker lets it go.
+    const bool gentle = fade > gentleFade && voice.stream;
+    if (gentle) voice.stream->fadeOut(fade);
+    else voice.voice->SetVolume(0.f);
     if (fade <= 0.f) voice.voice->Stop();
-    closing.push_back({voice, GetTickCount64() + static_cast<ULONGLONG>((std::max)(0.f, fade) * 1000.f) + 30});
+    const float seconds = (std::max)(0.f, fade) + (gentle ? .1f : 0.f);
+    closing.push_back({voice, GetTickCount64() + static_cast<ULONGLONG>(seconds * 1000.f) + 30});
     voice.voice = nullptr;
     wake.notify_one();
 }
@@ -331,10 +352,23 @@ bool ended(Voice& voice) {
     return state.BuffersQueued == 0;
 }
 
+// Never let go whatever is kept: still decoding (the worker writes it when done), or played by a voice.
+bool busy(const File& file) {
+    return file.state == State::loading ||
+           (file.track && std::any_of(voices.begin(), voices.end(), [&](const auto& v) { return v.second.track == file.track; }));
+}
+
 }
 
 bool isSoundFile(const std::filesystem::path& path) {
-    for (const auto* type : {L".wav", L".mp3", L".m4a", L".aac", L".wma", L".flac"})
+    for (const auto* type : fileExtensions)
+        if (_wcsicmp(path.extension().c_str(), type) == 0) return true;
+    return false;
+}
+
+bool isPickableSound(const std::filesystem::path& path) {
+    if (isSoundFile(path)) return true;
+    for (const auto* type : {L".xwm", L".fuz"})
         if (_wcsicmp(path.extension().c_str(), type) == 0) return true;
     return false;
 }
@@ -342,8 +376,12 @@ bool isSoundFile(const std::filesystem::path& path) {
 void prepare(const std::filesystem::path& file) {
     if (file.empty()) return;
     std::lock_guard lock(guard);
-    if (files.count(file.wstring())) return;
-    files[file.wstring()] = {};
+    const auto key = file.wstring();
+    if (const auto found = files.find(key); found != files.end()) {
+        found->second.asked = GetTickCount64();
+        return;
+    }
+    files[key].asked = GetTickCount64();
     wanted.push_back(file);
     if (!started) {
         started = true;
@@ -373,13 +411,22 @@ const float* peaks(const std::filesystem::path& file, std::size_t& count) {
     return count ? found->second.track->peaks.data() : nullptr;
 }
 
-void forget() {
+void forget(const std::vector<std::filesystem::path>& keep, double lately) {
+    std::set<std::wstring> kept;
+    for (const auto& file : keep) kept.insert(file.wstring());
+    const auto recent = static_cast<ULONGLONG>((std::max)(0., lately) * 1000.);
     std::lock_guard lock(guard);
+    const auto t = GetTickCount64();
     for (auto it = files.begin(); it != files.end();) {
-        const bool used = it->second.state == State::loading ||
-            std::any_of(voices.begin(), voices.end(), [&](const auto& v) { return v.second.track == it->second.track; });
-        it = used ? std::next(it) : files.erase(it);
+        const bool stays = kept.count(it->first) || t - it->second.asked < recent || busy(it->second);
+        it = stays ? std::next(it) : files.erase(it);
     }
+}
+
+void forget(const std::filesystem::path& file) {
+    std::lock_guard lock(guard);
+    const auto found = files.find(file.wstring());
+    if (found != files.end() && !busy(found->second)) files.erase(found);
 }
 
 bool play(std::uint64_t id, const std::filesystem::path& file, double from, float volume, bool loop) {
@@ -473,6 +520,36 @@ std::vector<std::int16_t> stretchForTests(const std::vector<std::int16_t>& sampl
     std::vector<std::int16_t> block(static_cast<std::size_t>(stream.hop));
     while (out.size() < static_cast<std::size_t>(seconds * perSecond) && stream.step(block.data())) out.insert(out.end(), block.begin(), block.end());
     return out;
+}
+
+std::vector<std::int16_t> fadeForTests(const std::vector<std::int16_t>& samples, int perSecond, double steady, double fade) {
+    auto track = std::make_shared<Track>();
+    track->samples = samples;
+    track->format.nChannels = 1;
+    track->format.nSamplesPerSec = static_cast<DWORD>(perSecond);
+    Stream stream;
+    stream.start(track, 0., true);
+    std::vector<std::int16_t> out;
+    std::vector<std::int16_t> block(static_cast<std::size_t>(stream.hop));
+    bool fading = false;
+    const auto most = static_cast<std::size_t>((steady + fade + 1.) * perSecond);
+    while (out.size() < most) {
+        if (!fading && out.size() >= static_cast<std::size_t>(steady * perSecond)) {
+            stream.fadeOut(fade);
+            fading = true;
+        }
+        if (!stream.step(block.data())) break;
+        out.insert(out.end(), block.begin(), block.end());
+    }
+    return out;
+}
+
+void holdDecodingForTests(bool hold) {
+    {
+        std::lock_guard lock(guard);
+        held = hold;
+    }
+    wake.notify_one();
 }
 
 void setRate(std::uint64_t id, double rate) {

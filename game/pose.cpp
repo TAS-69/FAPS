@@ -46,6 +46,7 @@ bool sane(const Matrix& values) {
 struct Skeleton {
     std::uint32_t count = 0;
     bool body = false;  // the whole biped, root to feet
+    bool toeless = false;  // that but for the toes: the body of someone who has none (bodyIn)
     std::vector<std::int32_t> parents;
     std::vector<std::uint32_t> hashes;
     std::shared_ptr<const Binding> binding;
@@ -70,12 +71,19 @@ struct Reference {
 };
 
 struct Watched {
+    // Whose all of this is, by the game's key for them (0 not known). The game gives the memory of a character it lets go
+    // of to the next one: what was read of the last must never be taken for the next one's, nor measured as theirs.
+    std::uint32_t who = 0;
     std::shared_ptr<const Binding> binding;
     std::vector<Matrix> locals;       // rig order
     std::uint64_t seen = 0;           // GetTickCount64 of the last time the game posed them
     std::uint64_t builtAt = 0;        // when the build was last read from what is drawn
     Girth girth;                      // how full the body is drawn, from its bones' scale (shaping mods)
     bool haveGirth = false;
+    // Whether a whole body was seen on them (`bodyOf` says of whom), and since when only one without toes was.
+    bool whole = false;
+    std::uint32_t bodyOf = 0;
+    std::uint64_t toelessSince = 0;
     std::shared_ptr<const BodyPose> pose;
     std::uint64_t posedAt = 0, shownAt = 0, uploadedAt = 0;
     unsigned uploads = 0, missed = 0, repaired = 0;  // since the last report: frames, without the pose, put right
@@ -135,6 +143,9 @@ std::shared_ptr<const Skeleton> readSkeleton(std::uintptr_t address) {
         std::size_t shared = 0;
         for (const auto& bone : binding->rig->bones) shared += byHash.count(bone.hash);
         const float score = static_cast<float>(shared) / binding->rig->bones.size();
+        // A harpy's has few joints besides those any person has, so a part of a person's (a cloak, a sleeve) can hold most of
+        // it: it is hers only when it is all there, and most of the part with it. So for any other of a creature's.
+        if ((score < .95f || shared * 2 < count) && binding->rig->path.find("/1_pc/") == std::string::npos) continue;
         if (!shared || !(score > best + .005f || (score > best - .005f && shared > bestShared))) continue;
         best = score;
         bestShared = shared;
@@ -150,16 +161,24 @@ std::shared_ptr<const Skeleton> readSkeleton(std::uintptr_t address) {
     made->root = made->jointOf[made->binding->root];
     // The whole body: every joint the fit drives is here, in the same order of parents.
     made->body = made->root >= 0 && made->parents[made->root] < 0;
+    bool toes = true;
     for (std::size_t c = 0; c < made->binding->core.size() && made->body; ++c) {
         const int slot = made->binding->slot[c], joint = made->jointOf[made->binding->core[c]];
-        if (joint < 0) made->body = slot >= sFingers;
-        else if (made->binding->parent[c] >= 0)
+        if (joint < 0) {
+            made->body = slot >= sFingers || slot == sLToe || slot == sRToe;
+            toes &= slot >= sFingers;
+        } else if (made->binding->parent[c] >= 0) {
             made->body = made->parents[joint] == made->jointOf[made->binding->core[made->binding->parent[c]]];
+        }
     }
+    made->toeless = made->body && !toes;
+    made->body = made->body && toes;
     if (count >= 60)
-        LOG("A character part with %u joints is %s (%.0f%% of it)%s.", count, rig.path.c_str(), best * 100.f, made->body ? ", the whole body" : "");
+        LOG("A character part with %u joints is %s (%.0f%% of it)%s.", count, rig.path.c_str(), best * 100.f, made->body ? ", the whole body" : made->toeless ? ", a whole body without toes" : "");
     return made;
 }
+
+constexpr std::uint64_t toelessAfter = 1500;  // ms
 
 std::shared_ptr<const Skeleton> skeletonAt(std::uintptr_t address) {
     {
@@ -412,18 +431,26 @@ void keepOwnPose(std::uintptr_t actor, const Skeleton& bones, const std::vector<
     }
     Exclusive guard;
     const auto found = watched.find(actor);
-    if (found == watched.end() || !found->second.wantsOwn) return;
+    if (found == watched.end() || !found->second.wantsOwn || !found->second.binding) return;
     found->second.own = std::move(own);
     found->second.ownAt = now;
     found->second.ownPlace = stood;
-    if (!found->second.binding) found->second.binding = bones.binding;
 }
 
 std::shared_ptr<const BodyPose> currentPose(std::uintptr_t actor) {
-    Shared guard;
-    const auto found = watched.find(actor);
-    if (found == watched.end() || !found->second.pose || GetTickCount64() - found->second.posedAt > poseLapse) return {};
-    return found->second.pose;
+    std::shared_ptr<const BodyPose> pose;
+    std::uint32_t of = 0;
+    {
+        Shared guard;
+        const auto found = watched.find(actor);
+        if (found == watched.end() || !found->second.pose || GetTickCount64() - found->second.posedAt > poseLapse) return {};
+        pose = found->second.pose;
+        of = found->second.who;
+    }
+    // Made for whoever stood there before: never for the one there now.
+    const auto who = characterKey(actor);
+    if (of && who && who != of) return {};
+    return pose;
 }
 
 // Keeps the character's build: each joint's length and scale. What is drawn is the better source, since body mods
@@ -445,10 +472,20 @@ void keepBuild(std::uintptr_t actor, const Skeleton& bones, const std::vector<Ma
         }
         if (measured) drawnGirth = measureGirth(rig, raw);
     }
+    const auto who = characterKey(actor);
     Exclusive guard;
     const auto found = watched.find(actor);
     if (found == watched.end()) return;
     auto& state = found->second;
+    if (who && state.who != who) {
+        // Another character there now: nothing of the last is theirs, a pose included. (Or the first one seen.)
+        const bool wantsOwn = state.wantsOwn, another = state.who || state.binding;
+        if (another) state = {};
+        state.who = who;
+        state.wantsOwn = wantsOwn;
+        // The joints of a pose step can still be the last one's: theirs are taken once they are drawn.
+        if (another && !drawn) return;
+    }
     if (!drawn) {
         state.seen = now;
         if (state.builtAt) return;
@@ -603,7 +640,7 @@ void inject(std::uintptr_t instance) {
     // the skeleton's address checked, one let go and built again there with fewer joints, or a reference let go and its
     // memory taken for another's, had this character's pose written past the end of their joints, into whatever the
     // game kept after them.
-    if (!known.bones || !known.bones->body || skeletonOf(reference) != known.skeleton) return;
+    if (!known.bones || !(known.bones->body || known.bones->toeless) || skeletonOf(reference) != known.skeleton) return;
     if (!unchanged(known.skeleton, *known.bones)) {
         static std::atomic<int> told{0};
         if (told.fetch_add(1) < 5)
@@ -1018,8 +1055,12 @@ void noteBody(std::uintptr_t upload, std::uintptr_t model, std::uintptr_t actor)
     const auto count = readParts(upload, model, parts);
     for (unsigned i = 0; i < count; ++i) {
         const auto bones = skeletonAt(parts[i].skeleton);
-        if (!bones || !bones->body || !bones->binding || !bones->binding->rig) continue;
+        if (!bones || !(bones->body || bones->toeless) || !bones->binding || !bones->binding->rig) continue;
         std::lock_guard guard(bodyLock);
+        if (!bones->body) {
+            const auto asked = askedBodies.find(actor);
+            if (asked == askedBodies.end() || GetTickCount64() - asked->second < toelessAfter) continue;
+        }
         seenBodies[actor] = {bones->binding->rig->path, GetTickCount64()};
         unseenSince.erase(actor);
         askedBodies.erase(actor);
@@ -1052,6 +1093,7 @@ void afterUpload(std::uintptr_t upload, std::uintptr_t model) {
     noteModel(actor, model, parts, count);
 #endif
     const auto pose = currentPose(actor);
+    const auto who = characterKey(actor);
     // Diagnostics: the parts of a character carrying objects, and which hold the bones the objects hang on.
     if (pose && !pose->objectBones.empty() && pose->binding && pose->binding->rig) {
         std::lock_guard guard(partLock);
@@ -1071,13 +1113,40 @@ void afterUpload(std::uintptr_t upload, std::uintptr_t model) {
                 bones->binding ? ", bound" : "", bones->body ? ", the body" : "", holds, static_cast<unsigned long long>(parts[i].address));
         }
     }
+    // Someone with hooves has no toes, nor has a golem. A body without them is theirs once no whole one was seen on them for a
+    // while: anyone else's is a part they wear.
+    std::vector<std::shared_ptr<const Skeleton>> live(count);
+    bool whole = false, without = false, toeless = false;
+    for (unsigned i = 0; i < count; ++i) {
+        live[i] = skeletonAt(parts[i].skeleton);
+        whole |= live[i] && live[i]->body;
+        without |= live[i] && live[i]->toeless;
+    }
+    if (whole || without) {
+        bool known = false;
+        {
+            Shared guard;
+            const auto found = watched.find(actor);
+            known = found != watched.end() && found->second.whole && found->second.bodyOf == who;
+        }
+        if (!known) {
+            Exclusive guard;
+            if (const auto found = watched.find(actor); found != watched.end()) {
+                auto& w = found->second;
+                if (w.bodyOf != who || !w.toelessSince) w.toelessSince = GetTickCount64();
+                w.bodyOf = who;
+                w.whole = whole;
+                toeless = !whole && GetTickCount64() - w.toelessSince > toelessAfter;
+            }
+        }
+    }
     std::unordered_map<std::uint32_t, Matrix> body;
     std::vector<Saved> rows;
     std::vector<std::pair<const PartRoute*, std::shared_ptr<const Skeleton>>> others;
     for (unsigned i = 0; i < count; ++i) {
-        auto bones = skeletonAt(parts[i].skeleton);
+        auto bones = live[i];
         if (!bones || !bones->binding || !roomFor(parts[i], *bones)) continue;
-        if (!bones->body) {
+        if (!bones->body && !(toeless && bones->toeless)) {
             others.emplace_back(&parts[i], std::move(bones));
             continue;
         }
@@ -1110,7 +1179,7 @@ void afterUpload(std::uintptr_t upload, std::uintptr_t model) {
                 const auto now = GetTickCount64();
                 injected = now - found->second.shownAt < 250;
                 helped = now - found->second.seen < 1000;
-                due = now - found->second.builtAt > 200;
+                due = now - found->second.builtAt > 200 || (who && found->second.who != who);
             }
         }
         if (due) {
@@ -1282,13 +1351,18 @@ void track(std::uintptr_t actor, const Skeleton& bones, const std::vector<Matrix
         t.root[i] = m[12 + i];
     }
 }
-struct Probe { Vec3 world{}; Quat turn{0.f, 0.f, 0.f, 1.f}; unsigned frame = 0; bool have = false; };
+// `turned`: the turn is this frame's too. A joint that has none to speak of (mirrored, or of no size) keeps its place
+// and is served without a turn, never with the turn of an earlier frame.
+struct Probe { Vec3 world{}; Quat turn{0.f, 0.f, 0.f, 1.f}; unsigned frame = 0; bool have = false, turned = false; };
 std::mutex probeLock;
 std::map<std::pair<std::uintptr_t, int>, Probe> probes;
 
 void recordProbes(std::uintptr_t actor, const Skeleton& bones, const std::vector<Matrix>& model) {
+    // Where the game draws them, as the pose itself is put (turnLocals): just moved to a mark, a character is drawn
+    // where their scene node has them for seconds before the rest of them agrees, and readPlacement gives nothing
+    // meanwhile - so a first-person view on their head had nothing to ride. Where both agree, the two read the same.
     Placement here;
-    if (!readPlacement(actor, here)) return;
+    if (!readDrawnPlacement(actor, here)) return;
     const unsigned frame = frameCount.load();
     std::lock_guard guard(probeLock);
     for (auto& [key, probe] : probes) {
@@ -1299,11 +1373,15 @@ void recordProbes(std::uintptr_t actor, const Skeleton& bones, const std::vector
         const auto rotated = XMVector3Rotate(XMVectorSet(m[12] * here.scale[0], m[13] * here.scale[1], m[14] * here.scale[2], 0),
                                              XMVectorSet(here.rotation[0], here.rotation[1], here.rotation[2], here.rotation[3]));
         probe.world = {here.position[0] + XMVectorGetX(rotated), here.position[1] + XMVectorGetY(rotated), here.position[2] + XMVectorGetZ(rotated)};
+        // Split as the fit splits joints (core/fit.h): body mods shear a joint a little, which XMMatrixDecompose refuses
+        // outright, and the turn then stayed whatever it was frames ago.
         XMVECTOR size, turn, place;
-        if (XMMatrixDecompose(&size, &turn, &place, load(m))) {
-            turn = XMQuaternionNormalize(XMQuaternionMultiply(XMQuaternionNormalize(turn),
-                                                              XMVectorSet(here.rotation[0], here.rotation[1], here.rotation[2], here.rotation[3])));
-            XMStoreFloat4(reinterpret_cast<XMFLOAT4*>(probe.turn.data()), turn);
+        probe.turned = splitJoint(load(m), size, turn, place);
+        if (probe.turned) {
+            turn = XMQuaternionNormalize(XMQuaternionMultiply(turn, XMQuaternionNormalize(XMVectorSet(here.rotation[0], here.rotation[1],
+                                                                                                    here.rotation[2], here.rotation[3]))));
+            probe.turned = !XMVector4IsNaN(turn);
+            if (probe.turned) XMStoreFloat4(reinterpret_cast<XMFLOAT4*>(probe.turn.data()), turn);
         }
         probe.frame = frame;
         probe.have = true;
@@ -1432,9 +1510,10 @@ void forgetActors() {
 }
 
 bool actorBuild(std::uintptr_t actor, std::shared_ptr<const Binding>& binding, std::vector<Matrix>& locals) {
+    const auto who = characterKey(actor);
     Shared guard;
     const auto found = watched.find(actor);
-    if (found == watched.end() || !found->second.binding) return false;
+    if (found == watched.end() || !found->second.binding || found->second.who != who) return false;
     binding = found->second.binding;
     locals = found->second.locals;
     return true;
@@ -1468,6 +1547,12 @@ bool actorGirth(std::uintptr_t actor, Girth& girth) {
     if (found == watched.end() || !found->second.haveGirth) return false;
     girth = found->second.girth;
     return true;
+}
+
+std::uint64_t actorBuiltAgo(std::uintptr_t actor) {
+    Shared guard;
+    const auto found = watched.find(actor);
+    return found == watched.end() || !found->second.builtAt ? ~0ull : GetTickCount64() - found->second.builtAt;
 }
 
 std::uint64_t actorSeenAgo(std::uintptr_t actor) {
@@ -1519,7 +1604,7 @@ bool drawnJoint(std::uintptr_t actor, int rigBone, Vec3& world, unsigned& frame)
 bool drawnBone(std::uintptr_t actor, int rigBone, Vec3& world, Quat& turn, unsigned& frame) {
     std::lock_guard guard(probeLock);
     const auto found = probes.find({actor, rigBone});
-    if (found == probes.end() || !found->second.have) return false;
+    if (found == probes.end() || !found->second.have || !found->second.turned) return false;
     world = found->second.world;
     turn = found->second.turn;
     frame = found->second.frame;

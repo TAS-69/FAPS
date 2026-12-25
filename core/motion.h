@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hkx.h"
 #include "rig.h"
 
 #include <algorithm>
@@ -50,6 +51,11 @@ struct MotionFile {
     std::vector<FaceCue> faces;
     // The file is an MMD camera motion (alone, or beside a body): a pack keeps it whole under cameras/.
     bool camera = false;
+    std::vector<hkx::SoundEvent> skyrimSounds;
+    // What the player should hear about a file that did import, a sentence each: what an FBX or glTF had to be read
+    // around (no rest pose of its own, a mirrored skeleton, a scene left Z-up) and takes that will not move anyone.
+    // Empty for a file that needed none of it.
+    std::vector<std::string> notes;
 };
 
 bool isMotionFile(const std::filesystem::path& path);

@@ -1,0 +1,4 @@
+// The windows' languages, as game\language.cpp reads them: gettext .po text, UTF-8.
+201 RCDATA "de.po"
+202 RCDATA "fr.po"
+203 RCDATA "zh-Hans.po"

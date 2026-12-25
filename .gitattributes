@@ -8,5 +8,8 @@
 *.webp binary
 *.bin binary
 *.glb binary
+*.fbx binary
 *.motion binary
 *.wav binary
+*.po text eol=lf
+*.pot text eol=lf

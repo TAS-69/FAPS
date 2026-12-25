@@ -5,6 +5,7 @@
 // - FAPS\Settings.ini holds what was changed, in game or by hand, so an update keeps it.
 // Reading looks in Settings.ini first, then FAPS.ini, then takes the fallback. Saving writes Settings.ini alone, and
 // a value the same as FAPS.ini's comes out of it again, so a later FAPS.ini can still change what was never changed.
+// [Keys] goes its own way (keys.h): a key stays in Settings.ini whenever it isn't F.A.P.S's own.
 
 #include <windows.h>
 
@@ -53,21 +54,25 @@ inline int number(const wchar_t* section, const wchar_t* key, int fallback) {
 // change someone else made from its own. None by default.
 inline void (*settingsWritten)() = nullptr;
 
-inline void remove(const wchar_t* section, const wchar_t* key) {
+// Takes a value out of the Settings.ini at `file` (a full path: the tests give their own).
+inline void removeFrom(const std::wstring& file, const wchar_t* section, const wchar_t* key) {
     std::error_code ignored;
-    if (!std::filesystem::exists(own(), ignored)) return;
-    WritePrivateProfileStringW(section, key, nullptr, own().c_str());
+    if (!std::filesystem::exists(file, ignored)) return;
+    WritePrivateProfileStringW(section, key, nullptr, file.c_str());
     // A section left with nothing in it goes too, header and all.
     wchar_t left[4]{};
-    if (GetPrivateProfileSectionW(section, left, 4, own().c_str()) == 0) WritePrivateProfileStringW(section, nullptr, nullptr, own().c_str());
+    if (GetPrivateProfileSectionW(section, left, 4, file.c_str()) == 0) WritePrivateProfileStringW(section, nullptr, nullptr, file.c_str());
     if (settingsWritten) settingsWritten();
 }
-inline void write(const wchar_t* section, const wchar_t* key, const std::wstring& value) {
+// Puts a value in the Settings.ini at `file`, making its folder first.
+inline void writeTo(const std::wstring& file, const wchar_t* section, const wchar_t* key, const std::wstring& value) {
     std::error_code ignored;
-    std::filesystem::create_directories(folder() / L"FAPS", ignored);
-    WritePrivateProfileStringW(section, key, value.c_str(), own().c_str());
+    std::filesystem::create_directories(std::filesystem::path(file).parent_path(), ignored);
+    WritePrivateProfileStringW(section, key, value.c_str(), file.c_str());
     if (settingsWritten) settingsWritten();
 }
+inline void remove(const wchar_t* section, const wchar_t* key) { removeFrom(own(), section, key); }
+inline void write(const wchar_t* section, const wchar_t* key, const std::wstring& value) { writeTo(own(), section, key, value); }
 
 // Saves a whole number: kept in Settings.ini while it differs from FAPS.ini's (or the fallback, when FAPS.ini has none).
 inline void save(const wchar_t* section, const wchar_t* key, int value, int fallback) {

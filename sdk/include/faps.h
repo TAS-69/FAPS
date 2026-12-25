@@ -104,9 +104,28 @@ enum { FAPS_WINDOW_MAIN, FAPS_WINDOW_PLAY, FAPS_WINDOW_STUDIO, FAPS_WINDOW_SETTI
 /* SDK 2 */
 enum { FAPS_SETTING_SWITCH = 0, FAPS_SETTING_NUMBER = 1 };
 /* One setting. Keys: "Settings.<key>" for the window's own (InterfaceSize, Volume, AudioOffset, Partners, HoldPlayer,
- * FreeCamera, HideGameHud, ShowCameraHint, FadeWhilePlaying, FadeOpacity, MmdCamera, GameFieldOfView) and
- * "Simulation.<key>" for holds, bodies and
- * everything under Advanced ([Simulation] in bin64\FAPS\Settings.ini, over the shipped FAPS.ini). */
+ * FreeCamera, HideGameHud, ShowCameraHint, FadeWhilePlaying, FadeOpacity, MmdCamera, GameFieldOfView, PackShots,
+ * ScreenEffects, CameraTakeBack, CastReach, BlockGameInput) and "Simulation.<key>" for holds, bodies and everything
+ * under Advanced ([Simulation] in bin64\FAPS\Settings.ini, over the shipped FAPS.ini).
+ * From 1.0.6, also "Settings.<key>" for first person - FirstPerson, FirstPersonRole (0 the player's own role, or a
+ * role's number), FirstPersonHeadTracking, FirstPersonTurnWithHead, FirstPersonEyeUp, FirstPersonEyeForward and
+ * FirstPersonEyeSide (centimetres), FirstPersonSensitivity, FirstPersonInvertY, FirstPersonLookYaw and
+ * FirstPersonLookPitch (degrees), FirstPersonSmoothing (seconds), FirstPersonAboveFloor, FirstPersonFloorMargin
+ * (centimetres), FirstPersonHideHeadgear, FirstPersonHideHead - and KeepCloseCharacters. They are listed after every
+ * setting that was there before, in the group "First person"; an older F.A.P.S answers 0 for them.
+ * ExactAlignment (everyone as the animation has them, whoever plays the scene; holds added through this interface
+ * stay) and LoopPacks (packs the player plays from F.A.P.S's own windows go round until stopped; never a scene a mod
+ * plays) are from 1.0.6 too, in the group "Settings". So are AutoNext (stages move on by themselves in scenes
+ * the player plays: 0 with Next as ever, 1 after AutoNextLaps times round, 2 after AutoNextSeconds), HudHidesGame,
+ * HudHidesNext and HudHidesNotes (what HideGameHud takes out of the picture: the game's HUD, 1 as made, the Next
+ * button and what F.A.P.S says over the picture, 0 as made; ShowCameraHint at 0 is the line of camera keys, and none of
+ * them counts with HideGameHud at 0), KeysPage (F.A.P.S's keys in its first window: 0 only when the emergency key
+ * opened it, 1 shown, 2 hidden), FreeCameraSpeed and FreeCameraSensitivity (1 as made), MmdCameraCorrect (MMD cameras
+ * corrected), MmdCameraAuto (worked out from the dance and the cast), MmdCameraOffset (centimetres, -60 to 60) and
+ * MmdCameraLens (MMD cameras film through their own field of view, shot by shot; GameFieldOfView counts only where the
+ * game's own can't be read); and
+ * Simulation.FaceChoice (0 faces as the scene says, 1 softer, 2 gentle) with Simulation.FaceGentle (how strong those
+ * two are, 0.1 to 1). */
 typedef struct FapsSettingInfo {
     uint32_t size;
     char key[64], label[64], group[48];
@@ -140,7 +159,9 @@ enum {
     FAPS_CAMERA_USER = 1,   /* the player flies it (mouse, WASD); a director takes it back once it is left still */
     FAPS_CAMERA_MMD = 2,    /* the pack's MMD camera */
     FAPS_CAMERA_SHOT = 3,   /* a placed shot of the pack */
-    FAPS_CAMERA_MOD = 4     /* a mod's rig (set_camera) */
+    FAPS_CAMERA_MOD = 4,    /* a mod's rig (set_camera) */
+    FAPS_CAMERA_POV = 5     /* first person: a role's own eyes, riding their head (Settings.FirstPerson); the player's own
+                               choice, so it goes ahead of a rig, a shot and the MMD camera. From F.A.P.S 1.0.6 */
 };
 typedef struct FapsCameraState {
     uint32_t size;
@@ -212,7 +233,9 @@ typedef struct FapsApi {
     int (FAPS_CALL *unregister_action)(const char* id);
 
     /* Plays a pack of the library by its id or name. `actors` gives one character for each role, in order; null or a
-     * short list leaves the rest empty. Any thread. 1 when it starts. */
+     * short list leaves the rest empty. Any thread. 1 when it starts. Someone who may not be cast (`castable`) is left
+     * out here as everywhere, their role empty; someone F.A.P.S has not measured yet is waited for, up to 12 seconds, and
+     * nothing is done with them till then. */
     int (FAPS_CALL *play_pack)(const char* id_or_name, void* const* actors, uint32_t count);
 
     /* Presses the trigger the scene waits for, exactly as the on-screen button and key do. Any thread. 1 when something
@@ -262,7 +285,7 @@ typedef struct FapsApi {
     void (FAPS_CALL *pause)(void);
     void (FAPS_CALL *resume)(void);
     void (FAPS_CALL *seek)(double seconds);
-    int (FAPS_CALL *set_cast)(uint32_t role, void* actor);
+    int (FAPS_CALL *set_cast)(uint32_t role, void* actor);                    /* who may be cast: as for play_pack */
 
     /* Windows: FAPS_WINDOW_MAIN, _PLAY, _STUDIO or _SETTINGS. */
     int (FAPS_CALL *show_window)(uint32_t window, int shown);
@@ -276,8 +299,10 @@ typedef struct FapsApi {
     int (FAPS_CALL *set_body)(const char* character, const FapsBody* body);
 
     /* Outfits. Actions are those a pack's timeline offers: "outfit.hide", "outfit.underwear", "outfit.gear",
-     * "outfit.wear", "part.hide", "part.show", Hex Appeal's, and other mods'. run_action does one at once, outside any
-     * scene, on the game's next frame. */
+     * "outfit.all" (those three in turn and the rest, from 1.0.6), "outfit.wear", "part.hide", "part.show", Hex
+     * Appeal's, and other mods'. run_action does one at once, outside any scene, on the game's next frame. What takes
+     * something off a person or changes what they wear is never done to someone who may not be cast (`castable`): 0
+     * then. For someone not measured yet it is 1 and waits, up to 10 seconds, until F.A.P.S knows. */
     uint32_t (FAPS_CALL *actions)(FapsActionInfo* out, uint32_t capacity);
     int (FAPS_CALL *run_action)(const char* action, void* actor, const char* value, const char* extra);
     /* What a character wears and carries, by the game's part names. Returns how many; fills up to `capacity`. */
@@ -403,7 +428,10 @@ typedef struct FapsApi {
     uint32_t (FAPS_CALL *hold_character)(uint32_t role, const char* spot, void* actor, const char* actor_spot,
                                          float blend_in, float seconds, float strength, uint32_t flags);
     /* Whether F.A.P.S would cast this character: 1 yes; 0 never (a child by id or legs, not a person, the player,
-     * gone); -1 not known yet (not drawn and measured yet; ask again). Cheap. Never 1 for a child. */
+     * gone); -1 not known yet: someone who is not one of the game's own people (another mod's character, a later
+     * update's) has to be drawn and measured first, so ask again. Everybody else is known at once. Cheap. Never 1 for
+     * a child. The answer is for who is there now: the game gives the address of someone gone to the next it brings in,
+     * so ask before each scene. */
     int (FAPS_CALL *castable)(void* actor);
     /* Where the game has a character: world metres, y up; yaw in radians, facing (-sin, 0, -cos). `yaw` may be null.
      * 0 when it can't be read. Game thread; from another the place may be torn. */

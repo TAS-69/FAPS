@@ -18,10 +18,11 @@ From any prompt, in the repository's folder:
 | `build.cmd` | Builds `build\FAPS.asi` carrying the dev number, runs every offline test, writes `build\FAPS-<dev>-dev.zip` |
 | `build.cmd notests` | The same without the tests, for a quick look |
 | `build.cmd release` | Builds with the release number, runs every test, writes `build\FAPS-<release>.zip`. Refuses `notests` |
+| `build.cmd fast`, `build.cmd release fast` | The same with every test, five at a time instead of one after another, each in a copy of the tree (`tools\suites.py`) |
 
 Every build also writes the SDK on its own, `build\FAPS-SDK-<version>.zip`. `build.cmd` finds Visual Studio itself
 (`tools\vs.cmd`). `package.py` checks the number inside the ASI before writing the packages, so a dev ASI can never end
-up in a release ZIP.
+up in a release ZIP, and that no folder of your own computer is written in it.
 
 ## The packages
 
@@ -38,11 +39,12 @@ up in a release ZIP.
 | --- | --- |
 | `FAPS-SDK\README.md`, `LICENSE.txt` | What it is, how to use it, Zero-Clause BSD |
 | `FAPS-SDK\include\faps.h` | The SDK |
-| `FAPS-SDK\examples\` | `register_action.c`, `own_trigger_button.c`, `live_hold.c` |
+| `FAPS-SDK\examples\` | `register_action.c`, `own_trigger_button.c`, `live_hold.c`, `follow_camera.c`, `walk_along.c` |
 
 ## Tests
 
-All run by `build.cmd`, or one at a time:
+All run by `build.cmd`, or one at a time. These are the main ones; the rest are the other `tests\run_*.cmd`. Only
+`run_hold_matrix.cmd` (every hold, every way round) is not in the build, so run that one yourself:
 
 | Test | Checks |
 | --- | --- |
@@ -51,6 +53,7 @@ All run by `build.cmd`, or one at a time:
 | `tests\run_fit_tests.cmd [files]` | Import, fitting to the installed game's four playable skeletons, and every hold spot reaching |
 | `tests\run_sim_tests.cmd` | The simulated skeleton: limits, gravity, holds, cuts and stuck holds |
 | `tests\run_stage_tests.cmd` | The scene runtime with two characters in a pretend game: placing, partners, holds, finding holds, events |
+| `tests\run_windows_tests.cmd` | F.A.P.S's windows as a player has them, and what comes in between: imports finishing, files that can't be written or are damaged |
 | `tests\run_factory_tests.cmd` | The swap chain slot beside another overlay, in either order |
 | `tests\run_sdk_tests.cmd` | The SDK from plain C, against the built `FAPS.asi` (SDK 1 and SDK 2) |
 | `tests\run_address_check.cmd` | Every game address against the installed executable |

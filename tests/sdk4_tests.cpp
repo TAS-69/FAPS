@@ -540,7 +540,10 @@ int wmain(int argc, wchar_t** argv) {
         check(people[1].pose == nullptr, "nothing stays on the player once it's let go");
         stage::close();
         frames(2);
-        check(people[1].pose == nullptr && !people[1].watched, "nor once the scene ends");
+        check(people[1].pose == nullptr, "nor once the scene ends");
+        // Asked who they are for the hold, they are looked at for 10 s more, and then no longer.
+        frames(120, .1);
+        check(people[1].pose == nullptr && !people[1].watched, "and a moment later nobody watches them");
     }
 
     // ---- Holds added through the SDK keep real seconds ---------------------------------------------------------

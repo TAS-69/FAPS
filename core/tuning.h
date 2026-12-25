@@ -19,7 +19,7 @@ enum class Group { anim, skyrim, mmd, count };
 constexpr std::size_t groupCount = static_cast<std::size_t>(Group::count);
 Group groupOf(const std::string& source);
 const char* section(Group group);  // "Anim", "Skyrim", "Mmd"
-const char* title(Group group);    // as Settings shows it
+const char* title(Group group);    // as Settings shows it, in English
 
 enum class Key {
     // Every kind.
@@ -38,7 +38,7 @@ enum class Takes { live, import };
 struct Field {
     Key key;
     const char* name;   // its key in the INI section
-    const char* label;
+    const char* label;  // in English, as is the next: lang::tr draws them
     const char* tip;
     const char* format; // for a slider; empty for a switch
     float low, high, fallback;

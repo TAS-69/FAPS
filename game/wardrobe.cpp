@@ -9,6 +9,7 @@
 #include "routes.h"
 #include "world.h"
 #include "../overlay/core/log.h"
+#include "../core/lang.h"
 
 #include <algorithm>
 #include <array>
@@ -69,6 +70,10 @@ std::uintptr_t holderOf(std::uintptr_t actor) {
 
 struct Held {
     bool wanted = false, was = false;
+    // What the game last asked for this part itself: what it was before it was held, until the game goes to show or
+    // hide it meanwhile, held back or not. Letting go goes back to this, not to what was before: a weapon sheathed or
+    // a lantern put away while a scene had it hidden is not drawn again by the scene ending.
+    bool asked = false;
     // The game showed or hid it again by itself (a weapon it puts back on the back): from then on it is checked every
     // frame, not every quarter second, so it never shows for long enough to be seen.
     bool contested = false;
@@ -76,10 +81,29 @@ struct Held {
     std::uintptr_t holder = 0;
     std::uint32_t key = 0;
     bool turnedBack = false;  // the guard has held back one of the game's own changes to it
+    bool named = false;       // and tick() has said so in the log
+    std::uint32_t who = 0;    // the game's key for the character, should another take their place in its memory
+    bool owed = false;        // let go of while the game had lost them: put back once they are there again
 };
 std::mutex lock;
 std::map<std::pair<std::uintptr_t, std::string>, Held> holds;
+// Parts of one garment. The game shows and hides some parts along with another, in the same call: a coat's sleeves
+// (Upperbody_Acc) and skirt (Lowerbody) with the coat (Upperbody). What such a part was before one held took it along is
+// kept for as long as that one is held, so that the sleeves of a hidden coat are not taken for sleeves nobody wears: hidden
+// after it, in the same frame, they were put back hidden, and the character had no arms.
+struct Link {
+    bool was = false, now = false;  // before, and as the held part left it
+    std::string cause;              // the held part
+};
+std::map<std::pair<std::uintptr_t, std::string>, Link> links;  // lock
+using Look = std::map<std::string, bool>;  // parts of one character, shown or hidden
+// Who of them the game has lost, and since when. It can lose someone for a moment as it streams, and the scene lets them
+// go only after three seconds (stage.cpp): their holds are kept a little longer than that, for the scene to let go of.
+std::map<std::uintptr_t, ULONGLONG> lost;
+constexpr ULONGLONG lostFor = 4000;
 ULONGLONG nextCheck = 0;
+unsigned long long (*testClock)() = nullptr;
+ULONGLONG time() { return testClock ? testClock() : GetTickCount64(); }
 
 // The guard. The game shows and hides a character's parts through one switch, given the part holder and a list of
 // part keys; it shows a holstered shield or bow again by itself now and then. While a scene holds parts, every direct
@@ -105,31 +129,46 @@ std::array<void*, Addresses::maxSwitchSites> nextSwitch{};
 enum class Guard { untried, on, off };
 std::atomic<Guard> guarding{Guard::untried};
 
-// Changes the guard held back, for tick() to name in the log once per part.
-std::mutex turnedLock;
-std::vector<std::pair<std::uintptr_t, std::uint32_t>> turned;  // turnedLock
+// What the game asked for the held parts since this was last looked at (hear, below), the last ask of each: so that
+// letting go goes back to it, and so that tick() names in the log, once per part, what the guard held back. Never more
+// than there are held parts.
+struct Ask {
+    std::uintptr_t holder;
+    std::uint32_t key;
+    bool visible, heldBack;
+};
+std::mutex askLock;
+std::vector<Ask> asks;  // askLock
 
-void noteTurned(std::uintptr_t holder, std::uint32_t key) {
-    std::lock_guard noting(turnedLock);
-    if (turned.size() < 64 && std::find(turned.begin(), turned.end(), std::make_pair(holder, key)) == turned.end()) turned.emplace_back(holder, key);
+void noteAsk(std::uintptr_t holder, std::uint32_t key, bool visible, bool heldBack) {
+    std::lock_guard noting(askLock);
+    const auto found = std::find_if(asks.begin(), asks.end(), [&](const Ask& a) { return a.holder == holder && a.key == key; });
+    if (found == asks.end()) return asks.push_back({holder, key, visible, heldBack});
+    found->visible = visible;
+    found->heldBack = found->heldBack || heldBack;
 }
 
 // How many of the list's keys are left once those that go against a held part are taken out, in `kept`; -1 when none
 // were.
 int leaveOut(std::uintptr_t holder, const KeyList& list, bool visible, std::uint32_t* kept, std::uint32_t room) {
-    if (!list.keys || !list.count || list.count > room) return -1;
+    if (!list.keys || !list.count) return -1;
     std::shared_lock reading(pinLock);
+    if (list.count > room) {
+        // Too long to thin out: it goes through whole, and tick() puts back what it changed. What it asks still counts.
+        if (list.count <= 4096)
+            for (const auto& pin : pins)
+                if (pin.holder == holder && std::find(list.keys, list.keys + list.count, pin.key) != list.keys + list.count) noteAsk(holder, pin.key, visible, false);
+        return -1;
+    }
     int left = 0;
     bool against = false;
     for (std::uint32_t i = 0; i < list.count; ++i) {
         const auto key = list.keys[i];
         const auto pin = std::find_if(pins.begin(), pins.end(), [&](const Pin& p) { return p.holder == holder && p.key == key; });
-        if (pin != pins.end() && pin->wanted != visible) {
-            against = true;
-            noteTurned(holder, key);
-        } else {
-            kept[left++] = key;
-        }
+        const bool goesAgainst = pin != pins.end() && pin->wanted != visible;
+        if (pin != pins.end()) noteAsk(holder, key, visible, goesAgainst);
+        if (goesAgainst) against = true;
+        else kept[left++] = key;
     }
     return against ? left : -1;
 }
@@ -197,11 +236,65 @@ void startGuard() {
     LOG_ERR("Held parts: the game's part switch could not be routed (%s); held parts are put back within a frame instead.", detail.c_str());
 }
 
+// With `lock` held: what the game asked for the held parts since last time, kept with each. Heard before anything is let
+// go of, so the ask of this very frame counts.
+void hear() {
+    std::vector<Ask> heard;
+    {
+        std::lock_guard taking(askLock);
+        heard.swap(asks);
+    }
+    if (heard.empty()) return;
+    for (auto& [where, held] : holds)
+        for (const auto& ask : heard) {
+            if (ask.holder != held.holder || ask.key != held.key) continue;
+            held.asked = ask.visible;
+            held.turnedBack = held.turnedBack || ask.heldBack;
+        }
+}
+
+// With `lock` held: how a part, as it is `now`, came to be so because of another that is still held. Null when it did not,
+// or has been changed since.
+Link* linkOf(std::uintptr_t actor, const std::string& part, bool now) {
+    const auto found = links.find({actor, part});
+    return found != links.end() && found->second.now == now && holds.count({actor, found->second.cause}) ? &found->second : nullptr;
+}
+// With `lock` held: the character's held parts, as they are held.
+void addHeld(std::uintptr_t actor, Look& look) {
+    for (auto it = holds.lower_bound({actor, {}}); it != holds.end() && it->first.first == actor; ++it)
+        if (!it->second.owed) look[it->first.second] = it->second.wanted;
+}
+// With `lock` held: what a part let go of had taken along goes back to what it was, unless it was changed since.
+void takeBack(std::uintptr_t actor, const std::string& cause, Look& look) {
+    for (auto it = links.lower_bound({actor, {}}); it != links.end() && it->first.first == actor;) {
+        if (it->second.cause != cause) {
+            ++it;
+            continue;
+        }
+        if (const auto is = look.find(it->first.second); is == look.end() || is->second == it->second.now) look[it->first.second] = it->second.was;
+        it = links.erase(it);
+    }
+}
+// Game thread, without `lock`. Puts right what a switch of F.A.P.S's own took along. Setting one can take another along
+// again, so it is looked at anew, a few times at most.
+void settle(std::uintptr_t actor, const Look& wanted) {
+    if (wanted.empty()) return;
+    for (int pass = 0; pass < 3; ++pass) {
+        bool changed = false;
+        for (const auto& part : parts(actor)) {
+            const auto found = wanted.find(part.name);
+            if (found == wanted.end() || found->second == part.visible) continue;
+            changed = showPart(actor, part.name, found->second) || changed;
+        }
+        if (!changed) return;
+    }
+}
+
 // With `lock` held: the pins the guard checks, from the holds.
 void publishPins() {
     std::vector<Pin> fresh;
     for (const auto& [where, held] : holds)
-        if (held.holder && held.key) fresh.push_back({held.holder, held.key, held.wanted});
+        if (held.holder && held.key && !held.owed && !lost.count(where.first)) fresh.push_back({held.holder, held.key, held.wanted});
     std::unique_lock write(pinLock);
     pins.swap(fresh);
     anyPins.store(!pins.empty(), std::memory_order_release);
@@ -210,11 +303,16 @@ void publishPins() {
 
 const char* groupName(Group group) {
     switch (group) {
-    case Group::body: return "Body";
-    case Group::outfit: return "Outfit";
-    case Group::underwear: return "Underwear";
-    case Group::gear: return "Weapons and gear";
-    default: return "Other";
+    // Translators: a heading over the parts a character is drawn with: head, hair, skin.
+    case Group::body: return TR_MARK("Body");
+    // Translators: a heading over the parts a character is drawn with: clothes and armour.
+    case Group::outfit: return TR_MARK("Outfit");
+    // Translators: a heading over the parts a character is drawn with.
+    case Group::underwear: return TR_MARK("Underwear");
+    // Translators: a heading over the parts a character is drawn with: swords, bags, lanterns.
+    case Group::gear: return TR_MARK("Weapons and gear");
+    // Translators: a heading over the parts a character is drawn with: those of no other heading.
+    default: return TR_MARK("Other");
     }
 }
 
@@ -260,72 +358,198 @@ std::vector<Part> parts(std::uintptr_t actor) {
 }
 
 bool hold(std::uintptr_t actor, const std::string& part, bool visible, bool* was) {
+    const auto old = parts(actor);
     bool before = false;
     if (!showPart(actor, part, visible, &before)) return false;
     startGuard();
     const auto holder = holderOf(actor);
     const auto key = partKey(part);
-    std::lock_guard guard(lock);
-    auto [it, fresh] = holds.try_emplace({actor, part});
-    if (fresh) it->second.was = before;
-    it->second.wanted = visible;
-    it->second.holder = holder;
-    it->second.key = key;
-    if (was) *was = it->second.was;
-    publishPins();
+    const auto now = before != visible ? parts(actor) : std::vector<Part>{};
+    Look wanted;
+    {
+        std::lock_guard guard(lock);
+        hear();
+        // Taken along by another that is held, it was before what it was before that one.
+        if (const auto* link = linkOf(actor, part, before)) before = link->was;
+        auto [it, fresh] = holds.try_emplace({actor, part});
+        if (fresh) it->second.was = it->second.asked = before;
+        if (!it->second.who) it->second.who = characterKey(actor);
+        it->second.owed = false;
+        it->second.wanted = visible;
+        it->second.holder = holder;
+        it->second.key = key;
+        if (was) *was = it->second.was;
+        // What it took along. What is held itself stays as it is held.
+        bool against = false;
+        for (const auto& other : now) {
+            if (other.name == part) continue;
+            const auto same = std::find_if(old.begin(), old.end(), [&](const Part& p) { return p.key == other.key; });
+            if (same == old.end() || same->visible == other.visible) continue;
+            const std::pair<std::uintptr_t, std::string> who{actor, other.name};
+            if (const auto held = holds.find(who); held != holds.end() && !held->second.owed) {
+                against = against || held->second.wanted != other.visible;
+                continue;
+            }
+            const auto* link = linkOf(actor, other.name, same->visible);
+            const bool first = link ? link->was : same->visible;
+            if (first == other.visible) links.erase(who);
+            else links[who] = {first, other.visible, part};
+        }
+        publishPins();
+        if (against) addHeld(actor, wanted);
+    }
+    settle(actor, wanted);
     return true;
 }
 
-void release(std::uintptr_t actor, const std::string& part) {
-    Held held;
+// Game thread. Lets go of a part and sets it: to what the game last asked for it, or shown (`show`, the Outfit panel). What
+// it took along goes back with it, and what is held besides, or was not taken along, stays as it is.
+bool letGo(std::uintptr_t actor, const std::string& part, const bool* show, bool* was) {
+    Look wanted;
+    for (const auto& other : parts(actor)) wanted[other.name] = other.visible;
+    bool visible = show && *show;
     {
         std::lock_guard guard(lock);
+        hear();
         const auto found = holds.find({actor, part});
-        if (found == holds.end()) return;
-        held = found->second;
-        holds.erase(found);
+        if (found != holds.end()) {
+            if (!show) visible = found->second.asked;
+            holds.erase(found);
+        }
+        if (const auto link = links.find({actor, part}); link != links.end()) {
+            // The part that took it along is held still: it goes with that one, and back with it.
+            if (!show && holds.count({actor, link->second.cause})) {
+                link->second.was = visible;
+                visible = link->second.now;
+            } else links.erase(link);
+        }
+        takeBack(actor, part, wanted);
+        addHeld(actor, wanted);
+        wanted[part] = visible;
         publishPins();
     }
-    if (actorAlive(actor)) showPart(actor, part, held.was);
+    bool before = false;
+    const bool done = showPart(actor, part, visible, &before);
+    if (was) *was = before;
+    settle(actor, wanted);
+    return done;
 }
 
-void forget(std::uintptr_t actor, const std::string& part) {
+void release(std::uintptr_t actor, const std::string& part) {
+    {
+        std::lock_guard guard(lock);
+        hear();
+        const auto found = holds.find({actor, part});
+        if (found == holds.end()) return;
+        if (!actorAlive(actor)) {
+            // Lost for the moment, or for good: tick() finds out which.
+            found->second.owed = true;
+            publishPins();
+            return;
+        }
+    }
+    letGo(actor, part, nullptr, nullptr);
+}
+
+bool show(std::uintptr_t actor, const std::string& part, bool* was) {
+    const bool shown = true;
+    return letGo(actor, part, &shown, was);
+}
+
+bool goesBackTo(std::uintptr_t actor, const std::string& part, bool& visible) {
     std::lock_guard guard(lock);
-    if (holds.erase({actor, part})) publishPins();
+    hear();
+    const auto found = holds.find({actor, part});
+    if (found == holds.end() || found->second.owed) return false;
+    visible = found->second.asked;
+    return true;
+}
+
+void givesBack(std::uintptr_t actor, const std::string& part, bool visible) {
+    std::lock_guard guard(lock);
+    hear();
+    const auto found = holds.find({actor, part});
+    if (found != holds.end()) found->second.asked = visible;
 }
 
 void releaseAll() {
     std::map<std::pair<std::uintptr_t, std::string>, Held> all;
+    std::map<std::pair<std::uintptr_t, std::string>, Link> along;
     {
         std::lock_guard guard(lock);
+        hear();
         all.swap(holds);
+        along.swap(links);
         publishPins();
     }
-    for (const auto& [where, held] : all)
-        if (actorAlive(where.first)) showPart(where.first, where.second, held.was);
+    std::map<std::uintptr_t, Look> each;
+    for (const auto& [where, held] : all) each[where.first];
+    for (auto& [actor, wanted] : each) {
+        if (!actorAlive(actor)) continue;
+        for (const auto& part : parts(actor)) wanted[part.name] = part.visible;
+        for (auto it = along.lower_bound({actor, {}}); it != along.end() && it->first.first == actor; ++it)
+            if (const auto is = wanted.find(it->first.second); is == wanted.end() || is->second == it->second.now) wanted[it->first.second] = it->second.was;
+        for (auto it = all.lower_bound({actor, {}}); it != all.end() && it->first.first == actor; ++it) wanted[it->first.second] = it->second.asked;
+        for (auto it = all.lower_bound({actor, {}}); it != all.end() && it->first.first == actor; ++it) showPart(actor, it->first.second, it->second.asked);
+        settle(actor, wanted);
+    }
 }
 
+void setClockForTests(unsigned long long (*clock)()) { testClock = clock; }
+
 void tick() {
-    const auto now = GetTickCount64();
+    const auto now = time();
     const bool everything = now >= nextCheck;
     if (everything) nextCheck = now + 250;
-    std::vector<std::pair<std::pair<std::uintptr_t, std::string>, bool>> wanted;
-    std::vector<std::pair<std::uintptr_t, std::uint32_t>> turnedBack;
+    struct Wanted {
+        std::pair<std::uintptr_t, std::string> where;
+        bool visible;
+        bool kept = false;  // not that the game changed it again: they are back from a moment away, or have it let go of
+    };
+    std::vector<Wanted> wanted;
+    std::map<std::uintptr_t, Look> returned;
     if (anyPins.load()) startGuard();
     {
-        std::lock_guard taking(turnedLock);
-        turnedBack.swap(turned);
-    }
-    {
         std::lock_guard guard(lock);
-        bool moved = false;
+        hear();
+        bool moved = false, there = false, back = false;
+        std::uintptr_t looked = 0;
         for (auto it = holds.begin(); it != holds.end();) {
-            if (!actorAlive(it->first.first)) {
+            const auto actor = it->first.first;
+            auto& held = it->second;
+            // Each character once: whether they are there, and were not a moment ago.
+            if (actor != looked) {
+                looked = actor;
+                there = actorAlive(actor);
+                back = there && lost.erase(actor) != 0;
+                if (back || (!there && lost.try_emplace(actor, now).second)) moved = true;
+            }
+            if (!there) {
+                if (now - lost[actor] > lostFor) it = holds.erase(it);
+                else ++it;
+                continue;
+            }
+            if (back) {
+                const auto who = characterKey(actor);
+                // Somebody else, where they were.
+                if (who && held.who && who != held.who) {
+                    it = holds.erase(it);
+                    continue;
+                }
+                held.holder = holderOf(actor);
+                if (!held.owed) wanted.push_back({it->first, held.wanted, true});
+            }
+            if (held.owed) {
+                wanted.push_back({it->first, held.asked, true});
+                returned[actor][it->first.second] = held.asked;
                 it = holds.erase(it);
                 moved = true;
                 continue;
             }
-            auto& held = it->second;
+            if (held.turnedBack && !held.named) {
+                held.named = true;
+                LOG("The game went to %s %s by itself; it stays as the scene wants it.", held.wanted ? "hide" : "show", it->first.second.c_str());
+            }
             // A character can be given a new look (and part holder) while held.
             if (everything) {
                 const auto holder = holderOf(it->first.first);
@@ -334,31 +558,43 @@ void tick() {
                     moved = true;
                 }
             }
-            for (const auto& [holder, key] : turnedBack)
-                if (holder == held.holder && key == held.key && !held.turnedBack) {
-                    held.turnedBack = true;
-                    LOG("The game went to %s %s by itself; it stays as the scene wants it.", held.wanted ? "hide" : "show", it->first.second.c_str());
-                }
-            if (everything || held.contested) wanted.emplace_back(it->first, held.wanted);
+            if (!back && (everything || held.contested)) wanted.push_back({it->first, held.wanted});
             ++it;
         }
+        for (auto it = lost.begin(); it != lost.end();) {
+            const auto held = holds.lower_bound({it->first, {}});
+            it = held != holds.end() && held->first.first == it->first ? std::next(it) : lost.erase(it);
+        }
+        for (auto& [actor, look] : returned) {
+            const auto own = look;
+            for (const auto& [part, as] : own) takeBack(actor, part, look);
+            for (const auto& [part, as] : own) look[part] = as;
+            addHeld(actor, look);
+        }
+        if (everything)
+            for (auto it = links.begin(); it != links.end();) it = holds.count({it->first.first, it->second.cause}) ? std::next(it) : links.erase(it);
         if (moved) publishPins();
     }
-    for (const auto& [where, visible] : wanted) {
+    for (const auto& [where, visible, kept] : wanted) {
         bool current = visible;
         // Only when the game changed it: setting a part rebuilds the character's look.
         if (showPart(where.first, where.second, visible, &current) && current != visible) {
             bool first = false;
+            Look held;
             {
                 std::lock_guard guard(lock);
                 if (const auto found = holds.find(where); found != holds.end()) {
-                    first = !found->second.contested;
-                    found->second.contested = true;
+                    first = !kept && !found->second.contested;
+                    found->second.contested = found->second.contested || !kept;
+                    found->second.asked = current;
                 }
+                addHeld(where.first, held);
             }
+            settle(where.first, held);  // what that took along, before it is taken for the game's doing
             if (first) LOG("The game showed or hid %s again; it is kept as the scene wants it, checked every frame from now on.", where.second.c_str());
         }
     }
+    for (const auto& [actor, look] : returned) settle(actor, look);
 }
 
 }

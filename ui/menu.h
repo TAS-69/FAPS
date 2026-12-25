@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <string>
 
 namespace faps::ui {
 // Reads settings and opens the library. Call once, before the overlay starts.
@@ -32,4 +33,6 @@ bool studioPlace(float& x, float& y, float& width, float& height);
 void saveStudioPlace(float x, float y, float width, float height);
 // The lowest edge of the F.A.P.S and Play windows drawn this frame, in pixels; 0 when neither is open.
 float upperWindowsBottom();
+// Windows' folder of fonts, with a stroke at its end. The tests give another, as a computer without some of them has it.
+std::string& fontFolder();
 }

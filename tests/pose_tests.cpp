@@ -7,6 +7,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "../core/archive.h"
+#include "../core/fit.h"
 #include "../core/rig.h"
 #include "../game/addresses.h"
 #include "../game/pose.h"
@@ -45,6 +46,7 @@ template<class T> void put(std::uintptr_t at, T value) { std::memcpy(reinterpret
 
 constexpr std::uintptr_t actor = 0x5000, owner = 0x6000;
 std::uintptr_t model = 0;
+std::uint32_t standing = 0;  // the game's key for whoever is at that address (0: it cannot be read)
 }
 
 // The game, as far as the pose steps ask it.
@@ -77,7 +79,7 @@ std::uintptr_t actorOfModel(std::uintptr_t m) { return m == model ? owner : 0; }
 std::uintptr_t drawnAs(std::uintptr_t a) { return a == owner ? actor : 0; }
 bool readDrawnPlacement(std::uintptr_t, Placement&) { return false; }
 bool readPlacement(std::uintptr_t, Placement&) { return false; }
-std::uint32_t characterKey(std::uintptr_t) { return 0; }
+std::uint32_t characterKey(std::uintptr_t a) { return a == actor ? standing : 0; }
 const char* playableName(std::uint32_t) { return nullptr; }
 std::uintptr_t playerActor() { return 0; }
 }
@@ -343,6 +345,58 @@ int wmain(int argc, wchar_t** argv) {
         put<std::uintptr_t>(model + 0x190, parts);
         put<std::uint32_t>(model + 0x198, 1);
         put<std::uintptr_t>(buffer + 0x38, palette);
+    }
+
+    // The game lets a character go and gives their address to another, who was watched already: nothing read of the first
+    // is taken for the second's - whether they are grown is read from it - and no pose made for the first is put on them.
+    {
+        const auto legs = [&] {
+            std::shared_ptr<const Binding> binding;
+            std::vector<Matrix> build;
+            if (!actorBuild(actor, binding, build) || !binding) return -1.f;
+            Fit fit(binding);
+            return fit.measure(build) ? fit.leg() : -2.f;
+        };
+        const auto upload_ = [&] { uploadForTests(reinterpret_cast<void*>(upload), reinterpret_cast<void*>(model), &uploadCalled); };
+        const auto draw = [&](float size) {  // the whole body that size, as the game draws a child
+            auto at = rest(rig, n, true);
+            for (auto& m : at)
+                for (const int k : {12, 13, 14}) m[static_cast<std::size_t>(k)] *= size;
+            std::memcpy(reinterpret_cast<void*>(palette), at.data(), n * sizeof(Matrix));
+            const auto before = at;
+            upload_();
+            return std::memcmp(reinterpret_cast<const void*>(palette), before.data(), n * sizeof(Matrix)) != 0;  // posed
+        };
+        watchActor(actor, false);
+        standing = 11;
+        watchActor(actor, true);
+        check(legs() < 0.f, "of somebody watched and not drawn yet nothing is known");
+        draw(1.f);
+        const float hers = legs();
+        check(hers > .85f, "a woman drawn is measured");
+        wantOwnPose(actor, true);
+        for (int i = 0; i < 3; ++i) frame();
+        posed();
+        check(draw(1.f), "and posed");
+        standing = 12;
+        check(legs() < 0.f, "another at her address, not drawn yet: nothing is known of them");
+        watchActor(actor, true);
+        check(legs() < 0.f, "nor when they are asked about");
+        std::memcpy(reinterpret_cast<void*>(locals), rest(rig, n, false).data(), n * sizeof(Matrix));
+        helpersForTests(nullptr, reinterpret_cast<void*>(instance), &helpersCalled);
+        check(!changedLocals(locals, n), "her pose is not put on them before the helper bones");
+        check(!draw(.65f), "nor as they are drawn");
+        const float theirs = legs();
+        std::printf("a woman's legs %.2f m; another at her address %.2f m\n", hers, theirs);
+        check(theirs > .5f && theirs < .65f, "drawn a moment after her, they are measured as they are");
+        posed();
+        draw(.65f);
+        check(draw(.65f), "a pose of their own is theirs");
+        standing = 0;
+        check(legs() < 0.f, "while who they are cannot be read, nothing is known");
+        standing = 12;
+        check(legs() > .5f, "and is again after it");
+        standing = 0;
     }
 
     watchActor(actor, false);

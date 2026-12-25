@@ -1,18 +1,27 @@
 #include "spots.h"
 
+#include "lang.h"
+
 #include <iterator>
 
 namespace faps {
 namespace {
 constexpr SpotInfo spots[]{
-    {"head", "Head"}, {"neck", "Neck"}, {"chest", "Chest"}, {"l_breast", "Left breast"}, {"r_breast", "Right breast"},
-    {"belly", "Belly"}, {"hips", "Hips"}, {"back", "Back"}, {"l_buttock", "Left buttock"}, {"r_buttock", "Right buttock"},
-    {"l_shoulder", "Left shoulder"}, {"r_shoulder", "Right shoulder"}, {"l_upper_arm", "Left upper arm"}, {"r_upper_arm", "Right upper arm"},
-    {"l_elbow", "Left elbow"}, {"r_elbow", "Right elbow"}, {"l_forearm", "Left forearm"}, {"r_forearm", "Right forearm"},
-    {"l_wrist", "Left wrist"}, {"r_wrist", "Right wrist"}, {"l_hand", "Left hand"}, {"r_hand", "Right hand"},
-    {"l_thigh", "Left thigh"}, {"r_thigh", "Right thigh"}, {"l_knee", "Left knee"}, {"r_knee", "Right knee"},
-    {"l_calf", "Left calf"}, {"r_calf", "Right calf"}, {"l_ankle", "Left ankle"}, {"r_ankle", "Right ankle"},
-    {"l_foot", "Left foot"}, {"r_foot", "Right foot"},
+    {"head", TRC_MARK("body part", "Head")}, {"neck", TRC_MARK("body part", "Neck")}, {"chest", TRC_MARK("body part", "Chest")},
+    {"l_breast", TRC_MARK("body part", "Left breast")}, {"r_breast", TRC_MARK("body part", "Right breast")},
+    {"belly", TRC_MARK("body part", "Belly")}, {"hips", TRC_MARK("body part", "Hips")}, {"back", TRC_MARK("body part", "Back")},
+    {"l_buttock", TRC_MARK("body part", "Left buttock")}, {"r_buttock", TRC_MARK("body part", "Right buttock")},
+    {"l_shoulder", TRC_MARK("body part", "Left shoulder")}, {"r_shoulder", TRC_MARK("body part", "Right shoulder")},
+    {"l_upper_arm", TRC_MARK("body part", "Left upper arm")}, {"r_upper_arm", TRC_MARK("body part", "Right upper arm")},
+    {"l_elbow", TRC_MARK("body part", "Left elbow")}, {"r_elbow", TRC_MARK("body part", "Right elbow")},
+    {"l_forearm", TRC_MARK("body part", "Left forearm")}, {"r_forearm", TRC_MARK("body part", "Right forearm")},
+    {"l_wrist", TRC_MARK("body part", "Left wrist")}, {"r_wrist", TRC_MARK("body part", "Right wrist")},
+    {"l_hand", TRC_MARK("body part", "Left hand")}, {"r_hand", TRC_MARK("body part", "Right hand")},
+    {"l_thigh", TRC_MARK("body part", "Left thigh")}, {"r_thigh", TRC_MARK("body part", "Right thigh")},
+    {"l_knee", TRC_MARK("body part", "Left knee")}, {"r_knee", TRC_MARK("body part", "Right knee")},
+    {"l_calf", TRC_MARK("body part", "Left calf")}, {"r_calf", TRC_MARK("body part", "Right calf")},
+    {"l_ankle", TRC_MARK("body part", "Left ankle")}, {"r_ankle", TRC_MARK("body part", "Right ankle")},
+    {"l_foot", TRC_MARK("body part", "Left foot")}, {"r_foot", TRC_MARK("body part", "Right foot")},
 };
 static_assert(std::size(spots) == spCount);
 }
@@ -21,18 +30,20 @@ namespace {
 // Where each sits, from the game's player skeletons at rest: the right hand's sword hangs on the back or the left hip,
 // the left hand's shield on the back.
 constexpr CarryInfo carried[]{
-    {"r_grip", "Right hand's grip", "Bip_Weapon_R"},
-    {"l_grip", "Left hand's grip", "Bip_Weapon_L"},
-    {"back_r", "Back (the right hand's)", "Bip_Weapon_R_Attach_In"},
-    {"back_l", "Back (the left hand's)", "Bip_Weapon_L_Attach_In"},
-    {"hip_l", "Left hip (the right hand's)", "B_WeaponIn_R_00"},
-    {"hip_r", "Right hip (the left hand's)", "B_WeaponIn_L_00"},
-    {"back_upper", "Upper back", "Bip_Weapon_Attach_In_02"},
-    {"back_middle", "Middle of the back", "Bip_Weapon_Attach_In_01"},
-    {"back_lower", "Lower back", "Bip_Weapon_Attach_In_00"},
-    {"waist", "Back of the waist", "Bip_Weapon_Attach_In_Pelvis"},
-    {"chest", "Front of the chest", "Bip_Weapon_Attach_In_03"},
-    {"side", "Left side", "Bip_Weapon_C"},
+    // Translators: from here on where a character carries things. "Back (the right hand's)" is the place on the back for what
+    // the right hand draws.
+    {"r_grip", TR_MARK("Right hand's grip"), "Bip_Weapon_R"},
+    {"l_grip", TR_MARK("Left hand's grip"), "Bip_Weapon_L"},
+    {"back_r", TR_MARK("Back (the right hand's)"), "Bip_Weapon_R_Attach_In"},
+    {"back_l", TR_MARK("Back (the left hand's)"), "Bip_Weapon_L_Attach_In"},
+    {"hip_l", TR_MARK("Left hip (the right hand's)"), "B_WeaponIn_R_00"},
+    {"hip_r", TR_MARK("Right hip (the left hand's)"), "B_WeaponIn_L_00"},
+    {"back_upper", TR_MARK("Upper back"), "Bip_Weapon_Attach_In_02"},
+    {"back_middle", TR_MARK("Middle of the back"), "Bip_Weapon_Attach_In_01"},
+    {"back_lower", TR_MARK("Lower back"), "Bip_Weapon_Attach_In_00"},
+    {"waist", TR_MARK("Back of the waist"), "Bip_Weapon_Attach_In_Pelvis"},
+    {"chest", TR_MARK("Front of the chest"), "Bip_Weapon_Attach_In_03"},
+    {"side", TR_MARK("Left side"), "Bip_Weapon_C"},
 };
 
 }

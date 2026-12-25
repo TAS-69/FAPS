@@ -5,6 +5,9 @@
 #include "addresses.h"
 #include "config.h"
 #include "mem.h"
+#include "../core/children.h"
+#include "../core/lang.h"
+#include "../core/whereabouts.h"
 #include "../overlay/core/log.h"
 
 #include <algorithm>
@@ -214,7 +217,9 @@ bool readIdentity(std::uintptr_t actor, std::uint32_t& key, std::string& name) {
     const auto chars = label ? pointer(label) : 0;
     if (chars && read(label + 8, length) && length && length < 120) {
         std::string text(length, '\0');
-        if (mem::copy(text.data(), chars, length) && std::all_of(text.begin(), text.end(), [](char c) { return c > 0x20 && c < 0x7f; })) name = std::move(text);
+        const bool copied = mem::copy(text.data(), chars, length);
+        while (!text.empty() && !text.back()) text.pop_back();  // (a mod's table has the end of a string counted in)
+        if (copied && !text.empty() && std::all_of(text.begin(), text.end(), [](char c) { return c > 0x20 && c < 0x7f; })) name = std::move(text);
     }
     return true;
 }
@@ -238,33 +243,15 @@ std::string readable(const std::string& id) {
     return out.empty() ? (id.empty() ? "Character" : id) : out;
 }
 
-bool human(const std::string& id) {
-    for (const auto* other : {"Animal_", "Monster_", "Vehicle_", "Horse", "Gimmick"}) if (id.rfind(other, 0) == 0) return false;
-    return true;
-}
+bool human(const std::string& id) { return !notPersonsId(id); }
 
-// Children are never offered for a scene: an id with a word of its own saying so (NHM_Child_MiddleCitizen_6011).
-bool child(const std::string& id) {
-    std::string word;
-    const auto says = [&] {
-        for (const auto* young : {"child", "children", "kid", "kids", "baby", "infant", "toddler", "boy", "girl"})
-            if (word == young) return true;
-        return false;
-    };
-    for (const char c : id) {
-        if (std::isalpha(static_cast<unsigned char>(c))) {
-            word += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            continue;
-        }
-        if (says()) return true;
-        word.clear();
-    }
-    return says();
-}
+// Children are never offered for a scene.
+bool child(const std::string& id) { return childsId(id); }
 
 // ---- Holds -----------------------------------------------------------------------------
 
-struct Hold { bool wanted = false, sent = false; unsigned long long sentAt = 0; };
+// `who`: the game's key for the character held. Their address can be another's by the time they are let go of.
+struct Hold { bool wanted = false, sent = false; unsigned long long sentAt = 0; std::uint32_t who = 0; };
 std::mutex holdLock;
 std::unordered_map<std::uintptr_t, Hold> holds;
 bool holdReported = false;
@@ -454,21 +441,25 @@ std::mutex playedLock;
 std::atomic<std::uintptr_t> lastLogged{0};
 
 // Says in the log whom the player turned out to control, when that changes after the first look.
-void notePlayer(std::uintptr_t played, std::uint32_t key, bool marked) {
+void notePlayer(std::uintptr_t played, std::uint32_t key, bool marked, const std::string& name = {}) {
     std::lock_guard guard(playedLock);
     const auto before = lastLogged.exchange(played);
     if (before == played || !before) return;
     const auto* who = playableName(key);
     if (marked)
-        LOG("The player is %s, whose control is marked as the player's.", who ? who : "a playable character");
+        LOG("The player is %s, whose control is marked as the player's.", who ? who : name.empty() ? "a playable character" : name.c_str());
     else
         LOG("The player is %s, by where they stand: no playable character's control is marked as the player's.", who ? who : "Kliff");
 }
 }
 
+// Both of the game's records put them there: they have moved since they were loaded, as whoever is played has.
+static bool readMovedPlacement(std::uintptr_t actor, Placement& placement);
+
 // The character the player controls. The game's actor manager names its player, but that stays Kliff after a switch to
 // Damiane or Oongka, and whoever is not being played can still stand in the world as an NPC - Kliff included. So the
-// playable character whose control carries the marks of being played is the player. Only when nobody carries them does
+// playable character whose control carries the marks of being played is the player, or anyone else who carries both: a later
+// update's playable character is none of the three known here. Only when nobody carries them does
 // it fall back on where they stand: the listed player if he stands somewhere, else a playable character who does.
 std::uintptr_t playerActor() {
     const auto* a = addresses();
@@ -493,30 +484,33 @@ std::uintptr_t playerActor() {
     if (std::find(actors.begin(), actors.end(), listed) == actors.end()) actors.push_back(listed);
     std::uintptr_t marked = 0, placed = 0;
     std::uint32_t markedKey = 0, placedKey = 0;
+    std::string markedName;
     int most = 0;
     for (const auto actor : actors) {
         std::uint32_t key = 0;
         std::string name;
-        if (pointer(actor) != playerType || !controlOf(actor) || !readIdentity(actor, key, name) || !playable(key)) continue;
+        if (pointer(actor) != playerType || !controlOf(actor) || !readIdentity(actor, key, name)) continue;
         const int marks = playedMarks(actor);
+        if (!playable(key) && marks < 2) continue;
         if (marks > most || (marks && marks == most && actor == listed)) {
             marked = actor;
             markedKey = key;
+            markedName = name;
             most = marks;
         }
         Placement place;
-        if (!placed && actor != listed && readPlacement(actor, place)) {
+        if (!placed && actor != listed && playable(key) && readMovedPlacement(actor, place)) {
             placed = actor;
             placedKey = key;
         }
     }
     Placement place;
-    const bool listedStands = readPlacement(listed, place);
+    const bool listedStands = readMovedPlacement(listed, place);
     const auto played = marked ? marked : listedStands || !placed ? listed : placed;
     listedFor.store(listed);
     playedBy.store(played);
     lookedAt.store(now);
-    notePlayer(played, marked ? markedKey : played == placed ? placedKey : 1, marked != 0);
+    notePlayer(played, marked ? markedKey : played == placed ? placedKey : 1, marked != 0, markedName);
     return played;
 }
 
@@ -529,7 +523,31 @@ bool actorAlive(std::uintptr_t actor) {
     return ((playerType && type == playerType) || (actorType && type == actorType)) && controlOf(actor);
 }
 
-bool readPlacement(std::uintptr_t actor, Placement& placement) {
+namespace {
+// The player the actor manager lists. While another character is played he may be nowhere in the world, with records left
+// over from where he last stood, so what is said of somebody who has not moved yet (core/whereabouts.h) is not said of him.
+bool listedPlayer(std::uintptr_t actor) {
+    const auto* a = addresses();
+    const auto manager = a ? pointer(a->base + a->managerGlobal) : 0;
+    return manager && pointer(manager + 0x50) == actor;
+}
+
+// Where an actor's body stands, in the world's metres: its transform sync and its physics body, which count from the scene
+// node's tile and have to agree. (Those of somebody the game has put out of the world, but still lists, do not.)
+bool readBodyPlace(std::uintptr_t actor, std::uintptr_t scene, const std::int16_t (&tile)[2], float (&place)[3]) {
+    const auto components = actor ? pointer(actor + 0x68) : 0;
+    const auto sync = components ? pointer(components + 0x1a0) : 0, physics = pointer(scene + 0x2d0);
+    float solid[3]{};
+    if (!sync || pointer(sync + 8) != actor || !read(sync + 0x98 + 28, place) || !physics || !read(physics + 0x90, solid) ||
+        !whereabouts::agree(place, solid, 1.f)) return false;
+    place[0] += tile[0] * 1000.f;
+    place[2] += tile[1] * 1000.f;
+    return true;
+}
+
+// `within`: how far apart, on each axis, the game's two records of their place may be (m). `unmoved`: somebody who has not
+// moved since the game loaded them, whose second record is still empty, is taken at their body's word.
+bool readPlacementWithin(std::uintptr_t actor, Placement& placement, float within, bool unmoved = true) {
     const auto control = controlOf(actor);
     const auto scene = control ? pointer(control + 0x140) : 0;
     struct { float scale[3], rotation[4], position[3]; std::int16_t tile[2]; } transform{};
@@ -539,15 +557,28 @@ bool readPlacement(std::uintptr_t actor, Placement& placement) {
     float norm = 0.f;
     for (const float q : transform.rotation) norm += q * q;
     if (!std::isfinite(norm) || std::abs(norm - 1.f) > .05f) return false;
+    // The scene node and the control must agree; during streaming one of them can read as nowhere.
+    float body[3]{};
+    const bool bodyRead = unmoved && whereabouts::empty(kept) && !listedPlayer(actor) && readBodyPlace(actor, scene, transform.tile, body);
+    if (!whereabouts::borneOut(world, kept, bodyRead ? body : nullptr, within)) return false;
     for (int i = 0; i < 3; ++i) {
-        // The scene node and the control must agree; during streaming one of them can read as nowhere.
-        if (!std::isfinite(world[i]) || std::abs(world[i] - kept[i]) > 1.f || !(transform.scale[i] > .01f && transform.scale[i] < 20.f)) return false;
+        if (!(transform.scale[i] > .01f && transform.scale[i] < 200.f)) return false;
         placement.position[i] = world[i];
         placement.scale[i] = transform.scale[i];
     }
     for (int i = 0; i < 4; ++i) placement.rotation[i] = transform.rotation[i];
     return true;
 }
+
+// For who is near, and how far: somebody on the move, or out of the camera's view, where the game brings their node after
+// them only now and then, has the two metres apart for a moment. By the metre a scene asks for, they dropped out of the
+// lists and came back every few seconds, and a part cast with them waited for them. Nowhere is kilometres off.
+constexpr float recordsApart = 15.f;
+bool readWhereabouts(std::uintptr_t actor, Placement& placement) { return readPlacementWithin(actor, placement, recordsApart); }
+}
+
+bool readPlacement(std::uintptr_t actor, Placement& placement) { return readPlacementWithin(actor, placement, 1.f); }
+static bool readMovedPlacement(std::uintptr_t actor, Placement& placement) { return readPlacementWithin(actor, placement, 1.f, false); }
 
 bool readDrawnPlacement(std::uintptr_t actor, Placement& placement) {
     const auto control = controlOf(actor);
@@ -561,7 +592,7 @@ bool readDrawnPlacement(std::uintptr_t actor, Placement& placement) {
     // Streaming can leave it reading as nowhere: at the world's origin, or with no size.
     if (std::abs(transform.position[0]) + std::abs(transform.position[2]) < 1e-3f && !transform.tile[0] && !transform.tile[1]) return false;
     for (int i = 0; i < 3; ++i) {
-        if (!std::isfinite(world[i]) || !(transform.scale[i] > .01f && transform.scale[i] < 20.f)) return false;
+        if (!std::isfinite(world[i]) || !(transform.scale[i] > .01f && transform.scale[i] < 200.f)) return false;
         placement.position[i] = world[i];
         placement.scale[i] = transform.scale[i];
     }
@@ -616,6 +647,10 @@ bool locateBody(std::uintptr_t actor, Body& body, const char*& why) {
     const auto physics = pointer(scene + 0x2d0), sync = pointer(components + 0x1a0);
     why = !physics ? "no physics body" : !sync ? "no transform sync" : "the transform sync is someone else's";
     if (!physics || !sync || pointer(sync + 8) != actor) return false;
+    // Not moved since the game loaded them: the control has no place for them yet, and the others have to agree without it.
+    const bool unmoved = whereabouts::empty(world);
+    why = "their place is not written yet";
+    if (unmoved && (listedPlayer(actor) || !readBodyPlace(actor, scene, tile, world))) return false;
     why = "an object is no longer the game's";
     const std::uintptr_t objects[3]{scene, physics, sync};
     for (int i = 0; i < 3; ++i)
@@ -643,6 +678,8 @@ bool locateBody(std::uintptr_t actor, Body& body, const char*& why) {
         for (int i = 0; i < 3 && body.sceneAgrees; ++i)
             body.sceneAgrees = node.scale[i] > .01f && node.scale[i] < 20.f && std::isfinite(at[i]) && std::abs(at[i] - world[i]) < 1.f;
     }
+    why = "their scene node is elsewhere, and they have not moved yet";
+    if (unmoved && !body.sceneAgrees) return false;
     why = nullptr;
     if (tabled[0].load() < 0) {
         for (int i = 0; i < 3; ++i) tabled[i].store(classTable(objects[i]) ? 1 : 0);
@@ -773,20 +810,21 @@ std::vector<Character> nearbyCharacters(float metres) {
     std::vector<Character> found;
     const auto player = playerActor();
     Placement self;
-    if (!player || !readPlacement(player, self)) return found;
+    if (!player || !readWhereabouts(player, self)) return found;
     std::vector<std::uintptr_t> actors;
     copyActors(actors);
     if (std::find(actors.begin(), actors.end(), player) == actors.end()) return found;
     Character me;
     me.actor = player;
     me.player = true;
-    me.name = "Player";
+    // Translators: the character the player plays, in the lists of who is near and who has which role.
+    me.name = TR_MARK("Player");
     readIdentity(player, me.key, me.id);
     found.push_back(std::move(me));
     for (const auto actor : actors) {
         if (actor == player || !actorAlive(actor)) continue;
         Placement place;
-        if (!readPlacement(actor, place)) continue;
+        if (!readWhereabouts(actor, place)) continue;
         float squared = 0.f;
         for (int i = 0; i < 3; ++i) squared += (place.position[i] - self.position[i]) * (place.position[i] - self.position[i]);
         if (!(squared <= metres * metres)) continue;
@@ -802,15 +840,35 @@ std::vector<Character> nearbyCharacters(float metres) {
     return found;
 }
 
+std::vector<Character> childrenNear(float metres) {
+    const auto player = playerActor();
+    Placement self, place;
+    std::vector<Character> found;
+    if (!player || !readWhereabouts(player, self)) return found;
+    std::vector<std::uintptr_t> actors;
+    copyActors(actors);
+    for (const auto actor : actors) {
+        if (actor == player || !actorAlive(actor) || !readWhereabouts(actor, place)) continue;
+        float squared = 0.f;
+        for (int i = 0; i < 3; ++i) squared += (place.position[i] - self.position[i]) * (place.position[i] - self.position[i]);
+        Character one;
+        one.actor = actor;
+        one.distance = std::sqrt(squared);
+        if (one.distance <= metres && readIdentity(actor, one.key, one.id) && human(one.id) && child(one.id)) found.push_back(std::move(one));
+    }
+    std::sort(found.begin(), found.end(), [](const Character& a, const Character& b) { return a.distance < b.distance; });
+    return found;
+}
+
 std::string whyNotNearby(std::uintptr_t actor, float metres) {
     std::vector<std::uintptr_t> actors;
     copyActors(actors);
     if (std::find(actors.begin(), actors.end(), actor) == actors.end()) return "not in the game's list of actors";
     if (!actorAlive(actor)) return "no longer alive to the game";
     Placement place, self;
-    if (!readPlacement(actor, place)) return "their place cannot be read";
+    if (!readWhereabouts(actor, place)) return "their place cannot be read";
     const auto player = playerActor();
-    if (player && readPlacement(player, self)) {
+    if (player && readWhereabouts(player, self)) {
         float squared = 0.f;
         for (int i = 0; i < 3; ++i) squared += (place.position[i] - self.position[i]) * (place.position[i] - self.position[i]);
         if (!(squared <= metres * metres)) return "farther than " + std::to_string(static_cast<int>(metres)) + " m";
@@ -905,11 +963,17 @@ std::vector<std::uintptr_t> itemsOf(std::uintptr_t owner) {
 
 void holdCharacter(std::uintptr_t actor, bool held) {
     if (!actor) return;
+    const auto who = held ? characterKey(actor) : 0;
     std::lock_guard lock(holdLock);
     const auto found = holds.find(actor);
-    if (found == holds.end()) {
-        if (held) holds[actor] = {true, false};
-    } else found->second.wanted = held;
+    if (held && (found == holds.end() || (who && found->second.who != who))) holds[actor] = {true, false, 0, who};
+    else if (found != holds.end()) found->second.wanted = held;
+}
+
+void holdAgain(std::uintptr_t actor) {
+    std::lock_guard lock(holdLock);
+    const auto found = holds.find(actor);
+    if (found != holds.end() && found->second.wanted) found->second.sent = false;
 }
 
 void releaseHolds() {
@@ -973,13 +1037,14 @@ void tickHolds() {
     const auto now = GetTickCount64();
     readHoldSettings();
     const int renew = holdRenewMs;
-    std::vector<std::pair<std::uintptr_t, bool>> due;
+    struct Change { std::uintptr_t actor; bool held; std::uint32_t who; };
+    std::vector<Change> due;
     {
         std::lock_guard lock(holdLock);
         for (auto it = holds.begin(); it != holds.end();) {
             const bool again = it->second.wanted && it->second.sent && renew > 0 && now - it->second.sentAt >= static_cast<unsigned long long>(renew);
             if (it->second.wanted != it->second.sent || again) {
-                due.emplace_back(it->first, it->second.wanted);
+                due.push_back({it->first, it->second.wanted, it->second.who});
                 it->second.sentAt = now;
             }
             it->second.sent = it->second.wanted;
@@ -996,8 +1061,9 @@ void tickHolds() {
     const auto player = playerActor();
     std::vector<std::uintptr_t> actors;
     copyActors(actors);
-    for (const auto& [actor, held] : due) {
+    for (const auto& [actor, held, who] : due) {
         if (!player || actor == player || std::find(actors.begin(), actors.end(), actor) == actors.end() || !actorAlive(actor)) continue;
+        if (who && characterKey(actor) != who) continue;  // another character there now, who was never held
         if (held && !holdNpcs) {
             if (holdsNotSent.size() < 4096) holdsNotSent.insert(actor);
             static std::atomic<int> told{0};

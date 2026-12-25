@@ -58,6 +58,49 @@ template<class F> bool refuses(F&& read) {
     }
 }
 
+// One two-frame uncompressed animation, with two annotation tracks and a repeated sound marker.
+Bytes annotatedClip() {
+    constexpr std::size_t names = 160, data = 224;
+    constexpr unsigned local = 352, virtuals = local + 8 * 8, end = virtuals + 12;
+    Bytes bytes(data + end, 0);
+    const auto put = [&](std::size_t at, const auto& value) { std::memcpy(bytes.data() + at, &value, sizeof value); };
+    const auto str = [&](std::size_t at, const char* value) { std::memcpy(bytes.data() + at, value, std::strlen(value)); };
+    put(0, 0x57E0E057u);
+    put(4, 0x10C0C010u);
+    put(12, 8u);
+    bytes[16] = 8;
+    bytes[17] = 1;
+    put(20, 2u);
+    str(64, "__classnames__");
+    put(84, unsigned(names));
+    for (std::size_t at = 88; at <= 108; at += 4) put(at, unsigned(data - names));
+    str(112, "__data__");
+    put(132, unsigned(data));
+    put(136, local);
+    put(140, virtuals);
+    put(144, virtuals);
+    for (std::size_t at = 148; at <= 156; at += 4) put(at, end);
+    str(names, "hkaInterleavedUncompressedAnimation");
+
+    put(data + 20, 1.f);
+    put(data + 24, 1u);
+    put(data + 48, 2u);
+    put(data + 64, 2u);
+    put(data + 96, 3u);
+    put(data + 120, 1u);
+    put(data + 128, .25f);
+    put(data + 144, 1.25f);
+    put(data + 160, .5f);
+    put(data + 176, .25f);
+    str(data + 192, "SoUnDpLaY.Greeting");
+    str(data + 224, "Footstep");
+    put(data + 256 + 28, 1.f);
+    put(data + 304 + 28, 1.f);
+    const unsigned links[]{40, 80, 56, 256, 88, 128, 112, 176, 136, 192, 152, 192, 168, 224, 184, 192};
+    put(data + local, links);
+    return bytes;
+}
+
 // Where the pelvis and head stand, metres above the floor, at `share` of the way through.
 float heightOf(const Motion& m, int slot, float share) {
     const auto frame = std::size_t(std::lround(share * float(m.frames - 1)));
@@ -161,6 +204,27 @@ int main(int argc, char** argv) {
         check(refuses([&] { hkx::readSkeletons(header); }), "a 32-bit (Skyrim LE) file is refused");
     }
 
+    {
+        const auto marked = hkx::readClip(annotatedClip());
+        check(marked.sampled && marked.sounds.size() == 1 && marked.sounds[0].id == "Greeting" && marked.sounds[0].start == .25f,
+              "binary SoundPlay retains time, folds the event prefix and skips duplicates and out-of-range markers");
+        skyrim::ClipMedia media;
+        std::string error;
+        check(skyrim::parseClipMedia(R"({"faces":[{"face":"HAPPY","length":1,"part":"eyes","start":0.2,"fadeIn":0.1}],
+                                        "sounds":[{"file":"greeting.wav","start":0.3,"volume":0.6}]})", media, error) &&
+              media.faces.size() == 1 && media.faces[0].face == "happy" && media.faces[0].part == "eyes" &&
+              media.faces[0].start == .2f && media.faces[0].fadeIn == .1f && media.sounds && media.sounds->size() == 1 &&
+              media.sounds->front().file == "greeting.wav" && media.sounds->front().start == .3f && media.sounds->front().volume == .6f,
+              "companion faces and sounds retain source timing and lane values");
+        check(skyrim::parseClipMedia(R"({"sounds":[]})", media, error) && media.sounds && media.sounds->empty(),
+              "an explicit empty sound list disables same-name audio");
+        check(!skyrim::parseClipMedia(R"({"faces":[{"face":"happy","length":-1}]})", media, error), "negative cue length is refused");
+        check(!skyrim::parseClipMedia(R"({"sounds":[{"file":"greeting.wav","start":"tomorrow"}]})", media, error),
+              "a nonnumeric time is refused");
+        check(skyrim::isClipMediaPath(L"Greeting.FAPS.JSON") && !skyrim::isClipMediaPath(L"Scene.slsb.json"),
+              "a companion can be distinguished from a Skyrim scene file");
+    }
+
     // SexLab Animation Loader's scene lists and FNIS lists, as its generator writes them.
     {
         const char* list = R"({"name": "Test Pack", "animations": [
@@ -250,7 +314,7 @@ int main(int argc, char** argv) {
     // file and the SexLab pack's own scene list (which names them plainly) still find their clips.
     {
         std::error_code ignored;
-        const auto root = std::filesystem::temp_directory_path() / L"faps_hkx_prefix_test";
+        const auto root = std::filesystem::temp_directory_path() / (L"faps_hkx_prefix_test-" + std::to_wstring(GetCurrentProcessId()));
         std::filesystem::remove_all(root, ignored);
         const auto anims = root / L"meshes" / L"actors" / L"character" / L"animations" / L"Duo";
         const auto source = root / L"SKSE" / L"SexLab" / L"Registry" / L"Source";
@@ -324,7 +388,7 @@ int main(int argc, char** argv) {
             R"("count":2,"type":"VEC4"}],"animations":[{"name":"bend","samplers":[{"input":0,"output":1},{"input":0,"output":2}],)"
             R"("channels":[{"sampler":0,"target":{"node":)" + std::to_string(hipsBone) + R"(,"path":"translation"}},)"
             R"({"sampler":1,"target":{"node":)" + std::to_string(hipsControl) + R"(,"path":"rotation"}}]}]})";
-        const auto file = std::filesystem::temp_directory_path() / L"faps_rigify_test.gltf";
+        const auto file = std::filesystem::temp_directory_path() / (L"faps_rigify_test-" + std::to_wstring(GetCurrentProcessId()) + L".gltf");
         std::ofstream(file, std::ios::binary) << gltf;
         const auto made = importMotion(file);
         std::filesystem::remove(file);

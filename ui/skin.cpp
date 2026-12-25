@@ -319,12 +319,19 @@ bool draw(const Picture& picture, ImDrawList* list, ImVec2 at) {
 }
 }
 
-void art(float s) {
+void art(float s, std::size_t extra) {
     auto& fonts = *ImGui::GetIO().Fonts;
     logo = wordmark = {};
     Source big, word;
     const bool haveLogo = readArt(101, big), haveWord = readArt(102, word);
     fonts.TexDesiredWidth = 2048;
+    if (extra) {
+        // Direct3D takes no picture longer than 16384 either way, and a height rounded up to a power of two would double
+        // what a large one takes. Three fonts, two at 16 and one at 20, each character with a pixel round it.
+        const float body = 16.f * s + 2.f, title = 20.f * s + 2.f, area = static_cast<float>(extra + 1500) * (2.f * body * body + title * title);
+        fonts.Flags |= ImFontAtlasFlags_NoPowerOfTwoHeight;
+        fonts.TexDesiredWidth = area > 4096.f * 12000.f ? 8192 : area > 2048.f * 6000.f ? 4096 : 2048;
+    } else fonts.Flags &= ~ImFontAtlasFlags_NoPowerOfTwoHeight;
     if (haveLogo) {
         logo.width = (std::min)(big.width, static_cast<int>(400.f * s));
         logo.height = (std::max)(1, big.height * logo.width / big.width);
@@ -345,6 +352,24 @@ void art(float s) {
     if (pixels && logo.rect >= 0) blit(big, logo, pixels, tw);
     if (pixels && wordmark.rect >= 0) blit(word, wordmark, pixels, tw);
     centreText();
+}
+
+std::string capitals(const char* text) {
+    std::string upper = text;
+    for (auto& c : upper) if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+    if (std::all_of(upper.begin(), upper.end(), [](char c) { return static_cast<unsigned char>(c) < 0x80; })) return upper;
+    const auto wide = lang::wide(text);
+    std::wstring large(wide.size() * 2, L'\0');
+    const int size = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, wide.c_str(), static_cast<int>(wide.size()), large.data(), static_cast<int>(large.size()), nullptr, nullptr, 0);
+    if (size <= 0) return upper;
+    std::string out(static_cast<std::size_t>(size) * 3, '\0');
+    out.resize(static_cast<std::size_t>((std::max)(0, WideCharToMultiByte(CP_UTF8, 0, large.data(), size, out.data(), static_cast<int>(out.size()), nullptr, nullptr))));
+    return out;
+}
+
+namespace {
+// The window being drawn has its rows cut off at its frame (begin), till end().
+bool framed = false;
 }
 
 bool begin(const char* id, const char* heading, bool* open, std::size_t panel, ImGuiWindowFlags flags) {
@@ -368,8 +393,14 @@ bool begin(const char* id, const char* heading, bool* open, std::size_t panel, I
     auto* draw = ImGui::GetWindowDrawList();
     const auto start = ImGui::GetCursorScreenPos();
     const float tall = 30.f * s;
+    const float reach = ImGui::GetCurrentWindow()->DC.CursorMaxPos.x;
     if (cross({to.x - 26.f * s, from.y + 27.f * s}, 10.f * s) && open) *open = false;
+    // It stands in the window's frame, which is no sign of a line that has no room (noteWidth in words.h).
+    if (!lang::english()) ImGui::GetCurrentWindow()->DC.CursorMaxPos.x = reach;
     ImGui::SetCursorScreenPos(start);
+    // Whatever is drawn from here on ends inside the frame: the frame is drawn first, and would be drawn over.
+    ImGui::PushClipRect({from.x + 8.f * s, from.y + 8.f * s}, {to.x - 8.f * s, to.y - 8.f * s}, true);
+    framed = true;
     if (!heading) {
         if (logo.rect >= 0) {
             const float x = std::floor(from.x + (size.x - logo.width) * .5f);
@@ -390,8 +421,7 @@ bool begin(const char* id, const char* heading, bool* open, std::size_t panel, I
         width = static_cast<float>(wordmark.width);
     } else width = lettering(draw, start, tall);
     ImGui::PushFont(studio().title);
-    std::string upper = heading;
-    for (auto& c : upper) if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+    const auto upper = capitals(heading);
     const auto text = ImGui::CalcTextSize(upper.c_str());
     // The heading sits on a ribbon like the logo's.
     const ImVec2 a{start.x + width + 14.f * s, start.y + 1.f * s}, b{a.x + text.x + 64.f * s, a.y + tall - 1.f * s};
@@ -407,7 +437,13 @@ bool begin(const char* id, const char* heading, bool* open, std::size_t panel, I
     return true;
 }
 
-void end() { ImGui::End(); }
+void end() {
+    if (framed) ImGui::PopClipRect();
+    framed = false;
+    ImGui::End();
+}
+
+float buttonWidth(const char* label, float made) { return lang::english() ? made : (std::max)(made, buttonWidth(label)); }
 
 float buttonWidth(const char* label) {
     ImGui::PushFont(strong());
@@ -421,6 +457,8 @@ bool button(const char* label, const ImVec2& size, Candy kind) {
     const auto text = ImGui::CalcTextSize(label, nullptr, true);
     ImVec2 box = size;
     if (box.x <= 0) box.x = box.x < 0 ? ImGui::GetContentRegionAvail().x : text.x + ImGui::GetStyle().FramePadding.x * 2.f;
+    // A width that was chosen for the English word is a least width for another language's.
+    if (!lang::english()) box.x = (std::max)(box.x, text.x + ImGui::GetStyle().FramePadding.x * 2.f);
     if (box.y <= 0) box.y = ImGui::GetFrameHeight();
     const bool pressed = ImGui::InvisibleButton(label, box, ImGuiButtonFlags_EnableNav);
     const auto from = ImGui::GetItemRectMin(), to = ImGui::GetItemRectMax();

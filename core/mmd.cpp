@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include "mmd.h"
+#include "lang.h"
 
 #include <DirectXMath.h>
 
@@ -31,7 +32,7 @@ constexpr unsigned maxMmdFrame = 108000;  // an hour at 30 a second
 // ---- Reading -----------------------------------------------------------------------------
 
 template<class T> T read(const Bytes& bytes, std::size_t offset) {
-    if (offset > bytes.size() || sizeof(T) > bytes.size() - offset) throw std::runtime_error("The MMD file is truncated.");
+    if (offset > bytes.size() || sizeof(T) > bytes.size() - offset) throw std::runtime_error(TR_MARK("The MMD file is truncated."));
     T result;
     std::memcpy(&result, bytes.data() + offset, sizeof(result));
     return result;
@@ -196,10 +197,10 @@ std::optional<MmdExpression> targetExpression(std::string_view name) {
 void validate(MmdKey& key) {
     if (key.frame > maxMmdFrame || !std::all_of(key.offset.begin(), key.offset.end(), [](float coordinate) {
         return std::isfinite(coordinate) && std::abs(coordinate) <= 100000.f;
-    })) throw std::runtime_error("An MMD keyframe is outside the supported range.");
+    })) throw std::runtime_error(TR_MARK("An MMD keyframe is outside the supported range."));
     float norm = 0;
     for (const auto value : key.rotation) norm += value * value;
-    if (!std::isfinite(norm) || norm > 4.f) throw std::runtime_error("An MMD bone rotation is invalid.");
+    if (!std::isfinite(norm) || norm > 4.f) throw std::runtime_error(TR_MARK("An MMD bone rotation is invalid."));
     if (norm < .00001f) key.rotation = {0, 0, 0, 1};
 }
 
@@ -208,7 +209,7 @@ void readVmdFooter(const Bytes& bytes, std::size_t at, MmdMotion& motion) {
     if (at == bytes.size()) return;
     const auto cameras = read<std::uint32_t>(bytes, at);
     at += 4;
-    if (cameras > (bytes.size() - at) / cameraSize) throw std::runtime_error("The VMD camera table is truncated.");
+    if (cameras > (bytes.size() - at) / cameraSize) throw std::runtime_error(TR_MARK("The VMD camera table is truncated."));
     motion.camera.reserve(cameras);
     for (unsigned i = 0; i < cameras; ++i, at += cameraSize) {
         MmdCameraKey key;
@@ -242,18 +243,18 @@ void readVmdFooter(const Bytes& bytes, std::size_t at, MmdMotion& motion) {
         if (at == bytes.size()) return;
         const auto count = read<std::uint32_t>(bytes, at);
         at += 4;
-        if (count > (bytes.size() - at) / size) throw std::runtime_error("The VMD footer is truncated.");
+        if (count > (bytes.size() - at) / size) throw std::runtime_error(TR_MARK("The VMD footer is truncated."));
         at += std::size_t(count) * size;
     }
     if (at == bytes.size()) return;
     const auto keyCount = read<std::uint32_t>(bytes, at);
     at += 4;
-    if (keyCount > (bytes.size() - at) / 9) throw std::runtime_error("The VMD IK table is truncated.");
+    if (keyCount > (bytes.size() - at) / 9) throw std::runtime_error(TR_MARK("The VMD IK table is truncated."));
     for (unsigned k = 0; k < keyCount; ++k) {
         const auto frame = read<std::uint32_t>(bytes, at);
         const auto switches = read<std::uint32_t>(bytes, at + 5);
         at += 9;
-        if (switches > (bytes.size() - at) / 21) throw std::runtime_error("The VMD IK record is truncated.");
+        if (switches > (bytes.size() - at) / 21) throw std::runtime_error(TR_MARK("The VMD IK record is truncated."));
         for (unsigned j = 0; j < switches; ++j, at += 21) {
             auto name = std::string_view(reinterpret_cast<const char*>(bytes.data() + at), 20);
             name = name.substr(0, name.find('\0'));
@@ -273,11 +274,11 @@ MmdMotion readVmd(const Bytes& bytes) {
     constexpr std::string_view v1 = "Vocaloid Motion Data file";
     const std::string_view contents(reinterpret_cast<const char*>(bytes.data()), bytes.size());
     const auto modelSize = contents.substr(0, v2.size()) == v2 ? 20u : contents.substr(0, v1.size()) == v1 ? 10u : 0u;
-    if (!modelSize) throw std::runtime_error("The file does not have a recognised VMD header.");
+    if (!modelSize) throw std::runtime_error(TR_MARK("The file does not have a recognised VMD header."));
     constexpr auto stride = 111u;
     const auto first = 30 + modelSize + 4;
     const auto keys = read<std::uint32_t>(bytes, first - 4);
-    if (keys > (bytes.size() - first) / stride) throw std::runtime_error("The VMD bone table is incomplete.");
+    if (keys > (bytes.size() - first) / stride) throw std::runtime_error(TR_MARK("The VMD bone table is incomplete."));
     MmdMotion result;
     MmdTracks alternate;
     for (unsigned i = 0; i < keys; ++i) {
@@ -313,14 +314,14 @@ MmdMotion readVmd(const Bytes& bytes) {
     const auto count = read<std::uint32_t>(bytes, at);
     at += 4;
     constexpr unsigned expressionSize = 23;
-    if (count > (bytes.size() - at) / expressionSize) throw std::runtime_error("The VMD expression table is truncated.");
+    if (count > (bytes.size() - at) / expressionSize) throw std::runtime_error(TR_MARK("The VMD expression table is truncated."));
     for (unsigned i = 0; i < count; ++i, at += expressionSize) {
         const auto name = contents.substr(at, 15);
         const auto expression = targetExpression(name.substr(0, name.find('\0')));
         if (!expression) continue;
         const auto frame = read<std::uint32_t>(bytes, at + 15);
         const auto weight = read<float>(bytes, at + 19);
-        if (frame > maxMmdFrame || !std::isfinite(weight)) throw std::runtime_error("A VMD expression is invalid.");
+        if (frame > maxMmdFrame || !std::isfinite(weight)) throw std::runtime_error(TR_MARK("A VMD expression is invalid."));
         result.expressions[static_cast<unsigned>(*expression)].emplace_back(frame, std::clamp(weight, 0.f, 1.f));
     }
     for (auto& track : result.expressions) {
@@ -370,7 +371,7 @@ template<class T> void readTuple(std::string_view contents, T& values) {
     for (std::size_t i = 0; i < values.size(); ++i) {
         char comma = 0;
         if (!(input >> values[i]) || (i + 1 < values.size() && (!(input >> comma) || comma != ',')))
-            throw std::runtime_error("A VPD transform is invalid.");
+            throw std::runtime_error(TR_MARK("A VPD transform is invalid."));
     }
 }
 
@@ -379,7 +380,7 @@ MmdMotion readVpd(const Bytes& bytes) {
     std::string_view body(reinterpret_cast<const char*>(bytes.data()), bytes.size());
     const bool utf8 = body.substr(0, 3) == "\xef\xbb\xbf";
     if (utf8) body.remove_prefix(3);
-    if (body.substr(0, signature.size()) != signature) throw std::runtime_error("The file does not have a recognised VPD header.");
+    if (body.substr(0, signature.size()) != signature) throw std::runtime_error(TR_MARK("The file does not have a recognised VPD header."));
     MmdMotion result;
     result.pose = true;
     MmdTracks alternate;
@@ -388,13 +389,13 @@ MmdMotion readVpd(const Bytes& bytes) {
         const auto start = body.find("Bone", cursor);
         if (start == body.npos) break;
         const auto brace = body.find('{', start + 4);
-        if (brace == body.npos) throw std::runtime_error("A VPD bone block is incomplete.");
+        if (brace == body.npos) throw std::runtime_error(TR_MARK("A VPD bone block is incomplete."));
         cursor = brace + 1;
         const auto label = body.substr(start + 4, brace - start - 4);
         if (label.empty() || label.find_first_not_of("0123456789 \t") != label.npos) continue;
         const auto end = body.find('}', cursor);
         const auto line = body.find('\n', cursor);
-        if (end == body.npos || line == body.npos || line >= end) throw std::runtime_error("A VPD bone block is incomplete.");
+        if (end == body.npos || line == body.npos || line >= end) throw std::runtime_error(TR_MARK("A VPD bone block is incomplete."));
         const auto name = body.substr(cursor, line - cursor);
         const auto word = normalName(name, utf8);
         auto primary = targetBone(word);
@@ -412,7 +413,7 @@ MmdMotion readVpd(const Bytes& bytes) {
         const auto position = body.find(';', line + 1);
         const auto afterPosition = body.find('\n', line + 1);
         const auto rotation = afterPosition == body.npos ? body.npos : body.find(';', afterPosition + 1);
-        if (position >= afterPosition || rotation == body.npos || rotation >= end) throw std::runtime_error("A VPD transform is incomplete.");
+        if (position >= afterPosition || rotation == body.npos || rotation >= end) throw std::runtime_error(TR_MARK("A VPD transform is incomplete."));
         MmdKey key{};
         readTuple(body.substr(line + 1, position - line - 1), key.offset);
         readTuple(body.substr(afterPosition + 1, rotation - afterPosition - 1), key.rotation);
@@ -674,6 +675,11 @@ float mmdGroundOffset(const Motion& motion) {
 
 bool mmdShotOnBody(const MmdCameraKey& key, const std::vector<MmdMark>& marks, float gameFieldOfView, float distance,
                    MmdView& view) {
+    return mmdShotOnBody(key, marks, gameFieldOfView, distance, view, mmdNearestShot);
+}
+
+bool mmdShotOnBody(const MmdCameraKey& key, const std::vector<MmdMark>& marks, float gameFieldOfView, float distance,
+                   MmdView& view, float nearest) {
     using V = std::array<float, 3>;
     const auto finite = [](const V& v) { return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]); };
     const auto add = [](const V& a, const V& b) { return V{a[0] + b[0], a[1] + b[1], a[2] + b[2]}; };
@@ -745,11 +751,13 @@ bool mmdShotOnBody(const MmdCameraKey& key, const std::vector<MmdMark>& marks, f
 
     // The game draws through its own field of view; the subject keeps its size by the camera moving along its view.
     const auto halfTan = [](float degrees) { return std::tan(std::clamp(degrees, 1.f, 150.f) * XM_PI / 360.f); };
-    const float zoom = halfTan(key.fieldOfView) / halfTan(std::clamp(gameFieldOfView, 10.f, 120.f));
+    const float zoom = halfTan(key.fieldOfView) / halfTan(std::clamp(gameFieldOfView, mmdLensLeast, mmdLensMost));
     float back = depth * pivot.scale * zoom * std::clamp(distance, .25f, 4.f);
     // A very narrow MMD lens close up (6 degrees on a face) would bring the game's wider lens up to the face, where the
-    // game fades the character out; such a shot stays this far off, wider than in MMD.
-    constexpr float nearest = mmdNearestShot, farthest = 60.f;
+    // game fades the character out; such a shot stays this far off, wider than in MMD. Nearer only when told the game
+    // is kept from fading them (`nearest`), and never nearer than a lens can stand to a face.
+    constexpr float farthest = 60.f;
+    if (!(nearest >= .05f && nearest <= farthest)) nearest = mmdNearestShot;
     if (std::abs(back) < nearest) back = back < 0.f ? -nearest : nearest;
     back = std::clamp(back, -farthest, farthest);
     const auto eye = sub(pivot.point, mul(shot.forward, back));
@@ -761,6 +769,125 @@ bool mmdShotOnBody(const MmdCameraKey& key, const std::vector<MmdMark>& marks, f
     view.target = carry(shot.target).point;
     view.fieldOfView = shot.fieldOfView;
     return finite(view.target);
+}
+
+float mmdShotShare(const MmdCameraKey& key, const std::vector<MmdMark>& marks) {
+    const auto shot = mmdCameraView(key);
+    const float half = std::tan(std::clamp(key.fieldOfView, 1.f, 150.f) * XM_PI / 360.f);
+    float share = 0.f;
+    // Not the first: the ground under them.
+    for (std::size_t i = 1; i < marks.size(); ++i) {
+        float depth = 0.f, away2 = 0.f;
+        for (int axis = 0; axis < 3; ++axis) {
+            const float to = marks[i].source[axis] - shot.eye[axis];
+            depth += to * shot.forward[axis];
+            away2 += to * to;
+        }
+        if (!(depth > .1f)) continue;
+        // How far from the middle, in halves of the picture's height.
+        const float off2 = (std::max)(0.f, away2 - depth * depth) / (depth * depth * half * half);
+        share += 1.f / ((off2 + .02f) * (off2 + .02f));
+    }
+    return std::isfinite(share) ? share : 0.f;
+}
+
+float mmdOwnLens(const MmdCameraKey& key, float metres, float farthest) {
+    const float half = std::tan(std::clamp(std::isfinite(key.fieldOfView) ? key.fieldOfView : 30.f, 1.f, 150.f) * XM_PI / 360.f);
+    metres = std::isfinite(metres) ? (std::max)(std::abs(metres), .01f) : .01f;
+    const float times = (std::min)(key.perspective ? 1.f : 4.f, farthest / metres);
+    return std::clamp(std::atan(half / times) * 360.f / XM_PI, mmdLensLeast, mmdLensMost);
+}
+
+float mmdGroundOf(const Motion& motion) {
+    const float constant = mmdGroundOffset(motion);
+    if (constant == 0.f || !motion.frames || motion.places.size() / sFingers < motion.frames) return constant;
+    static const float ankleRest = mmdRest(MmdMotion{}).position[at(J::leftAnkle)][1] * .08f;
+    // Both ankles' heights through the motion, counted in steps of 5 mm from two metres under its floor to four above
+    // (a height outside that is no planted foot's).
+    constexpr float step = .005f, lowest = -2.f;
+    constexpr int steps = 1200;
+    const auto stepOf = [&](float height) {
+        return std::isfinite(height) && height >= lowest && height < lowest + steps * step ? static_cast<int>((height - lowest) / step) : -1;
+    };
+    const auto ankle = [&](unsigned frame, int slot) { return motion.places[std::size_t(frame) * sFingers + slot][1]; };
+    // A long dance is read at frames spread evenly through it, some 8,000 at the most (over two minutes at the 60 a
+    // second a dance is kept at): planted feet are as common among those as among all, and this is done in a frame of
+    // the game.
+    constexpr unsigned mostFrames = 8000;
+    const unsigned every = (motion.frames - 1) / mostFrames + 1, looked = (motion.frames - 1) / every + 1;
+    std::vector<unsigned> counts(steps, 0u);
+    for (unsigned frame = 0; frame < motion.frames; frame += every)
+        for (const int slot : {sLFoot, sRFoot})
+            if (const int index = stepOf(ankle(frame, slot)); index >= 0) ++counts[static_cast<std::size_t>(index)];
+    const int most = static_cast<int>(std::max_element(counts.begin(), counts.end()) - counts.begin());
+    // The height feet are planted at: the middle of what lies in the fullest step and the one either side of it.
+    double sum = 0.;
+    unsigned counted = 0;
+    for (unsigned frame = 0; frame < motion.frames; frame += every)
+        for (const int slot : {sLFoot, sRFoot}) {
+            const float height = ankle(frame, slot);
+            const int index = stepOf(height);
+            if (index < 0 || std::abs(index - most) > 1) continue;
+            sum += height;
+            ++counted;
+        }
+    // A fifth of the two feet's samples, at the least: fewer, and nothing says the feet were standing there.
+    if (!counted || counted < looked * 2u / 5u) return constant;
+    const float ground = ankleRest - static_cast<float>(sum / counted);
+    // Never more than half a metre under the motion's floor, nor more than a quarter of a leg over the rest stance's:
+    // the importer puts no floor further than that from where planted feet stand.
+    return std::isfinite(ground) && ground > -.5f && ground < constant + .25f * motion.leg ? ground : constant;
+}
+
+std::vector<MmdMark> mmdBodyMarks(const Motion& source, const std::array<Vec3, sFingers>& from, const std::array<Vec3, sFingers>& to,
+                                  float bodyLeg, float ground, bool matched) {
+    constexpr float unit = .08f;  // metres in an MMD unit
+    const auto span = [](const Vec3& a, const Vec3& b) { return lengthOf(v3(a) - v3(b)); };
+    // Their legs set their size; above the hips their trunk may be longer or shorter than the source's, within reason.
+    const float lower = unit * bodyLeg / source.leg;
+    const float sourceTrunk = span(from[sNeck], from[sPelvis]), bodyTrunk = span(to[sNeck], to[sPelvis]);
+    const float upper = sourceTrunk > .05f && bodyTrunk > .05f ? std::clamp(unit * bodyTrunk / sourceTrunk, lower * .6f, lower * 1.6f) : lower;
+    std::vector<MmdMark> marks;
+    // Heights from MMD's own ground, where the camera's space has it.
+    const auto mark = [&](const Vec3& at, const Vec3& on, float scale) {
+        marks.push_back({{at[0] / unit, (at[1] + ground) / unit, at[2] / unit}, on, scale});
+    };
+    mark({from[sPelvis][0], -ground, from[sPelvis][2]}, {to[sPelvis][0], 0.f, to[sPelvis][2]}, lower);
+    mark(from[sPelvis], to[sPelvis], lower);
+    // Not the neck: skeletons put that joint at different heights up the neck (MMD's sits just under the head), so a
+    // point near the head would be stretched along a neck of another length.
+    if (source.has[sSpine2]) {
+        Vec3 chest = to[sSpine2];
+        if (matched) {
+            // As far up the character's spine as the source's chest is up its own, at rest: the share of the way from
+            // the hips to the head, along the hips, the chest, the neck and the head as the character has them now.
+            const float under = span(source.rest[sSpine2], source.rest[sPelvis]), over = span(source.rest[sHead], source.rest[sSpine2]);
+            // A skeleton without a neck joint has it at the hips (as the trunk's measure above allows for): left out.
+            const Vec3* spine[4]{&to[sPelvis], &to[sSpine2], &to[sNeck], &to[sHead]};
+            int joints = 4;
+            if (!(bodyTrunk > .05f)) {
+                spine[2] = spine[3];
+                joints = 3;
+            }
+            float lengths[3]{}, whole = 0.f;
+            for (int i = 0; i + 1 < joints; ++i) whole += lengths[i] = span(*spine[i + 1], *spine[i]);
+            if (source.has[sHead] && under + over > .05f && std::isfinite(whole) && whole > .05f) {
+                float left = whole * under / (under + over);
+                for (int i = 0; i + 1 < joints; ++i) {
+                    if (left > lengths[i] && i + 2 < joints) {
+                        left -= lengths[i];
+                        continue;
+                    }
+                    const float t = lengths[i] > 1e-5f ? std::clamp(left / lengths[i], 0.f, 1.f) : 0.f;
+                    for (int axis = 0; axis < 3; ++axis) chest[axis] = (*spine[i])[axis] + ((*spine[i + 1])[axis] - (*spine[i])[axis]) * t;
+                    break;
+                }
+            }
+        }
+        mark(from[sSpine2], chest, upper);
+    }
+    if (source.has[sHead]) mark(from[sHead], to[sHead], upper);
+    return marks;
 }
 
 std::uint32_t mmdLastFrame(const MmdMotion& motion) {

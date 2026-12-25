@@ -69,6 +69,9 @@ struct Binding {
     std::array<bool, sCount> has{};
 };
 std::shared_ptr<const Binding> bindRig(std::shared_ptr<const Rig> rig, std::string& error);
+// Whether a skeleton stands as a person does: trunk and legs upright, and hands with fingers. Of the game's creatures
+// with joints of their own a harpy does, and no beast (2.07.03).
+bool standsAsPerson(const Binding& binding);
 
 // Local matrices as the game has them now: their scale and length are the character's build.
 // `locals` holds one matrix per rig bone, each relative to its parent.
@@ -153,6 +156,10 @@ public:
 
     float scale() const { return scale_; }  // Metres here per source metre.
     float leg() const { return leg_; }
+    // Whether the body measured has the bones of the game's child body, at whatever size it is drawn.
+    bool childs() const { return childs_; }
+    // Its limbs alone: in some of a child's animations the neck is drawn out further than that.
+    bool childsLimbs() const { return childsLimbs_; }
 
     struct Output {
         // Each joint's turn against its parent, and where it sits from its parent - the build the fit was solved with,
@@ -260,6 +267,7 @@ private:
     DirectX::XMFLOAT3 rootPlace_{};
     Girth girth_;
     float leg_ = .85f, scale_ = 1.f;
+    bool childs_ = false, childsLimbs_ = false;
     std::array<float, 2> ankle_{}, toe_{};  // rest heights above the floor
     float pelvisRest_ = .95f;
     // This frame's: how far each joint has given way to holds, and how far each limb swung before any hold moved it

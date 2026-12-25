@@ -1,4 +1,5 @@
 #include "json.h"
+#include "lang.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -18,7 +19,7 @@ public:
         }
         skip();
         if (at_ != text_.size()) {
-            fail("unexpected text after the document");
+            fail(TR_MARK("unexpected text after the document"));
             error = message_;
             return false;
         }
@@ -27,7 +28,8 @@ public:
 
 private:
     bool fail(const char* what) {
-        if (message_.empty()) message_ = std::string(what) + " at byte " + std::to_string(at_);
+        // Translators: what is wrong with a JSON file, and where in it: {n} is how many bytes into the file.
+        if (message_.empty()) message_ = TR_SAY("{what} at byte {n}", lang::inner("what", what), {"n", at_});
         return false;
     }
 
@@ -37,14 +39,16 @@ private:
     }
 
     bool literal(std::string_view word) {
-        if (text_.substr(at_, word.size()) != word) return fail("unknown literal");
+        // Translators: a word in a JSON file that is not true, false or null.
+        if (text_.substr(at_, word.size()) != word) return fail(TR_MARK("unknown literal"));
         at_ += word.size();
         return true;
     }
 
     bool value(Value& out, int depth) {
-        if (depth > 128) return fail("nesting too deep");
-        if (at_ >= text_.size()) return fail("unexpected end of text");
+        // Translators: lists inside lists inside lists, too many deep.
+        if (depth > 128) return fail(TR_MARK("nesting too deep"));
+        if (at_ >= text_.size()) return fail(TR_MARK("unexpected end of text"));
         switch (text_[at_]) {
         case '{': return object(out, depth);
         case '[': return array(out, depth);
@@ -67,10 +71,10 @@ private:
         for (;;) {
             skip();
             std::string key;
-            if (at_ >= text_.size() || text_[at_] != '"') return fail("expected a quoted key");
+            if (at_ >= text_.size() || text_[at_] != '"') return fail(TR_MARK("expected a quoted key"));
             if (!string(key)) return false;
             skip();
-            if (at_ >= text_.size() || text_[at_] != ':') return fail("expected ':'");
+            if (at_ >= text_.size() || text_[at_] != ':') return fail(TR_MARK("expected ':'"));
             ++at_;
             skip();
             Value item;
@@ -85,7 +89,7 @@ private:
                 ++at_;
                 return true;
             }
-            return fail("expected ',' or '}'");
+            return fail(TR_MARK("expected ',' or '}'"));
         }
     }
 
@@ -111,12 +115,12 @@ private:
                 ++at_;
                 return true;
             }
-            return fail("expected ',' or ']'");
+            return fail(TR_MARK("expected ',' or ']'"));
         }
     }
 
     bool hex4(std::uint32_t& code) {
-        if (at_ + 4 > text_.size()) return fail("short \\u escape");
+        if (at_ + 4 > text_.size()) return fail(TR_MARK("short \\u escape"));
         code = 0;
         for (int i = 0; i < 4; ++i) {
             const char c = text_[at_++];
@@ -124,7 +128,7 @@ private:
             if (c >= '0' && c <= '9') code |= static_cast<std::uint32_t>(c - '0');
             else if (c >= 'a' && c <= 'f') code |= static_cast<std::uint32_t>(c - 'a' + 10);
             else if (c >= 'A' && c <= 'F') code |= static_cast<std::uint32_t>(c - 'A' + 10);
-            else return fail("bad \\u escape");
+            else return fail(TR_MARK("bad \\u escape"));
         }
         return true;
     }
@@ -150,15 +154,15 @@ private:
     bool string(std::string& out) {
         ++at_;
         for (;;) {
-            if (at_ >= text_.size()) return fail("unterminated string");
+            if (at_ >= text_.size()) return fail(TR_MARK("unterminated string"));
             const char c = text_[at_++];
             if (c == '"') return true;
-            if (static_cast<unsigned char>(c) < 0x20) return fail("control character in string");
+            if (static_cast<unsigned char>(c) < 0x20) return fail(TR_MARK("control character in string"));
             if (c != '\\') {
                 out += c;
                 continue;
             }
-            if (at_ >= text_.size()) return fail("unterminated escape");
+            if (at_ >= text_.size()) return fail(TR_MARK("unterminated escape"));
             switch (text_[at_++]) {
             case '"': out += '"'; break;
             case '\\': out += '\\'; break;
@@ -173,17 +177,17 @@ private:
                 if (!hex4(code)) return false;
                 if (code >= 0xd800 && code < 0xdc00) {
                     std::uint32_t low = 0;
-                    if (text_.substr(at_, 2) != "\\u") return fail("lone surrogate");
+                    if (text_.substr(at_, 2) != "\\u") return fail(TR_MARK("lone surrogate"));
                     at_ += 2;
-                    if (!hex4(low) || low < 0xdc00 || low >= 0xe000) return fail("bad surrogate pair");
+                    if (!hex4(low) || low < 0xdc00 || low >= 0xe000) return fail(TR_MARK("bad surrogate pair"));
                     code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
                 } else if (code >= 0xdc00 && code < 0xe000) {
-                    return fail("lone surrogate");
+                    return fail(TR_MARK("lone surrogate"));
                 }
                 append(out, code);
                 break;
             }
-            default: return fail("unknown escape");
+            default: return fail(TR_MARK("unknown escape"));
             }
         }
     }
@@ -196,15 +200,15 @@ private:
             while (at_ < text_.size() && text_[at_] >= '0' && text_[at_] <= '9') ++at_;
             return at_ > first;
         };
-        if (!digits()) return fail("expected a value");
+        if (!digits()) return fail(TR_MARK("expected a value"));
         if (at_ < text_.size() && text_[at_] == '.') {
             ++at_;
-            if (!digits()) return fail("bad number");
+            if (!digits()) return fail(TR_MARK("bad number"));
         }
         if (at_ < text_.size() && (text_[at_] == 'e' || text_[at_] == 'E')) {
             ++at_;
             if (at_ < text_.size() && (text_[at_] == '+' || text_[at_] == '-')) ++at_;
-            if (!digits()) return fail("bad number");
+            if (!digits()) return fail(TR_MARK("bad number"));
         }
         const std::string copy(text_.substr(start, at_ - start));
         out.type = Value::Type::number;

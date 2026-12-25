@@ -1,6 +1,7 @@
 #include "skyrim.h"
 
 #include "json.h"
+#include "lang.h"
 #include "motion.h"
 
 #include <algorithm>
@@ -27,6 +28,18 @@ bool flag(const json::Value& object, std::string_view key) {
     return v && ((v->isBool() && v->boolean) || (v->isNumber() && v->number != 0.));
 }
 
+// A text field whatever the case of its key: OStim's scenes README spells "modpack", some packs "modPack".
+std::string textAnyCase(const json::Value& object, std::string_view key) {
+    if (const auto exact = text(object, key); !exact.empty()) return exact;
+    for (const auto& [name, value] : object.object)
+        if (value.isString() && name.size() == key.size() &&
+            std::equal(name.begin(), name.end(), key.begin(), [](char a, char b) {
+                return (a >= 'A' && a <= 'Z' ? char(a - 'A' + 'a') : a) == (b >= 'A' && b <= 'Z' ? char(b - 'A' + 'a') : b);
+            }))
+            return value.string;
+    return {};
+}
+
 std::string readText(const std::filesystem::path& file, std::size_t limit) {
     std::error_code ignored;
     const auto where = longPath(file);
@@ -46,6 +59,84 @@ std::string lower(std::string_view value) {
     return out;
 }
 
+bool parseClipMedia(std::string_view source, ClipMedia& out, std::string& error) {
+    json::Value root;
+    if (!json::parse(source, root, error)) return false;
+    const auto* faces = root.isObject() ? root.find("faces") : nullptr;
+    const auto* sounds = root.isObject() ? root.find("sounds") : nullptr;
+    if (!faces && !sounds) {
+        error = TR_MARK("An HKX companion needs a faces or sounds array.");
+        return false;
+    }
+    if ((faces && (!faces->isArray() || faces->array.size() > 256)) ||
+        (sounds && (!sounds->isArray() || sounds->array.size() > 256))) {
+        error = TR_MARK("Keep faces and sounds in arrays of at most 256 cues each.");
+        return false;
+    }
+    const auto scalar = [](const json::Value& row, std::string_view key, float& target, float low, float high, bool required = false) {
+        const auto* value = row.find(key);
+        if (!value) return !required;
+        if (!value->isNumber() || !std::isfinite(value->number) || value->number < low || value->number > high) return false;
+        target = static_cast<float>(value->number);
+        return true;
+    };
+    ClipMedia made;
+    if (faces) for (const auto& row : faces->array) {
+        FaceCue cue;
+        if (row.isObject()) {
+            cue.face = lower(text(row, "face"));
+            cue.part = lower(text(row, "part"));
+        }
+        const auto* part = row.isObject() ? row.find("part") : nullptr;
+        if (cue.face.empty() || (part && !part->isString()) ||
+            !scalar(row, "start", cue.start, 0.f, 7200.f) || !scalar(row, "length", cue.length, .02f, 7200.f, true) ||
+            !scalar(row, "strength", cue.strength, 0.f, 1.f) || !scalar(row, "fadeIn", cue.fadeIn, 0.f, cue.length) ||
+            !scalar(row, "fadeOut", cue.fadeOut, 0.f, cue.length)) {
+            // Translators: a cue is one entry of the JSON file beside a Skyrim animation: a face made, or a sound played, at a time.
+            error = TR_SAY("Face cue {n} needs a face name, a length in seconds and valid timings.", {"n", made.faces.size() + 1});
+            return false;
+        }
+        made.faces.push_back(std::move(cue));
+    }
+    if (sounds) {
+        made.sounds.emplace();
+        for (const auto& row : sounds->array) {
+            ClipSound cue;
+            if (row.isObject()) cue.file = text(row, "file");
+            if (cue.file.empty() || !scalar(row, "start", cue.start, 0.f, 7200.f) ||
+                !scalar(row, "length", cue.length, 0.f, 7200.f) || !scalar(row, "volume", cue.volume, 0.f, 1.f)) {
+                error = TR_SAY("Sound cue {n} needs a filename beside the HKX and valid timings.", {"n", made.sounds->size() + 1});
+                return false;
+            }
+            made.sounds->push_back(std::move(cue));
+        }
+    }
+    out = std::move(made);
+    return true;
+}
+
+bool isClipMediaPath(const std::filesystem::path& path) {
+    return lower(path.extension().u8string()) == ".json" && lower(path.stem().extension().u8string()) == ".faps";
+}
+
+bool readClipMedia(const std::filesystem::path& clip, ClipMedia& out, std::string& error) {
+    out = {};
+    auto sidecar = clip;
+    sidecar.replace_extension(L".faps.json");
+    std::error_code failed;
+    if (!std::filesystem::exists(longPath(sidecar), failed) && !failed) return true;
+    auto source = readText(sidecar, std::size_t{1} << 20);
+    if (source.compare(0, 3, "\xef\xbb\xbf") == 0) source.erase(0, 3);
+    if (source.empty()) {
+        error = TR_SAY("{file} could not be read or is larger than 1 MB.", {"file", sidecar.filename().u8string()});
+        return false;
+    }
+    if (parseClipMedia(source, out, error)) return true;
+    // Translators: a file's name, then what is wrong with it. Only the sign between them is yours.
+    error = TR_SAY("{file} - {why}", {"file", sidecar.filename().u8string()}, lang::inner("why", error));
+    return false;
+}
+
 std::size_t Scene::stageCount() const {
     std::size_t most = 0;
     for (const auto& a : actors) most = (std::max)(most, a.stages.size());
@@ -63,7 +154,7 @@ bool readSlal(std::string_view source, Category& out, std::string& error) {
     if (!json::parse(source, root, error)) return false;
     const auto* animations = root.isObject() ? root.find("animations") : nullptr;
     if (!animations || !animations->isArray()) {
-        error = "This JSON is not a SexLab Animation Loader scene list (it has no \"animations\").";
+        error = TR_MARK("This JSON is not a SexLab Animation Loader scene list (it has no \"animations\").");
         return false;
     }
     out = {};
@@ -112,7 +203,7 @@ bool readSlal(std::string_view source, Category& out, std::string& error) {
         out.scenes.push_back(std::move(scene));
     }
     if (out.scenes.empty()) {
-        error = "The scene list has no scenes.";
+        error = TR_MARK("The scene list has no scenes.");
         return false;
     }
     return true;
@@ -254,12 +345,12 @@ bool readOStimScene(std::string_view source, OStimScene& out, std::string& error
     const auto* speeds = root.isObject() ? root.find("speeds") : nullptr;
     const auto* actors = root.isObject() ? root.find("actors") : nullptr;
     if (!speeds || !speeds->isArray() || !actors || !actors->isArray()) {
-        error = "This JSON is not an OStim scene (it has no \"speeds\" and \"actors\").";
+        error = TR_MARK("This JSON is not an OStim scene (it has no \"speeds\" and \"actors\").");
         return false;
     }
     out = {};
     out.name = text(root, "name");
-    out.modPack = text(root, "modPack");
+    out.modPack = textAnyCase(root, "modPack");
     out.destination = text(root, "destination");
     out.furniture = text(root, "furniture");
     out.length = (std::max)(0.f, number(root, "length"));
@@ -282,13 +373,13 @@ bool readOStimScene(std::string_view source, OStimScene& out, std::string& error
         for (const auto& a : actions->array) {
             if (!a.isObject()) continue;
             out.actions.push_back({lower(text(a, "type")), int(number(a, "actor")), a.find("target") ? int(number(a, "target")) : -1,
-                                   a.find("performer") ? int(number(a, "performer")) : -1});
+                                   a.find("performer") ? int(number(a, "performer")) : -1, flag(a, "muted")});
         }
     if (const auto* navigations = root.find("navigations"); navigations && navigations->isArray())
         for (const auto& n : navigations->array)
             if (n.isObject() && !text(n, "destination").empty()) out.leadsTo.push_back(text(n, "destination"));
     if (out.speeds.empty() || out.actors.empty()) {
-        error = "The OStim scene has no animation or no actors.";
+        error = TR_MARK("The OStim scene has no animation or no actors.");
         return false;
     }
     if (out.name.empty()) out.name = out.speeds.front().animation;
@@ -318,7 +409,7 @@ bool readSlsb(std::string_view source, SlsbPack& out, std::string& error) {
     if (!json::parse(source, root, error)) return false;
     const auto* scenes = root.isObject() ? root.find("scenes") : nullptr;
     if (!scenes || !scenes->isObject()) {
-        error = "This JSON is not a SexLab P+ scene file (it has no \"scenes\").";
+        error = TR_MARK("This JSON is not a SexLab P+ scene file (it has no \"scenes\").");
         return false;
     }
     out = {};
@@ -366,6 +457,7 @@ bool readSlsb(std::string_view source, SlsbPack& out, std::string& error) {
                         position.objects = text(p, "anim_obj");
                         position.offset = offsetOf(p.find("offset"));
                         position.climax = flag(p, "climax");
+                        position.tags = texts(p, "tags");
                         if (const auto* strip = p.find("strip_data"); strip && strip->isObject()) {
                             position.stripEverything = flag(*strip, "everything");
                             position.stripNothing = flag(*strip, "nothing");
@@ -382,7 +474,7 @@ bool readSlsb(std::string_view source, SlsbPack& out, std::string& error) {
         if (!scene.stages.empty()) out.scenes.push_back(std::move(scene));
     }
     if (out.scenes.empty()) {
-        error = "The P+ file has no scenes.";
+        error = TR_MARK("The P+ file has no scenes.");
         return false;
     }
     return true;

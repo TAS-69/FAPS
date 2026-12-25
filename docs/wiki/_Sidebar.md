@@ -9,6 +9,7 @@
 - [The Play window](Play-Window)
 - [Outfits](Outfits)
 - [Bodies](Bodies)
+- [Languages](Languages)
 - [Your first pack](Studio-Basics)
 - [Troubleshooting and FAQ](Troubleshooting-and-FAQ)
 

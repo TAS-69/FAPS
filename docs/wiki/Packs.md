@@ -49,6 +49,7 @@ All times are seconds from the start of the timeline, places are metres, turns d
   "name": "Studio test duet",
   "author": "",
   "about": "",
+  "tags": ["dance", "partner work"],
   "version": "1.0",
   "ending": "start",
   "button": "Next stage",
@@ -99,23 +100,34 @@ All times are seconds from the start of the timeline, places are metres, turns d
 
 | Field | Meaning |
 | --- | --- |
-| `format` | 1 |
+| `format` | 1, or 2 when a sound has a lap pattern (`every`, `phase` or `after`). F.A.P.S writes 2 only then, so other packs still open in older versions, which refuse format 2 |
 | `id` | The pack's permanent id (32 hex characters). Other mods name packs by it |
 | `name`, `author`, `about`, `version` | Shown in Play |
+| `tags` | Optional list of labels shown and searchable in Play. Set them in the Studio's pack inspector, and imports keep the labels supplied by SexLab, SexLab P+ and OStim |
 | `ending` | `start` (go back to the start), `stay` (stay where it ends) or `loop` |
 | `button` | What every section's button says unless it has its own |
 
-**roles**: `name`; `x` (left), `z` (back) and `yaw` (turn): where they stand, from the first character.
+**roles**: `name`; `x` (left), `z` (back) and `yaw` (turn): where they stand, from the first character. `sex` (`male` or
+`female`): whose part it is, left out for anyone. `rule`: who may play it, from F.A.P.S 1.0.6 (older ones ignore it), with
+`who` (`player`, `notPlayer` or `named`; left out for anyone), `people` (for `named`: `key`, `id` and `name` of each),
+`sex`, `bodies` (a list of builds) and `locked`. `sexWithoutRule` keeps the part's own `sex` beside a rule's.
 
-**clips**: `role`; `motion` (a file in `motions`); `name`; `start`, `length`, `in` (where in the motion it starts);
-`speed`; `blendIn`, `blendOut`; `loop`; `inPlace` (stay in place); `shared` (stands where the file puts them); `x`, `z`,
-`yaw`, `lift` (moves this clip); `floor`, `contacts`, `clearance` (fitting).
+**Clips** name their `role` and source `motion` file in `motions`. The `name` labels the clip. Its timing uses `start`,
+`length`, `in` (where in the motion it starts), `speed`, `blendIn`, `blendOut` and `loop`. Set `loopBlend` from 0 to 1
+second to soften a loop seam, with 0 as the default. Set `holdLast` to freeze the pose under the next clip's blend at
+an end-to-end cut. Use `inPlace` to remove steady travel, `shared` to use the file's placement, and `x`, `z`, `yaw`
+and `lift` to move the clip. The fitting switches are `floor`, `contacts` and `clearance`.
 
 **sounds**: `file` (in `sounds`); `name`; `start`, `length`, `in`; `volume` (0 to 2); `loop`; `through` (plays through
-loops); `clock` (keeps the time).
+loops); `clock` (keeps the time); `every` (0 to 64, default 1: which times round its looping section it plays - 1 every
+time, 0 only the first, N on every Nth); `phase` (0 to `every` - 1, default 0: which of those N it plays on, counted from
+0); `after` (0 to 64, default 0: the laps it sits out before it plays at all, while `every` and `phase` still count from
+the section's first). Laps count from 0 as the section starts. `every`, `phase` and `after` are written only when they
+differ from the default.
 
 **cameras** (MMD cameras, see [MMD motions and cameras](MMD-Motions-and-Cameras)): `file` (a `.vmd` in `cameras`);
-`name`; `role` (the character it films: MMD's space is laid over theirs); `start`, `length`, `in` (where in the camera
+`name`; `role` (the character it films; dancers imported together are each framed in
+their own shots); `start`, `length`, `in` (where in the camera
 motion it starts); `distance` (0.25 to 4: how far it stands from what it looks at, as a multiple of the MMD camera's
 own). Up to 64.
 
@@ -150,7 +162,8 @@ by which spot); `start`, `length`; `blendIn`, `blendOut`; `mover`: who **moves**
 `spacing` (how far the scene may move a character, metres); `strength` (0 to 1); `give` (body gives, 0 to 1); `x`, `y`,
 `z` (nudge left, up, forward, metres); `label`.
 
-**expressions**: `role`; `face` (one of the [18 faces](Expressions#the-faces)); `start`, `length`; `strength` (0 to 1);
+**expressions**: `role`; `face` (one of the [18 faces](Expressions#the-faces)); `part` (`brows`, `eyes` or `mouth`;
+left out for the whole face); `start`, `length`; `strength` (0 to 1);
 `fadeIn`, `fadeOut`; `easeIn`, `easeOut` (`linear`, `smooth`, `easeIn`, `easeOut` or `sharp`); `play` (play its
 motion); `label`.
 

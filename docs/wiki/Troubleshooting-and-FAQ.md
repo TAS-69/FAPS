@@ -39,9 +39,14 @@ used. See [MMD motions and cameras](MMD-Motions-and-Cameras).
 ## Problems
 
 **Numpad Enter does nothing.**
+- No numpad Enter on your keyboard? Until you have given **Menu** a key of your own, **F11** opens F.A.P.S too, with its keys showing: click
+  **Menu**'s key, then press one your keyboard has (see [The emergency key](Settings#the-emergency-key)).
 - Check **FAPS** is switched on under DMM's **ASI Mods**, and that DMM's ASI loader is installed.
 - Open `bin64\FAPS.log`. If there is no log at all, F.A.P.S did not load. If the first line is there, read on in the log.
-- Another mod might use the same key. Change F.A.P.S's keys (see [Settings files](Settings-Files#changing-the-keys)).
+  A line starting `Keys: The emergency key` says whether F11 still opens F.A.P.S.
+- Another mod might use the same key. Open F.A.P.S with **F11** while that still works and give **Menu** another key,
+  or put one in `Settings.ini` by hand (see [Settings files](Settings-Files#changing-the-keys)); once F.A.P.S opens,
+  every key can be changed with the [Controls](Settings#keys) button in F.A.P.S's first window.
 
 **Frame generation is on and the window flickers or won't open.**
 F.A.P.S's windows are tested with AMD FSR frame generation and work with it. NVIDIA DLSS frame generation hasn't been
@@ -49,8 +54,8 @@ tested yet (my PC is AMD). If it gives you trouble, turn frame generation off in
 me your `FAPS.log`: its `[frames]` line says which frame generation the game loaded.
 
 **The window says the game version is not supported / something is unavailable.**
-F.A.P.S checks every game address when the game starts and changes nothing if any is missing. This happens after a game
-update. Please wait for a F.A.P.S update; `FAPS.log` lists what was not found.
+F.A.P.S checks every game address when the game starts. If one it can't do without is missing it changes nothing in the
+game; if only an extra is (the free camera, say), just that is unavailable. This happens after a game update. Please wait for a F.A.P.S update; `FAPS.log` lists what was not found.
 
 **A pack loops forever, its clips last 120 s, or its holds have gone.**
 Something rewrote the pack, and it wasn't F.A.P.S. Look in `FAPS.log` for lines starting `[outside]`, or in
@@ -107,7 +112,7 @@ scene first. If it crashes otherwise, an issue on GitHub with `FAPS.log` and wha
 
 ## The log
 
-`bin64\FAPS.log` is written fresh each time the game starts. The first line is the version (`FAPS 1.0.0.`), then every
+`bin64\FAPS.log` is written fresh each time the game starts. The first line is the version (`FAPS 1.0.6.`), then every
 game address F.A.P.S found, the optional mods it saw (`[compat]`), and what happened: imports, scenes, holds that could not
 close, and anything that went wrong.
 

@@ -10,7 +10,10 @@ or an MMD dance. See
 ## 1. Open F.A.P.S
 
 In the world, press **numpad Enter**. The **F.A.P.S** window opens with three buttons: **Play**, **Studio** and
-**Settings**.
+**Settings**. The first time, it also names F.A.P.S's keys; click **Got it** once you have them.
+
+No numpad? Until you have given **Menu** a key of your own, **F11** opens it too, with its keys showing: click **Menu**'s key and press one
+your keyboard has. After that F11 is no longer F.A.P.S's (see [The emergency key](Settings#the-emergency-key)).
 
 ![The F.A.P.S and Play windows](images/01-pose-animate-stage.jpg)
 
@@ -35,7 +38,7 @@ Press **Play**. While it plays:
 
 - the player is held still, so the game ignores your keys and nobody wanders off mid-dance;
 - the camera is free: the mouse looks, **WASD** moves, **Space** and **Ctrl** go up and down, **Shift** is faster and
-  **Alt** slower;
+  **Alt** slower, and the wheel sets how fast it flies;
 - the windows fade so you can see the scene. Move the mouse over one to bring it back.
 
 **Pause** (or **numpad /**) pauses. **Stop** (or holding **numpad /**) ends the scene and gives you your character and

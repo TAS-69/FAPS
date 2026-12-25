@@ -1,4 +1,5 @@
 #include "archive.h"
+#include "lang.h"
 
 #include <algorithm>
 #include <array>
@@ -116,7 +117,7 @@ public:
             if (!file)
                 file = std::make_shared<const std::filesystem::path>(folder_ /
                                                                      (std::to_string(first_ + chunk) + ".paz"));
-            output[std::move(path)] = {file, offset, stored, decoded, static_cast<std::uint8_t>((flags >> 16) & 15)};
+            output[std::move(path)] = {file, offset, stored, decoded, static_cast<std::uint8_t>((flags >> 16) & 15), static_cast<std::uint8_t>((flags >> 20) & 15)};
         }
     }
 
@@ -197,10 +198,10 @@ std::vector<unsigned char> decompressBlock(const std::vector<unsigned char>& byt
         if (length == 15) {
             unsigned char more = 0;
             do {
-                if (from == bytes.size()) throw std::runtime_error("Truncated LZ4 length");
+                if (from == bytes.size()) throw std::runtime_error(TR_MARK("Truncated LZ4 length"));
                 more = bytes[from++];
                 length += more;
-                if (length > expected) throw std::runtime_error("Invalid LZ4 length");
+                if (length > expected) throw std::runtime_error(TR_MARK("Invalid LZ4 length"));
             } while (more == 255);
         }
         return length;
@@ -209,19 +210,19 @@ std::vector<unsigned char> decompressBlock(const std::vector<unsigned char>& byt
         const auto token = bytes[from++];
         const auto literals = extend(token >> 4);
         if (literals > bytes.size() - from || literals > expected - output.size())
-            throw std::runtime_error("Invalid LZ4 literal run");
+            throw std::runtime_error(TR_MARK("Invalid LZ4 literal run"));
         output.insert(output.end(), bytes.begin() + from, bytes.begin() + from + literals);
         from += literals;
         if (from == bytes.size()) break;
-        if (bytes.size() - from < 2) throw std::runtime_error("Truncated LZ4 match");
+        if (bytes.size() - from < 2) throw std::runtime_error(TR_MARK("Truncated LZ4 match"));
         const auto distance = static_cast<std::size_t>(bytes[from] | (bytes[from + 1] << 8));
         from += 2;
         const auto length = extend(token & 15) + 4;
         if (!distance || distance > output.size() || length > expected - output.size())
-            throw std::runtime_error("Invalid LZ4 match");
+            throw std::runtime_error(TR_MARK("Invalid LZ4 match"));
         for (std::size_t i = 0; i < length; ++i) output.push_back(output[output.size() - distance]);
     }
-    if (output.size() != expected) throw std::runtime_error("The archive entry did not decode to its indexed size");
+    if (output.size() != expected) throw std::runtime_error(TR_MARK("The archive entry did not decode to its indexed size"));
     return output;
 }
 
@@ -247,21 +248,65 @@ Index scan(const std::filesystem::path& gameRoot, const std::vector<std::string>
     return output;
 }
 
-std::vector<unsigned char> read(const Entry& entry) {
-    if (!entry.file) throw std::runtime_error("The archive entry has no file");
+std::vector<std::filesystem::path> roots(const std::filesystem::path& game) {
+    std::vector<std::filesystem::path> all;
+    std::error_code error;
+    for (std::filesystem::directory_iterator dlc(game / L"dlc", error), end; !error && dlc != end; dlc.increment(error))
+        if (std::error_code none; dlc->is_directory(none)) all.push_back(dlc->path());
+    std::sort(all.begin(), all.end());
+    all.insert(all.begin(), game);
+    return all;
+}
+
+std::vector<Listed> scanList(const std::filesystem::path& gameRoot, const std::vector<std::string>& extensions,
+                             const std::function<bool(std::string_view path)>& keep, unsigned* unreadable) {
+    std::vector<Listed> output;
+    std::vector<std::filesystem::path> folders;
+    unsigned failed = 0;
+    std::error_code error;
+    for (const auto& folder : std::filesystem::directory_iterator(gameRoot, error))
+        if (folder.is_directory(error) && archiveFolder(folder.path())) folders.push_back(folder.path());
+    std::sort(folders.begin(), folders.end());
+    for (const auto& folder : folders)
+        for (const auto& file : std::filesystem::directory_iterator(folder, error)) {
+            if (!file.is_regular_file(error) || file.path().extension() != L".pamt") continue;
+            try {
+                Index one;
+                IndexFile(file.path()).collect(extensions, keep, one);
+                for (auto& [path, entry] : one) output.push_back({folder.filename().string(), path, std::move(entry)});
+            } catch (const std::exception&) {
+                ++failed;
+            }
+        }
+    if (unreadable) *unreadable = failed;
+    return output;
+}
+
+std::vector<unsigned char> decodeLz4(const std::vector<unsigned char>& bytes, std::size_t expected) {
+    if (expected > maxFileSize) throw std::runtime_error(TR_MARK("The archive entry has invalid bounds"));
+    return decompressBlock(bytes, expected);
+}
+
+std::vector<unsigned char> readStored(const Entry& entry) {
+    if (!entry.file) throw std::runtime_error(TR_MARK("The archive entry has no file"));
     std::ifstream stream(*entry.file, std::ios::binary | std::ios::ate);
     const auto size = stream.tellg();
-    if (size < 0) throw std::runtime_error("The archive could not be opened");
+    if (size < 0) throw std::runtime_error(TR_MARK("The archive could not be opened"));
     if (!entry.stored || entry.stored > maxFileSize || !entry.decoded || entry.decoded > maxFileSize ||
         entry.offset > static_cast<std::uint64_t>(size) ||
         entry.stored > static_cast<std::uint64_t>(size) - entry.offset)
-        throw std::runtime_error("The archive entry has invalid bounds");
+        throw std::runtime_error(TR_MARK("The archive entry has invalid bounds"));
     std::vector<unsigned char> bytes(entry.stored);
     stream.seekg(static_cast<std::streamoff>(entry.offset));
     if (!stream.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())))
-        throw std::runtime_error("The archive entry could not be read");
+        throw std::runtime_error(TR_MARK("The archive entry could not be read"));
+    return bytes;
+}
+
+std::vector<unsigned char> read(const Entry& entry) {
+    auto bytes = readStored(entry);
     if (entry.stored == entry.decoded) return bytes;
-    if (entry.codec != 2) throw std::runtime_error("The archive entry uses an unsupported compression");
+    if (entry.codec != 2) throw std::runtime_error(TR_MARK("The archive entry uses an unsupported compression"));
     return decompressBlock(bytes, entry.decoded);
 }
 

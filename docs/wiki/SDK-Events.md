@@ -34,11 +34,11 @@ faps->add_event_listener(heard, NULL,
 | `FAPS_EVENT_HOLD_ENDED` | 8 | A hold let go | As above |
 | `FAPS_EVENT_CUT` | 9 | A role's animation cut away and its body started again from it | The role, from 1 |
 | `FAPS_EVENT_STUCK` | 10 | A role's holds could not close and its body started again | The role, from 1 |
-| `FAPS_EVENT_CAMERA` | 11 | **SDK 3.** The view changed hands | Who has it now: `FAPS_CAMERA_GAME`, `_USER`, `_MMD`, `_SHOT` or `_MOD` |
+| `FAPS_EVENT_CAMERA` | 11 | **SDK 3.** The view changed hands | Who has it now: `FAPS_CAMERA_GAME`, `_USER`, `_MMD`, `_SHOT`, `_MOD` or, from F.A.P.S 1.0.6, `_POV` (5): the player watches in first person, through a role's own eyes |
 | `FAPS_EVENT_SHOT` | 12 | **SDK 3.** A placed shot began: the timeline's, or a cut to one | The shot, from 1 |
 | `FAPS_EVENT_CAMERA_CUT` | 13 | **SDK 3.** The pack's MMD camera cut to another of its shots | The MMD frame it cut at (30 a second) |
 
-Events 7 to 10 only go to listeners added with `add_event_listener` that chose them.
+Events 7 to 13 only go to listeners added with `add_event_listener` that chose them.
 
 Note the numbering: hold numbers and roles in **details** count from 1, while roles in **calls** (`add_hold`,
 `body_state`...) count from 0.
@@ -56,8 +56,8 @@ Events are told once per game frame, in this order:
 1. If the scene that was open has gone (stopped, or replaced by another): **its last events first** - a trigger
    pressed, holds letting go - described as it last was, then **CLOSED**.
 2. If a new scene opened: **OPENED**.
-3. What happened this frame: **TRIGGERED**, **HOLD_BEGAN**, **HOLD_ENDED**, **CUT**, **STUCK**, in the order they
-   happened, before the section they led to.
+3. What happened this frame: **TRIGGERED**, **HOLD_BEGAN**, **HOLD_ENDED**, **CUT**, **STUCK**, **CAMERA**, **SHOT**,
+   **CAMERA_CUT**, in the order they happened, before the section they led to.
 4. **SECTION**, when the section changed (or the scene just opened in one).
 5. **WAITING**, when a section starts waiting.
 6. **FINISHED**, when it played to its end.

@@ -35,13 +35,16 @@ std::uintptr_t playerActor();
 const char* playableName(std::uint32_t key);
 // The player first, then characters within `metres`, nearest first. Walks the game's list; call it about once a second.
 std::vector<Character> nearbyCharacters(float metres);
+// The children that near, nearest first, whom nothing else here ever lists (people: an animal's young are none). For tests
+// in the game (the Developer block).
+std::vector<Character> childrenNear(float metres);
 // Why a character is not in nearbyCharacters(metres), for the log; empty when they would be.
 std::string whyNotNearby(std::uintptr_t actor, float metres);
 // True while the actor is loaded and still the character it was.
 bool actorAlive(std::uintptr_t actor);
 // The game's id for a character ("NHW_Adult_..."), as the cast lists read it. False when it cannot be read.
 bool characterId(std::uintptr_t actor, std::string& id);
-// By that id: a person (not an animal, monster, horse or gimmick), and a child (a word of the id says so).
+// By that id: a person (not an animal, monster, horse or gimmick), and a child (core/children.h).
 bool humanId(const std::string& id);
 bool childId(const std::string& id);
 bool readPlacement(std::uintptr_t actor, Placement& placement);
@@ -76,6 +79,8 @@ std::uintptr_t gimmickOf(std::uintptr_t actor);
 
 // Any thread. Holds an NPC where they stand through their own AI, as the game's talk menu does, and lets them go.
 void holdCharacter(std::uintptr_t actor, bool held);
+// The same once more, for one held already whose own AI took no notice of it.
+void holdAgain(std::uintptr_t actor);
 void releaseHolds();
 // Game thread: sends what is due.
 void tickHolds();

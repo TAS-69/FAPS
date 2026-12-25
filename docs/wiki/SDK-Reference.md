@@ -82,7 +82,7 @@ written.
 | --- | --- |
 | `key[64]` | `Settings.<key>` or `Simulation.<key>` |
 | `label[64]` | As the Settings window names it |
-| `group[48]` | "Settings", "Holds and bodies", "Advanced: rotation limits", "Advanced: solver", "Advanced: buffers and thresholds", "Advanced: easing and blending", "Advanced: fitting", "Advanced: faces" |
+| `group[48]` | "Settings", "Holds and bodies", "Advanced: rotation limits", "Advanced: solver", "Advanced: buffers and thresholds", "Advanced: easing and blending", "Advanced: fitting", "Advanced: faces", and from F.A.P.S 1.0.6 "First person" |
 | `kind` | `FAPS_SETTING_SWITCH` (0 or 1) or `FAPS_SETTING_NUMBER` |
 | `low`, `high` | Its range |
 | `fallback` | Its value as made |
@@ -138,7 +138,7 @@ typedef int  (FAPS_CALL *FapsHandler)(void* user, void* actor, const char* actio
 
 | Call | |
 | --- | --- |
-| `int play_pack(id_or_name, actors, count)` | Plays a pack of the library. `actors` gives one character per role, in order; null or a short list leaves the rest empty. 1 when it starts |
+| `int play_pack(id_or_name, actors, count)` | Plays a pack of the library. `actors` gives one character per role, in order; null or a short list leaves the rest empty. 1 when it starts. Someone who may not be cast (see `castable`, under SDK 4) is left out here as everywhere, and their role is empty; someone F.A.P.S hasn't measured yet is waited for, up to 12 seconds, and nothing is done with them till then |
 | `int trigger(void)` | Presses the trigger the scene waits for, exactly as the button and key do. 1 when something was waiting |
 | `int trigger_named(section_or_button)` | The same, only when the waiting section has this name or button wording, in any case |
 | `void stop(void)` | Stops the scene |
@@ -183,7 +183,7 @@ Up to 64 listeners of each kind. See [SDK events](SDK-Events).
 | `int open_pack(pack, actors, count)` | Opens a pack ready to play, not playing |
 | `void pause(void)`, `void resume(void)` | |
 | `void seek(seconds)` | Jumps to a moment |
-| `int set_cast(role, actor)` | Changes who plays a role, also while the scene plays |
+| `int set_cast(role, actor)` | Changes who plays a role, also while the scene plays. Who may be cast is as for `play_pack` |
 
 ## Windows
 
@@ -205,13 +205,15 @@ Up to 64 listeners of each kind. See [SDK events](SDK-Events).
 
 | Call | |
 | --- | --- |
-| `uint32_t actions(FapsActionInfo* out, capacity)` | Every action timelines offer: `outfit.hide`, `outfit.underwear`, `outfit.gear`, `outfit.wear`, `part.hide`, `part.show`, Hex Appeal's and other mods' |
-| `int run_action(action, actor, value, extra)` | Does one at once, outside any scene, on the game's next frame |
+| `uint32_t actions(FapsActionInfo* out, capacity)` | Every action timelines offer: `outfit.hide`, `outfit.underwear`, `outfit.gear`, `outfit.all`, `outfit.wear`, `part.hide`, `part.show`, Hex Appeal's and other mods' |
+| `int run_action(action, actor, value, extra)` | Does one at once, outside any scene, on the game's next frame. What takes something off a person or changes what they wear is never done to someone who may not be cast (`castable`): 0 then. For someone F.A.P.S hasn't measured yet it answers 1 and waits, up to 10 seconds, until it knows |
 | `uint32_t parts(actor, FapsPart* out, capacity)` | What a character wears and carries, by the game's part names |
 | `int register_handler(action, handler, user)` | Your mod's own way of doing an outfit action (your transmog, your item hider). F.A.P.S asks handlers first, then Hex Appeal for its witches, then does it itself |
 | `int unregister_handler(action, handler, user)` | |
 
-See [Actions](Actions) for each action's value.
+See [Actions](Actions) for each action's value. `outfit.all` (from F.A.P.S 1.0.6), and the player's
+**Hide everyone's gear**, ask your handler for `outfit.hide`, `outfit.underwear` and `outfit.gear` in turn, never for
+`outfit.all` itself.
 
 ## Settings
 
@@ -228,11 +230,50 @@ See [Actions](Actions) for each action's value.
 
 Keys: `Settings.InterfaceSize` (75 to 200), `Settings.Volume` (0 to 100), `Settings.AudioOffset` (-250 to 250 ms),
 `Settings.Partners`, `Settings.HoldPlayer`, `Settings.FreeCamera`, `Settings.HideGameHud`, `Settings.ShowCameraHint`,
-`Settings.MmdCamera`, `Settings.PackShots`,
-`Settings.FadeWhilePlaying` (0 or 1), `Settings.FadeOpacity` (5 to 100), `Settings.GameFieldOfView` (20 to 120),
-`Settings.CameraTakeBack` (0 to 30 seconds, 0 never), and `Simulation.<key>` for every key in [Settings](Settings#holds-and-bodies) and
+`Settings.MmdCamera`, `Settings.PackShots`, `Settings.ScreenEffects`, `Settings.BlockGameInput` (F.A.P.S's open windows
+keep the game from the mouse and keys), `Settings.FadeWhilePlaying` (0 or 1), `Settings.CastReach` (how far the cast lists
+reach, 10 to 200 m), `Settings.FadeOpacity` (5 to 100), `Settings.GameFieldOfView` (20 to 120),
+`Settings.CameraTakeBack` (0 to 30 seconds, 0 never), exact alignment and looping, the MMD cameras', first person's and the
+close-character switch (all below), and `Simulation.<key>` for every key in [Settings](Settings#holds-and-bodies) and
 [Advanced settings](Advanced-Settings). Please use `save` 0 for simulation changes your mod makes for its own scenes,
 and leave the window's own settings to the player, so their choices are kept.
+
+From F.A.P.S 1.0.6, these are keys too. They come after every setting that was listed before (so a
+setting's number in `setting_info` is still what it was): `Simulation.FaceChoice` and `Simulation.FaceGentle` in the
+group "Advanced: faces", then stages moving on, what the HUD switch hides, where F.A.P.S's keys show, the free camera's two, exact alignment, looping and the
+MMD cameras' four in the group "Settings", then first person's in the group "First person", then the close-character switch in "Settings". An older F.A.P.S answers
+0 for them.
+
+| Key | Range (default) | |
+| --- | --- | --- |
+| `Simulation.FaceChoice` | 0 to 2 (0) | How a scene's expressions show: 0 as it says, 1 softer, 2 gentle (see [Your choice of faces](Expressions#your-choice-of-faces)) |
+| `Simulation.FaceGentle` | 0.1 to 1 (0.5) | How strong 1 and 2 are |
+| `Settings.AutoNext` | 0 to 2 (0) | Stages that wait for their button move on by themselves in packs the player plays: 0 never, 1 after `AutoNextLaps` times round, 2 after `AutoNextSeconds`. Scenes your mod plays keep waiting |
+| `Settings.AutoNextLaps`, `Settings.AutoNextSeconds` | 1 to 50 (3), 1 to 600 (15) | |
+| `Settings.HudHidesGame`, `Settings.HudHidesNext`, `Settings.HudHidesNotes` | 0 or 1 (1, 0, 0) | What `Settings.HideGameHud` takes out of the picture while it is 1: the game's HUD, the Next button, F.A.P.S's notes. The line of camera keys goes with `Settings.ShowCameraHint` at 0. While `Settings.HideGameHud` is 0, all of it shows |
+| `Settings.KeysPage` | 0 to 2 (0) | F.A.P.S's keys in its first window: 0 shown only when the emergency key opened it, 1 shown, 2 hidden |
+| `Settings.FreeCameraSpeed`, `Settings.FreeCameraSensitivity` | 0.25 to 4 (1), 0.1 to 5 (1) | The free camera's |
+| `Settings.ExactAlignment` | 0 or 1 (0) | Everyone moves exactly as the animation has them: the pack's holds, hands reaching partners and keeping limbs out of the body are off (see [Exact alignment](Play-Window#exact-alignment)). It counts for the scenes your mod plays too. Holds you add with `add_hold` or `hold_character` still hold |
+| `Settings.LoopPacks` | 0 or 1 (0) | Packs the player plays from F.A.P.S's own windows go round smoothly until stopped, unless the player gave a pack its own. Scenes your mod plays never do: they end, and you are told, as always |
+| `Settings.MmdCameraCorrect` | 0 or 1 (0) | MMD cameras are corrected, for those that film too low or too high (see [When it films too low or too high](MMD-Motions-and-Cameras#when-it-films-too-low-or-too-high)). This and the next two are what every pack shares: a pack the player gave its own in the Play window keeps that, and no setting tells of it |
+| `Settings.MmdCameraAuto` | 0 or 1 (1) | The correction is worked out from the dance and the cast; 0 leaves the offset alone |
+| `Settings.MmdCameraOffset` | -60 to 60 cm (0) | The camera, and what it looks at, raised or lowered by that much |
+| `Settings.MmdCameraLens` | 0 or 1 (1) | MMD cameras film through their own field of view, shot by shot, and the game's is back when they let go. 0: the game's stays, and they move nearer or further instead. `Settings.GameFieldOfView` counts only where the game's own can't be read |
+| `Settings.FirstPerson` | 0 or 1 (0) | First person is asked for. It has the view while a scene plays with the free camera and its role has someone in it |
+| `Settings.FirstPersonRole` | 0 to 16 (0) | Whose eyes: 0 the role the player is cast in (the first role cast when they are not in the scene), or a role's number from 1 |
+| `Settings.FirstPersonHeadTracking` | 0 or 1 (1) | 1 head tracking, 0 a level horizon |
+| `Settings.FirstPersonTurnWithHead` | 0 or 1 (1) | Level horizon: the view turns round with the character |
+| `Settings.FirstPersonEyeUp`, `Settings.FirstPersonEyeForward`, `Settings.FirstPersonEyeSide` | -100 to 100 cm (0) | Where the eye sits from the character's own eyes, in the head's own directions |
+| `Settings.FirstPersonSensitivity` | 0 to 10 (1) | The mouse's |
+| `Settings.FirstPersonInvertY` | 0 or 1 (0) | |
+| `Settings.FirstPersonLookYaw` | 0 to 180 degrees (90) | How far the look may turn from the head's straight ahead |
+| `Settings.FirstPersonLookPitch` | 0 to 90 degrees (60) | |
+| `Settings.FirstPersonSmoothing` | 0 to 0.5 seconds (0) | |
+| `Settings.FirstPersonAboveFloor` | 0 or 1 (1) | |
+| `Settings.FirstPersonFloorMargin` | 0 to 100 cm (5) | |
+| `Settings.FirstPersonHideHeadgear` | 0 or 1 (1) | The viewer's own headgear is hidden while first person has the view |
+| `Settings.FirstPersonHideHead` | 0 or 1 (0) | A trial: their head, hair and face too |
+| `Settings.KeepCloseCharacters` | 0 or 1 (1) | Asks the game not to hide characters the free camera comes close to (see [Close characters](Cameras-and-Shots#close-characters)) |
 
 ## Spots and faces
 
@@ -292,6 +333,12 @@ whoever directs it: the player (moving or looking), a mod's rig, a placed shot, 
 See [Cameras and shots](Cameras-and-Shots). The player always comes first, so your rig waits while they fly and takes
 the view back once they leave it still (`Settings.CameraTakeBack`).
 
+From F.A.P.S 1.0.6 the player may also watch in first person, through a role's own eyes
+(`Settings.FirstPerson`). That is their own choice, so it goes ahead of everything: while it has the view `who` is
+`FAPS_CAMERA_POV` (5), `FAPS_EVENT_CAMERA` carries 5, and a rig, a cut or a shot waits until they leave it. A mod that
+switches on `who` should take 5 as it takes `FAPS_CAMERA_USER`: the view is the player's. Every other value, and
+everything the calls below return, is as it was.
+
 | Call | |
 | --- | --- |
 | `int camera_state(FapsCameraState*)` | Who has the view and where it is. 1 while a scene plays with the free camera; 0 otherwise (`who` is then `FAPS_CAMERA_GAME`). Set `size` first |
@@ -301,7 +348,8 @@ the view back once they leave it still (`Settings.CameraTakeBack`).
 | `int add_shot_here(name, at_seconds, length)` | Adds a placed shot to the pack playing, standing where the view is now and looking at whoever is in front of it, as the Studio's + Shot does. Returns its number, 0 if none. It is in the pack from the next time the pack opens |
 
 ```c
-enum { FAPS_CAMERA_GAME = 0, FAPS_CAMERA_USER = 1, FAPS_CAMERA_MMD = 2, FAPS_CAMERA_SHOT = 3, FAPS_CAMERA_MOD = 4 };
+enum { FAPS_CAMERA_GAME = 0, FAPS_CAMERA_USER = 1, FAPS_CAMERA_MMD = 2, FAPS_CAMERA_SHOT = 3, FAPS_CAMERA_MOD = 4,
+       FAPS_CAMERA_POV = 5 };  /* 5: first person, from 1.0.6 */
 typedef struct FapsCameraState {
     uint32_t size;
     int32_t live;                 /* a scene plays and F.A.P.S has the view */
@@ -328,8 +376,8 @@ typedef struct FapsCameraRig {
 
 A point on a character in the scene sits on their body as the scene poses it. A character outside the scene (the
 player when not cast, a passer-by) has their spots taken from where they stand and the way they face, at a person's
-heights. Like every view F.A.P.S gives, a rig keeps about a metre from faces (the game fades characters out nearer than
-0.8 m) and stays above the scene's ground. The events `FAPS_EVENT_CAMERA`, `FAPS_EVENT_SHOT` and `FAPS_EVENT_CAMERA_CUT`
+heights. A rig keeps about a metre from faces (the game hides characters nearer than 0.8 m; 0.3 m while
+`Settings.KeepCloseCharacters` is on and seen to work) and stays above the scene's ground. The events `FAPS_EVENT_CAMERA`, `FAPS_EVENT_SHOT` and `FAPS_EVENT_CAMERA_CUT`
 tell you when the view changes hands, a shot begins and an MMD camera cuts ([SDK events](SDK-Events)).
 
 The [actions](Actions) `camera.shot` and `camera.free` do the same as `cut_to_shot` and `release_camera` from a pack's
@@ -405,7 +453,7 @@ typedef void (FAPS_CALL *FapsFrame)(void* user, float seconds);
 | `int play_pack_ex(pack, actors, count, const FapsPlayOptions*)` | As `play_pack`, with options (null is `play_pack`). `FAPS_PLAY_PLAYER_FREE`: the scene never takes the player, whatever HoldPlayer and FreeCamera say, and its trigger prompt doesn't show (the trigger key still works). `FAPS_PLAY_WALK_ALONG`: each role is drawn where the game has its character, facing their way; nobody is moved to a mark or back at the end; every clip plays in place; the ending is a stay. NPCs' own AI is held while they're cast, as always |
 | `int set_rate(double rate)` | How fast the scene plays from now, on top of everything it says itself: 0.1 to 4, 1 as authored. 0 with no scene. It never jumps: call it every frame if you like |
 | `uint32_t hold_character(role, spot, actor, actor_spot, blend_in, seconds, strength, flags)` | A hold whose holder is outside the scene: `actor` (the player, say) at `actor_spot` holds the role's `spot`, read each frame from the game's own pose of them. The role's arm reaches; its body stays where its animation has it, but for a small tug when the arm can't reach. `FAPS_HOLD_REACH`: the holder's arm reaches too, to half way, posed alone over the game's own pose of the rest of them. Returns its id (`release_hold`, `hold_info` with `holder_role` `FAPS_OUTSIDE`), 0 when it can't be: a child on either side, someone cast in the scene, unknown spots, no scene |
-| `int castable(void* actor)` | Whether F.A.P.S would cast them: 1 yes; 0 never (a child by their id or by their legs, not a person, the player, gone); -1 not known yet (not drawn and measured: ask again in a moment). Cheap, cached. Never 1 for a child |
+| `int castable(void* actor)` | Whether F.A.P.S would cast them: 1 yes; 0 never (a child by the game's files, their id or their body; somebody a child's height of whom nothing says they are grown; not a person; the player; gone); -1 not known yet: someone the game's files don't have (a character another mod makes up as the game runs) has to be drawn and measured first, so ask again in a moment, or for some ten seconds if they are very small. Everyone else is known at once. Cheap, cached. Never 1 for a child. The answer is for who is there now: the game gives the address of someone gone to the next character it brings in, so ask before each scene |
 | `int character_place(void* actor, float place[3], float* yaw)` | Where the game has a character: world metres, y up, and the way they face (radians, facing (-sin, 0, -cos)); `yaw` may be null. 0 when it can't be read. Game thread |
 | `int step_character(void* actor, const float place[3], float yaw)` | A short step for an NPC cast in a walk-along scene: to `place` (its height is ignored; the game's gravity keeps them on stairs and slopes), facing `yaw`, at most 0.6 m from where the game has them, once a frame, only if the game drew them a moment ago. 0 when refused. Game thread: call it from a frame listener |
 | `int add_frame_listener(FapsFrame, void* user)` | Called once a frame on the game's thread, before anyone is posed, with `seconds` since the last call. Anything of the SDK may be called from it. The same callback and user are one listener; 16 at most |

@@ -3,6 +3,7 @@
 #include <imgui.h>
 
 #include <cstddef>
+#include <string>
 
 // The look, taken from the logo: plum outlines, coral candy, cream and lavender, gold light.
 namespace faps::ui::skin {
@@ -16,8 +17,11 @@ enum class Candy { cloud, coral, gold };
 
 // Colours and rounding for ImGui's own widgets.
 void style(float scale);
-// Call once the fonts are added: builds the atlas with the logo in it.
-void art(float scale);
+// Call once the fonts are added: builds the atlas with the logo in it. `extra` is how many characters each font has beyond
+// its own, when they are a language's (Chinese has thousands): a few names' are not worth telling.
+void art(float scale, std::size_t extra = 0);
+// Text in capitals, in any script that has them, as the headings are drawn.
+std::string capitals(const char* text);
 
 // A framed window with its heading: the F.A.P.S lettering beside `heading`, or the logo when there is none.
 bool begin(const char* id, const char* heading, bool* open, std::size_t panel, ImGuiWindowFlags flags = 0);
@@ -38,6 +42,8 @@ void sizeGrip();
 bool panelButton(const char* label, const char* key, bool on);
 // What a button of this label takes, for laying rows out.
 float buttonWidth(const char* label);
+// And one of a width of its own (in pixels), which only a longer word of another language widens.
+float buttonWidth(const char* label, float made);
 
 void sparkle(ImDrawList* draw, ImVec2 centre, float radius, ImU32 colour);
 // A clip on the timeline.

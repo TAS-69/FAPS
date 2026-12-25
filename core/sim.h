@@ -155,6 +155,9 @@ struct SimSettings {
     // Faces: expressions shown at all, and how strongly (a multiple).
     bool faces = true;
     float faceStrength = 1.f;
+    // How the player has them: as the scene says (0); softer (1), its expressions at `faceGentle` of their strength; or
+    // gentle (2), that and a mild face for whoever the scene gives none.
+    float faceChoice = 0.f, faceGentle = .5f;
 };
 SimSettings& simSettings();
 

@@ -4,6 +4,7 @@
 #include "holds.h"
 
 #include "fit.h"
+#include "lang.h"
 
 #include <DirectXMath.h>
 #include <algorithm>
@@ -30,9 +31,15 @@ std::string lower(std::string text) {
 
 std::string describeLock(const Pack& pack, const Lock& lock) {
     const auto who = [&](int role) { return role >= 0 && role < static_cast<int>(pack.roles.size()) ? pack.roles[static_cast<std::size_t>(role)].name : std::string("?"); };
-    const auto part = [](const std::string& id) { return lower(spotInfo(spotIndex(id)).label); };
-    if (lock.role == lock.other) return who(lock.role) + "'s " + part(lock.part) + " on their " + part(lock.otherPart);
-    return who(lock.role) + "'s " + part(lock.part) + " on " + who(lock.other) + "'s " + part(lock.otherPart);
+    // In lower case within the English sentence; another language's as its list has them.
+    const auto part = [](const std::string& id) {
+        const std::string label = spotInfo(spotIndex(id)).label, words = lang::trc("body part", label.c_str());
+        return words == label ? lower(label) : words;
+    };
+    // Translators: a hold's name when it has none: "Kliff's left hand on their hips", and "Kliff's left hand on Lyselia's hips". The
+    // two parts of the body read as in their list, capital letter and all.
+    if (lock.role == lock.other) return TRF("{name}'s {part} on their {place}", {"name", who(lock.role)}, {"part", part(lock.part)}, {"place", part(lock.otherPart)});
+    return TRF("{name}'s {part} on {other}'s {place}", {"name", who(lock.role)}, {"part", part(lock.part)}, {"other", who(lock.other)}, {"place", part(lock.otherPart)});
 }
 
 std::vector<Lock> findHolds(const Pack& pack, const std::function<const Motion*(const std::string&)>& motion) {
@@ -116,7 +123,7 @@ std::vector<Lock> findHolds(const Pack& pack, const std::function<const Motion*(
                        other.start < lock.start + lock.length && lock.start < other.start + other.length;
             });
             if (twin) continue;
-            lock.label = describeLock(pack, lock);
+            lock.label = lang::inEnglish([&] { return describeLock(pack, lock); });  // written into the pack
             found.push_back(std::move(lock));
         }
     }

@@ -4,6 +4,8 @@
 #include "pack.h"
 #include "spots.h"
 #include "json.h"
+#include "lang.h"
+#include "replace.h"
 
 #include <algorithm>
 #include <atomic>
@@ -133,7 +135,7 @@ bool writeZip(const std::filesystem::path& file, const std::vector<std::pair<std
     std::vector<Entry> entries;
     {
         std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-        if (!out) { error = "The pack file could not be created."; return false; }
+        if (!out) { error = TR_MARK("The pack file could not be created."); return false; }
         std::uintmax_t written = 0;
         const auto add = [&](const std::string& name, const std::vector<char>& bytes) {
             if (written + bytes.size() + 1024 > packLimit) return false;
@@ -157,7 +159,7 @@ bool writeZip(const std::filesystem::path& file, const std::vector<std::pair<std
         for (const auto& [name, path] : inputs) {
             if (!ok) break;
             if (!readAll(path, bytes, entryLimit)) {
-                error = "A file the pack uses is missing: " + name;
+                error = TR_SAY("A file the pack uses is missing: {file}", {"file", name});
                 ok = false;
                 break;
             }
@@ -192,17 +194,17 @@ bool writeZip(const std::filesystem::path& file, const std::vector<std::pair<std
         if (!ok) {
             std::error_code ignored;
             std::filesystem::remove(temporary, ignored);
-            if (error.empty()) error = "The pack could not be written. It may be larger than 2 GB or the disk may be full.";
+            if (error.empty()) error = TR_MARK("The pack could not be written. It may be larger than 2 GB or the disk may be full.");
             return false;
         }
     }
     std::error_code failed;
-    std::filesystem::rename(temporary, file, failed);
+    putInPlace(temporary, file, failed, std::chrono::seconds(3));
     if (failed) {
         std::filesystem::remove(file, failed);
         std::filesystem::rename(temporary, file, failed);
     }
-    if (failed) error = "The pack file could not be replaced.";
+    if (failed) error = TR_MARK("The pack file could not be replaced.");
     return !failed;
 }
 
@@ -252,6 +254,15 @@ bool safeFile(const std::string& name) {
     return false;
 }
 
+bool Sound::playsOnLap(int lap) const {
+    lap = (std::max)(lap, 0);
+    if (lap < after) return false;
+    if (every == 1) return true;
+    // A count read from a file and not tidied yet is never a reason to divide by nothing.
+    if (every <= 0) return lap == 0;
+    return lap % every == phase;
+}
+
 float Section::speedAt(float along) const {
     float shape = 1.f;
     if (curve.size() == 1) shape = curve[0].speed;
@@ -297,35 +308,42 @@ std::string Pack::buttonFor(std::size_t index) const {
 
 const std::vector<Section::Preset>& Section::presets() {
     static const std::vector<Preset> all{
-        {"Even", {}},
-        {"Build up", {{0.f, .7f}, {.6f, 1.f}, {1.f, 1.35f}}},
-        {"Wind down", {{0.f, 1.3f}, {.4f, 1.f}, {1.f, .65f}}},
-        {"Swell", {{0.f, .75f}, {.5f, 1.3f}, {1.f, .75f}}},
+        {TRC_MARK("speed curve", "Even"), {}},
+        {TRC_MARK("speed curve", "Build up"), {{0.f, .7f}, {.6f, 1.f}, {1.f, 1.35f}}},
+        {TRC_MARK("speed curve", "Wind down"), {{0.f, 1.3f}, {.4f, 1.f}, {1.f, .65f}}},
+        {TRC_MARK("speed curve", "Swell"), {{0.f, .75f}, {.5f, 1.3f}, {1.f, .75f}}},
     };
     return all;
 }
 
 const std::vector<std::string>& faceNames() {
-    static const std::vector<std::string> names{"mouth open", "happy", "smug", "calm", "normal", "embarrassed", "uneasy", "worry",
-                                                "sadness", "fear", "anger", "rage", "arrogant", "boring", "injury", "get hit",
-                                                "eyes closed", "blink"};
+    // Kept in packs as they are here; the Studio draws them with lang::trc("expression", ...).
+    static const std::vector<std::string> names{
+        // Translators: from here on how a face looks, after "looks": looks [happy]. In lower case, as within a sentence.
+        TRC_MARK("expression", "mouth open"), TRC_MARK("expression", "happy"), TRC_MARK("expression", "smug"),
+        TRC_MARK("expression", "calm"), TRC_MARK("expression", "normal"), TRC_MARK("expression", "embarrassed"),
+        TRC_MARK("expression", "uneasy"), TRC_MARK("expression", "worry"), TRC_MARK("expression", "sadness"),
+        TRC_MARK("expression", "fear"), TRC_MARK("expression", "anger"), TRC_MARK("expression", "rage"),
+        TRC_MARK("expression", "arrogant"), TRC_MARK("expression", "boring"), TRC_MARK("expression", "injury"),
+        TRC_MARK("expression", "get hit"), TRC_MARK("expression", "eyes closed"), TRC_MARK("expression", "blink")};
     return names;
 }
 
 const std::vector<std::string>& faceParts() {
-    static const std::vector<std::string> parts{"", "brows", "eyes", "mouth"};
+    static const std::vector<std::string> parts{"", TRC_MARK("part of the face", "brows"), TRC_MARK("part of the face", "eyes"), TRC_MARK("part of the face", "mouth")};
     return parts;
 }
 
 const char* easeName(Expression::Ease how) {
     switch (how) {
-    case Expression::Ease::linear: return "Even";
-    case Expression::Ease::smooth: return "Smooth";
-    case Expression::Ease::easeIn: return "Slow start";
-    case Expression::Ease::easeOut: return "Slow end";
-    case Expression::Ease::sharp: return "Snap";
+    // Translators: how an expression comes and goes: at a steady pace, smoothly, slowly at first, slowly at last, and all at once.
+    case Expression::Ease::linear: return TRC_MARK("easing", "Even");
+    case Expression::Ease::smooth: return TRC_MARK("easing", "Smooth");
+    case Expression::Ease::easeIn: return TRC_MARK("easing", "Slow start");
+    case Expression::Ease::easeOut: return TRC_MARK("easing", "Slow end");
+    case Expression::Ease::sharp: return TRC_MARK("easing", "Snap");
     }
-    return "Smooth";
+    return TRC_MARK("easing", "Smooth");
 }
 
 float ease(Expression::Ease how, float t) {
@@ -407,18 +425,21 @@ void nudgeAttachment(Attachment& a, const std::array<float, 4>& partTurn, const 
 
 namespace {
 const EffectInfo effectTable[] = {
-    {"fade", "Fade to a colour", "How far", 0.f, 1.f, 1.f, "%.2f", true},
-    {"saturation", "Colour strength", "Times", 0.f, 3.f, 1.6f, "%.2fx", false},
-    {"hue", "Hue shift", "Turn", -180.f, 180.f, 60.f, "%.0f deg", false},
-    {"tint", "Tint", "How far", 0.f, 1.f, .5f, "%.2f", true},
-    {"exposure", "Brightness", "Stops", -5.f, 5.f, 1.f, "%.1f stops", false},
-    {"contrast", "Contrast", "Times", .2f, 3.f, 1.4f, "%.2fx", false},
-    {"warmth", "Warmth", "Warm or cool", -1.f, 1.f, .5f, "%.2f", false},
-    {"blur", "Blur", "Spread", 0.f, 5.f, 1.f, "%.1f%%", false},
-    {"focus", "Focus on a part", "Blur around it", 0.f, 5.f, 1.5f, "%.1f%%", false},
-    {"aberration", "Chromatic aberration", "Strength", 0.f, 1.f, .5f, "%.2f", false},
-    {"vignette", "Vignette", "Strength", 0.f, 1.f, .6f, "%.2f", false},
-    {"bars", "Film bars", "Each covers", 0.f, .3f, .12f, "%.2f", false},
+    // Translators: from here on the effects over the whole picture, each with what its number is called ("effect"): how far it
+    // goes, how many times as strong, how strong.
+    {"fade", TR_MARK("Fade to a colour"), TRC_MARK("effect", "How far"), 0.f, 1.f, 1.f, "%.2f", true},
+    {"saturation", TR_MARK("Colour strength"), TRC_MARK("effect", "Times"), 0.f, 3.f, 1.6f, "%.2fx", false},
+    {"hue", TR_MARK("Hue shift"), TRC_MARK("effect", "Turn"), -180.f, 180.f, 60.f, "%.0f deg", false},
+    {"tint", TR_MARK("Tint"), TRC_MARK("effect", "How far"), 0.f, 1.f, .5f, "%.2f", true},
+    // Translators: a stop is a photographer's measure of light: one more is twice as bright.
+    {"exposure", TR_MARK("Brightness"), TRC_MARK("effect", "Stops"), -5.f, 5.f, 1.f, TR_MARK("%.1f stops"), false},
+    {"contrast", TR_MARK("Contrast"), TRC_MARK("effect", "Times"), .2f, 3.f, 1.4f, "%.2fx", false},
+    {"warmth", TR_MARK("Warmth"), TRC_MARK("effect", "Warm or cool"), -1.f, 1.f, .5f, "%.2f", false},
+    {"blur", TR_MARK("Blur"), TRC_MARK("effect", "Spread"), 0.f, 5.f, 1.f, "%.1f%%", false},
+    {"focus", TR_MARK("Focus on a part"), TRC_MARK("effect", "Blur around it"), 0.f, 5.f, 1.5f, "%.1f%%", false},
+    {"aberration", TR_MARK("Chromatic aberration"), TRC_MARK("effect", "Strength"), 0.f, 1.f, .5f, "%.2f", false},
+    {"vignette", TR_MARK("Vignette"), TRC_MARK("effect", "Strength"), 0.f, 1.f, .6f, "%.2f", false},
+    {"bars", TR_MARK("Film bars"), TRC_MARK("effect", "Each covers"), 0.f, .3f, .12f, "%.2f", false},
 };
 
 float linearOf(float c) {
@@ -437,16 +458,16 @@ int effectIndex(const std::string& id) {
 
 std::string effectName(const Effect& e) {
     const int kind = effectIndex(e.kind);
-    if (kind < 0) return "Effect";
+    if (kind < 0) return TR("Effect");
     if (e.kind == "fade") {
         const float lightest = (std::max)({e.colour[0], e.colour[1], e.colour[2]}), darkest = (std::min)({e.colour[0], e.colour[1], e.colour[2]});
-        const std::string to = lightest < .05f ? "black" : darkest > .95f ? "white" : "a colour";
-        return (e.length <= .8f ? "Flash " : "Fade to ") + to;
+        if (e.length <= .8f) return lightest < .05f ? TR("Flash black") : darkest > .95f ? TR("Flash white") : TR("Flash a colour");
+        return lightest < .05f ? TR("Fade to black") : darkest > .95f ? TR("Fade to white") : TR("Fade to a colour");
     }
-    if (e.kind == "saturation") return e.amount < .05f ? "Black and white" : e.amount < 1.f ? "Less colour" : "More colour";
-    if (e.kind == "exposure") return e.amount < 0.f ? "Darker" : "Brighter";
-    if (e.kind == "warmth") return e.amount < 0.f ? "Cooler" : "Warmer";
-    return effectTable[kind].label;
+    if (e.kind == "saturation") return e.amount < .05f ? TR("Black and white") : e.amount < 1.f ? TR("Less colour") : TR("More colour");
+    if (e.kind == "exposure") return e.amount < 0.f ? TR("Darker") : TR("Brighter");
+    if (e.kind == "warmth") return e.amount < 0.f ? TR("Cooler") : TR("Warmer");
+    return lang::tr(effectTable[kind].label);
 }
 
 const std::vector<EffectPreset>& effectPresets() {
@@ -462,26 +483,26 @@ const std::vector<EffectPreset>& effectPresets() {
             return e;
         };
         return std::vector<EffectPreset>{
-            {"Fade to black and back", made("fade", 1.f, 3.f, 1.f, 1.f)},
-            {"Fade to white and back", made("fade", 1.f, 3.f, 1.f, 1.f, {1, 1, 1})},
-            {"Flash white", made("fade", 1.f, .4f, .05f, .35f, {1, 1, 1})},
-            {"Flash black", made("fade", 1.f, .4f, .05f, .35f)},
-            {"More colour", made("saturation", 1.6f, 4.f, .5f, .5f)},
-            {"Less colour", made("saturation", .4f, 4.f, .5f, .5f)},
-            {"Black and white", made("saturation", 0.f, 4.f, .5f, .5f)},
-            {"Hue shift", made("hue", 60.f, 4.f, .5f, .5f)},
-            {"Tint: sepia", made("tint", .6f, 4.f, .5f, .5f, {.94f, .75f, .5f})},
-            {"Tint: cold blue", made("tint", .4f, 4.f, .5f, .5f, {.55f, .7f, 1.f})},
-            {"Brighter", made("exposure", 1.f, 4.f, .5f, .5f)},
-            {"Darker", made("exposure", -1.f, 4.f, .5f, .5f)},
-            {"More contrast", made("contrast", 1.4f, 4.f, .5f, .5f)},
-            {"Warmer", made("warmth", .5f, 4.f, .5f, .5f)},
-            {"Cooler", made("warmth", -.5f, 4.f, .5f, .5f)},
-            {"Blur", made("blur", 1.f, 3.f, .5f, .5f)},
-            {"Focus on someone", made("focus", 1.5f, 4.f, .5f, .5f)},
-            {"Chromatic aberration", made("aberration", .5f, 3.f, .3f, .3f)},
-            {"Vignette", made("vignette", .6f, 4.f, .5f, .5f)},
-            {"Film bars", made("bars", .12f, 6.f, .8f, .8f)},
+            {TR_MARK("Fade to black and back"), made("fade", 1.f, 3.f, 1.f, 1.f)},
+            {TR_MARK("Fade to white and back"), made("fade", 1.f, 3.f, 1.f, 1.f, {1, 1, 1})},
+            {TR_MARK("Flash white"), made("fade", 1.f, .4f, .05f, .35f, {1, 1, 1})},
+            {TR_MARK("Flash black"), made("fade", 1.f, .4f, .05f, .35f)},
+            {TR_MARK("More colour"), made("saturation", 1.6f, 4.f, .5f, .5f)},
+            {TR_MARK("Less colour"), made("saturation", .4f, 4.f, .5f, .5f)},
+            {TR_MARK("Black and white"), made("saturation", 0.f, 4.f, .5f, .5f)},
+            {TR_MARK("Hue shift"), made("hue", 60.f, 4.f, .5f, .5f)},
+            {TR_MARK("Tint: sepia"), made("tint", .6f, 4.f, .5f, .5f, {.94f, .75f, .5f})},
+            {TR_MARK("Tint: cold blue"), made("tint", .4f, 4.f, .5f, .5f, {.55f, .7f, 1.f})},
+            {TR_MARK("Brighter"), made("exposure", 1.f, 4.f, .5f, .5f)},
+            {TR_MARK("Darker"), made("exposure", -1.f, 4.f, .5f, .5f)},
+            {TR_MARK("More contrast"), made("contrast", 1.4f, 4.f, .5f, .5f)},
+            {TR_MARK("Warmer"), made("warmth", .5f, 4.f, .5f, .5f)},
+            {TR_MARK("Cooler"), made("warmth", -.5f, 4.f, .5f, .5f)},
+            {TR_MARK("Blur"), made("blur", 1.f, 3.f, .5f, .5f)},
+            {TR_MARK("Focus on someone"), made("focus", 1.5f, 4.f, .5f, .5f)},
+            {TR_MARK("Chromatic aberration"), made("aberration", .5f, 3.f, .3f, .3f)},
+            {TR_MARK("Vignette"), made("vignette", .6f, 4.f, .5f, .5f)},
+            {TR_MARK("Film bars"), made("bars", .12f, 6.f, .8f, .8f)},
         };
     }();
     return presets;
@@ -551,6 +572,25 @@ float Attachment::weightAt(float time) const {
     return w;
 }
 
+namespace {
+// Keeps a rule to what one can hold. A body or a name this version does not know stays: the pack's author asked for it,
+// and taking it out would open the part to people they kept out of it.
+void tidyRule(RoleRule& rule) {
+    if (rule.sex != "male" && rule.sex != "female") rule.sex.clear();
+    std::vector<std::string> bodies;
+    for (const auto& body : rule.bodies) {
+        std::string kept;
+        for (const char c : body)
+            if (std::isalnum(static_cast<unsigned char>(c)) && kept.size() < 16) kept += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (!kept.empty() && bodies.size() < 16 && std::find(bodies.begin(), bodies.end(), kept) == bodies.end()) bodies.push_back(kept);
+    }
+    rule.bodies = std::move(bodies);
+    auto& people = rule.people;
+    people.erase(std::remove_if(people.begin(), people.end(), [](const RoleRule::Person& p) { return !p.key && p.id.empty() && p.name.empty(); }), people.end());
+    if (people.size() > 64) people.resize(64);
+}
+}
+
 float Pack::duration() const {
     float end = 0.f;
     for (const auto& clip : clips) end = (std::max)(end, clip.start + clip.length);
@@ -575,6 +615,7 @@ void Pack::tidy() {
         keep(role.x, -50.f, 50.f);
         keep(role.z, -50.f, 50.f);
         keep(role.yaw, -360.f, 360.f);
+        tidyRule(role.rule);
     }
     clips.erase(std::remove_if(clips.begin(), clips.end(), [](const Clip& c) { return !safeFile(c.motion); }), clips.end());
     sounds.erase(std::remove_if(sounds.begin(), sounds.end(), [](const Sound& s) { return !safeFile(s.file); }), sounds.end());
@@ -610,6 +651,7 @@ void Pack::tidy() {
         keep(clip.speed, .05f, 8.f);
         keep(clip.blendIn, 0.f, 10.f);
         keep(clip.blendOut, 0.f, 10.f);
+        keep(clip.loopBlend, 0.f, 1.f);
         keep(clip.x, -50.f, 50.f);
         keep(clip.z, -50.f, 50.f);
         keep(clip.yaw, -360.f, 360.f);
@@ -620,6 +662,11 @@ void Pack::tidy() {
         keep(sound.length, .02f, 7200.f);
         keep(sound.in, 0.f, 7200.f);
         keep(sound.volume, 0.f, 2.f);
+        sound.every = std::clamp(sound.every, 0, 64);
+        sound.phase = std::clamp(sound.phase, 0, (std::max)(0, sound.every - 1));
+        sound.after = std::clamp(sound.after, 0, 64);
+        // A first-lap-only sound that sat out the first lap would never play, and nothing would say why.
+        if (sound.every == 0) sound.after = 0;
     }
     for (auto& event : events) {
         event.role = std::clamp(event.role, 0, lastRole);
@@ -706,9 +753,104 @@ void Pack::tidy() {
         sections.front().start = 0.f;
         for (std::size_t i = 0; i < sections.size(); ++i) {
             if (i) sections[i].start = sections[i - 1].end;
-            sections[i].end = (std::max)(sections[i].end, sections[i].start + .1f);
+            // Written to four places, a stage at its shortest reads back a hair under it: that is left as it is, or it
+            // would grow by as much each time the pack is read.
+            if (sections[i].end - sections[i].start < .0998f) sections[i].end = sections[i].start + .1f;
         }
     }
+}
+
+bool addPackTag(std::vector<std::string>& tags, std::string_view text) {
+    constexpr std::string_view whitespace = " \t\r\n";
+    const auto first = text.find_first_not_of(whitespace);
+    if (first == text.npos || text.find('\0') != text.npos) return false;
+    const std::string tag(text.substr(first, text.find_last_not_of(whitespace) - first + 1));
+    if (std::any_of(tags.begin(), tags.end(), [&](const auto& existing) {
+        return _stricmp(existing.c_str(), tag.c_str()) == 0;
+    })) return false;
+    tags.push_back(tag);
+    return true;
+}
+
+std::vector<std::string> parsePackTags(std::string_view text) {
+    std::vector<std::string> tags;
+    while (!text.empty()) {
+        const auto comma = text.find(',');
+        addPackTag(tags, text.substr(0, comma));
+        if (comma == text.npos) break;
+        text.remove_prefix(comma + 1);
+    }
+    return tags;
+}
+
+std::string ruleText(const RoleRule& rule) {
+    Row row;
+    static const char* const whos[]{"anyone", "player", "notPlayer", "named"};
+    if (rule.who != RoleRule::Who::anyone) row.put("who", std::string(whos[static_cast<int>(rule.who)]));
+    // On one line, like the rest of a role's row.
+    const auto line = [](const std::vector<std::string>& items) {
+        std::string text = "[";
+        for (std::size_t i = 0; i < items.size(); ++i) text += (i ? ", " : "") + items[i];
+        return text + "]";
+    };
+    std::vector<std::string> people, bodies;
+    for (const auto& p : rule.people) people.push_back(Row().raw("key", std::to_string(p.key)).put("id", p.id).put("name", p.name).text());
+    for (const auto& body : rule.bodies) bodies.push_back(quoted(body));
+    if (rule.who == RoleRule::Who::named) row.raw("people", line(people));
+    if (!rule.sex.empty()) row.put("sex", rule.sex);
+    if (!bodies.empty()) row.raw("bodies", line(bodies));
+    if (rule.locked) row.put("locked", true);
+    return row.text();
+}
+
+const char* skeletonSex(const std::string& body) {
+    if (body == "harpy") return "female";
+    // p, whose people in a letter or two, then m or w: a later people's too.
+    if (body.size() < 3 || body.size() > 4 || body[0] != 'p') return "";
+    return body.back() == 'm' ? "male" : body.back() == 'w' ? "female" : "";
+}
+
+std::string ruleSex(const RoleRule& rule) {
+    if (!rule.sex.empty()) return rule.sex;
+    // A body whose name says nothing has no say in this.
+    std::string sex;
+    for (const auto& body : rule.bodies) {
+        const std::string one = skeletonSex(body);
+        if (!one.empty() && !sex.empty() && one != sex) return {};
+        if (!one.empty()) sex = one;
+    }
+    return sex;
+}
+
+RoleRule readRule(const json::Value& object) {
+    RoleRule rule;
+    const auto who = getText(object, "who");
+    rule.who = who == "player" ? RoleRule::Who::player : who == "notPlayer" ? RoleRule::Who::notPlayer
+             : who == "named" ? RoleRule::Who::named : RoleRule::Who::anyone;
+    if (rule.who == RoleRule::Who::named)
+        each(object, "people", 64, [&](const Value& v) {
+            RoleRule::Person person;
+            // Every bit of the key counts, so it is not read as the packs' other numbers are, which are floats.
+            if (const auto* key = v.find("key"); key && key->isNumber() && key->number >= 0. && key->number <= 4294967295.)
+                person.key = static_cast<std::uint32_t>(key->number);
+            // As long as names come, and never cut inside a letter.
+            const auto most = [](std::string text, std::size_t size) {
+                if (text.size() <= size) return text;
+                while (size && (static_cast<unsigned char>(text[size]) & 0xC0) == 0x80) --size;
+                text.resize(size);
+                return text;
+            };
+            person.id = most(getText(v, "id"), 128);
+            person.name = most(getText(v, "name"), 256);
+            rule.people.push_back(std::move(person));
+        });
+    rule.sex = getText(object, "sex");
+    if (const auto* bodies = object.find("bodies"); bodies && bodies->isArray())
+        for (std::size_t i = 0; i < bodies->array.size() && i < 16; ++i)
+            if (bodies->array[i].isString()) rule.bodies.push_back(bodies->array[i].string);
+    rule.locked = getBool(object, "locked", false);
+    tidyRule(rule);
+    return rule;
 }
 
 std::string packText(const Pack& pack) {
@@ -727,17 +869,38 @@ std::string packText(const Pack& pack) {
     for (const auto& r : pack.roles) {
         Row row;
         row.put("name", r.name).put("x", r.x).put("z", r.z).put("yaw", r.yaw);
-        if (!r.sex.empty()) row.put("sex", r.sex);
+        // A rule that says whose part it is goes in as the preference too, so an older F.A.P.S, which knows only that,
+        // casts the likeliest first. The part's own is kept beside it, to be there again once the rule is taken off.
+        const auto ruled = ruleSex(r.rule);
+        if (const auto& sex = ruled.empty() ? r.sex : ruled; !sex.empty()) row.put("sex", sex);
+        if (!ruled.empty() && ruled != r.sex) row.put("sexWithoutRule", r.sex.empty() ? "anyone" : r.sex);
+        // Only when it asks something, so every other pack is written as before; and the format number stays, so an older
+        // F.A.P.S, which does not know rules, still opens the pack and plays it with anyone in its parts.
+        if (r.rule.asks()) row.raw("rule", ruleText(r.rule));
         roles.push_back(row.text());
     }
-    for (const auto& c : pack.clips)
-        clips.push_back(Row().put("role", c.role).put("motion", c.motion).put("name", c.name).put("start", c.start).put("length", c.length)
+    for (const auto& c : pack.clips) {
+        Row row;
+        if (c.loopBlend > 0.f) row.put("loopBlend", c.loopBlend);
+        if (c.holdLast) row.put("holdLast", true);
+        clips.push_back(row.put("role", c.role).put("motion", c.motion).put("name", c.name).put("start", c.start).put("length", c.length)
             .put("in", c.in).put("speed", c.speed).put("blendIn", c.blendIn).put("blendOut", c.blendOut).put("loop", c.loop)
             .put("inPlace", c.inPlace).put("shared", c.shared).put("x", c.x).put("z", c.z).put("yaw", c.yaw).put("lift", c.lift)
             .put("floor", c.floor).put("contacts", c.contacts).put("clearance", c.clearance).text());
-    for (const auto& s : pack.sounds)
-        sounds.push_back(Row().put("file", s.file).put("name", s.name).put("start", s.start).put("length", s.length).put("in", s.in)
-            .put("volume", s.volume).put("loop", s.loop).put("through", s.through).put("clock", s.clock).text());
+    }
+    // A lap pattern is written only where a sound has one. A pack with any is format 2, which older F.A.P.S refuses
+    // rather than play every lap's sounds on every lap; the rest stay format 1, as before.
+    bool patterned = false;
+    for (const auto& s : pack.sounds) {
+        Row row;
+        row.put("file", s.file).put("name", s.name).put("start", s.start).put("length", s.length).put("in", s.in)
+            .put("volume", s.volume).put("loop", s.loop).put("through", s.through).put("clock", s.clock);
+        if (s.every != 1) row.put("every", s.every);
+        if (s.phase != 0) row.put("phase", s.phase);
+        if (s.after != 0) row.put("after", s.after);
+        patterned |= s.every != 1 || s.phase != 0 || s.after != 0;
+        sounds.push_back(row.text());
+    }
     for (const auto& c : pack.cameras)
         cameras.push_back(Row().put("file", c.file).put("name", c.name).put("role", c.role).put("start", c.start)
             .put("length", c.length).put("in", c.in).put("distance", c.distance).text());
@@ -774,13 +937,16 @@ std::string packText(const Pack& pack) {
         effects.push_back(Row().put("kind", e.kind).put("start", e.start).put("length", e.length).put("fadeIn", e.fadeIn)
             .put("fadeOut", e.fadeOut).put("amount", e.amount).put("red", e.colour[0]).put("green", e.colour[1])
             .put("blue", e.colour[2]).put("role", e.role).put("spot", e.spot).put("radius", e.radius).put("label", e.label).text());
-    std::string out = "{\n  \"format\": 1,\n";
+    std::string out = std::string("{\n  \"format\": ") + (patterned ? "2" : "1") + ",\n";
     const auto field = [&](const char* key, const std::string& value) { out += "  " + quoted(key) + ": " + value + ",\n"; };
     field("id", quoted(pack.id));
     field("name", quoted(pack.name));
     field("author", quoted(pack.author));
     field("about", quoted(pack.about));
     if (!pack.source.empty()) field("source", quoted(pack.source));
+    std::vector<std::string> tags;
+    for (const auto& tag : pack.tags) tags.push_back(quoted(tag));
+    field("tags", list(tags));
     field("version", quoted(pack.version));
     field("repeat", pack.repeat ? "true" : "false");
     field("ending", quoted(pack.ending == Pack::Ending::stay ? "stay" : pack.ending == Pack::Ending::loop ? "loop" : "start"));
@@ -802,14 +968,25 @@ std::string packText(const Pack& pack) {
 bool readPackText(const std::string& text, Pack& pack, std::string& error) {
     Value root;
     if (!json::parse(text, root, error)) return false;
-    if (!root.isObject()) { error = "pack.json is not a pack."; return false; }
-    if (getInt(root, "format", 0) != 1) { error = "This pack needs a newer FAPS."; return false; }
+    if (!root.isObject()) { error = TR_MARK("pack.json is not a pack."); return false; }
+    // 2 is 1 with lap patterns on sounds.
+    if (const int format = getInt(root, "format", 0); format != 1 && format != 2) { error = TR_MARK("This pack needs a newer FAPS."); return false; }
     Pack made;
     made.id = getText(root, "id");
     made.name = getText(root, "name", "Untitled");
     made.author = getText(root, "author");
     made.about = getText(root, "about");
     made.source = getText(root, "source");
+    if (const auto* tags = root.find("tags")) {
+        if (tags->isArray()) {
+            for (const auto& tag : tags->array)
+                if (tag.isString()) addPackTag(made.tags, tag.string);
+        }
+    } else if (made.source == "SexLab" && made.about.rfind("From the SexLab pack ", 0) == 0) {
+        constexpr std::string_view marker = ". Tags: ";
+        if (const auto at = made.about.find(marker); at != made.about.npos)
+            made.tags = parsePackTags(std::string_view(made.about).substr(at + marker.size()));
+    }
     made.version = getText(root, "version", "1.0");
     made.repeat = getBool(root, "repeat", false);
     const auto ending = getText(root, "ending", made.repeat ? "loop" : "start");
@@ -817,8 +994,9 @@ bool readPackText(const std::string& text, Pack& pack, std::string& error) {
     made.button = getText(root, "button", "Next stage");
     each(root, "roles", 8, [&](const Value& v) {
         Role role{getText(v, "name", "Character"), get(v, "x", 0), get(v, "z", 0), get(v, "yaw", 0)};
-        const auto sex = getText(v, "sex");
+        const auto sex = getText(v, "sexWithoutRule", getText(v, "sex"));
         if (sex == "male" || sex == "female") role.sex = sex;
+        if (const auto* rule = v.find("rule"); rule && rule->isObject()) role.rule = readRule(*rule);
         made.roles.push_back(std::move(role));
     });
     each(root, "clips", 4096, [&](const Value& v) {
@@ -833,6 +1011,8 @@ bool readPackText(const std::string& text, Pack& pack, std::string& error) {
         c.blendIn = get(v, "blendIn", .25f);
         c.blendOut = get(v, "blendOut", .25f);
         c.loop = getBool(v, "loop", false);
+        c.loopBlend = get(v, "loopBlend", 0.f);
+        c.holdLast = getBool(v, "holdLast", false);
         c.inPlace = getBool(v, "inPlace", false);
         c.shared = getBool(v, "shared", false);
         c.x = get(v, "x", 0);
@@ -845,8 +1025,12 @@ bool readPackText(const std::string& text, Pack& pack, std::string& error) {
         made.clips.push_back(std::move(c));
     });
     each(root, "sounds", 4096, [&](const Value& v) {
-        made.sounds.push_back({getText(v, "file"), getText(v, "name"), get(v, "start", 0), get(v, "length", 1), get(v, "in", 0),
-            get(v, "volume", 1), getBool(v, "loop", false), getBool(v, "through", false), getBool(v, "clock", false)});
+        Sound s{getText(v, "file"), getText(v, "name"), get(v, "start", 0), get(v, "length", 1), get(v, "in", 0),
+            get(v, "volume", 1), getBool(v, "loop", false), getBool(v, "through", false), getBool(v, "clock", false)};
+        s.every = getInt(v, "every", 1);
+        s.phase = getInt(v, "phase", 0);
+        s.after = getInt(v, "after", 0);
+        made.sounds.push_back(std::move(s));
     });
     each(root, "cameras", 64, [&](const Value& v) {
         made.cameras.push_back({getText(v, "file"), getText(v, "name"), getInt(v, "role", 0), get(v, "start", 0),
@@ -982,7 +1166,7 @@ void told(const std::filesystem::path& file, bool wrote) {
 }
 void observeFiles(FileObserver observer) { fileObserver.store(observer, std::memory_order_release); }
 
-bool savePack(const std::filesystem::path& folder, const Pack& pack, std::string& error) {
+bool savePack(const std::filesystem::path& folder, const Pack& pack, std::string& error, std::chrono::milliseconds patience) {
     std::error_code failed;
     std::filesystem::create_directories(folder / L"motions", failed);
     std::filesystem::create_directories(folder / L"sounds", failed);
@@ -993,18 +1177,18 @@ bool savePack(const std::filesystem::path& folder, const Pack& pack, std::string
         const auto text = packText(pack);
         out.write(text.data(), static_cast<std::streamsize>(text.size()));
         out.close();
-        if (!out) { error = "The pack could not be saved."; return false; }
+        if (!out) { error = TR_MARK("The pack could not be saved."); return false; }
     }
     failed.clear();
-    std::filesystem::rename(temporary, target, failed);
-    if (failed) error = "The pack could not be saved.";
+    putInPlace(temporary, target, failed, patience);
+    if (failed) error = TR_MARK("The pack could not be saved.");
     else told(target, true);
     return !failed;
 }
 
 bool loadPack(const std::filesystem::path& folder, Pack& pack, std::string& error) {
     std::vector<char> bytes;
-    if (!readAll(folder / L"pack.json", bytes, 16 * 1024 * 1024)) { error = "pack.json could not be read."; return false; }
+    if (!readAll(folder / L"pack.json", bytes, 16 * 1024 * 1024)) { error = TR_MARK("pack.json could not be read."); return false; }
     told(folder / L"pack.json", false);
     return readPackText(std::string(bytes.begin(), bytes.end()), pack, error);
 }
@@ -1021,40 +1205,42 @@ bool exportPack(const std::filesystem::path& folder, const Pack& pack, const std
     return writeZip(file, inputs, packText(pack), error);
 }
 
-std::filesystem::path installPack(const std::filesystem::path& file, const std::filesystem::path& library, std::string& error) {
+std::filesystem::path installPack(const std::filesystem::path& file, const std::filesystem::path& library, std::string& error, Pack* installed) {
     std::vector<char> bytes;
-    if (!readAll(file, bytes, packLimit) || bytes.size() < 22) { error = "The pack file could not be read."; return {}; }
+    if (!readAll(file, bytes, packLimit) || bytes.size() < 22) { error = TR_MARK("The pack file could not be read."); return {}; }
     const auto u16 = [&](std::size_t at) { std::uint16_t v = 0; if (at + 2 <= bytes.size()) std::memcpy(&v, bytes.data() + at, 2); return v; };
     const auto u32 = [&](std::size_t at) { std::uint32_t v = 0; if (at + 4 <= bytes.size()) std::memcpy(&v, bytes.data() + at, 4); return v; };
     std::size_t end = bytes.size() - 22;
     while (end && u32(end) != 0x06054b50 && bytes.size() - end < 66000) --end;
-    if (u32(end) != 0x06054b50) { error = "This is not a pack file."; return {}; }
+    if (u32(end) != 0x06054b50) { error = TR_MARK("This is not a pack file."); return {}; }
     const auto count = u16(end + 10);
     std::size_t at = u32(end + 16);
     struct Item { std::string name; std::size_t offset, size; std::uint32_t crc; };
     std::vector<Item> items;
     std::uintmax_t total = 0;
     for (unsigned i = 0; i < count; ++i) {
-        if (at + 46 > bytes.size() || u32(at) != 0x02014b50) { error = "The pack file is damaged."; return {}; }
+        if (at + 46 > bytes.size() || u32(at) != 0x02014b50) { error = TR_MARK("The pack file is damaged."); return {}; }
         const auto method = u16(at + 10);
         const std::size_t size = u32(at + 24), stored = u32(at + 20), name = u16(at + 28), extra = u16(at + 30), comment = u16(at + 32);
         const std::size_t local = u32(at + 42);
-        if (at + 46 + name > bytes.size()) { error = "The pack file is damaged."; return {}; }
+        if (at + 46 + name > bytes.size()) { error = TR_MARK("The pack file is damaged."); return {}; }
         const std::string text(bytes.data() + at + 46, name);
         const auto crc = u32(at + 16);
         at += 46 + name + extra + comment;
         if (!text.empty() && text.back() == '/') continue;
-        if (!packPath(text)) { error = "The pack holds a file packs may not carry: " + text; return {}; }
-        if (method != 0 || size != stored) { error = "The pack was recompressed. Share the file FAPS exported."; return {}; }
-        if (local + 30 > bytes.size() || u32(local) != 0x04034b50) { error = "The pack file is damaged."; return {}; }
+        if (!packPath(text)) { error = TR_SAY("The pack holds a file packs may not carry: {file}", {"file", text}); return {}; }
+        if (method != 0 || size != stored) { error = TR_MARK("The pack was recompressed. Share the file FAPS exported."); return {}; }
+        if (local + 30 > bytes.size() || u32(local) != 0x04034b50) { error = TR_MARK("The pack file is damaged."); return {}; }
         const std::size_t data = local + 30 + u16(local + 26) + u16(local + 28);
-        if (data > bytes.size() || size > bytes.size() - data || (total += size) > packLimit) { error = "The pack file is damaged."; return {}; }
+        if (data > bytes.size() || size > bytes.size() - data || (total += size) > packLimit) { error = TR_MARK("The pack file is damaged."); return {}; }
         items.push_back({text, data, size, crc});
     }
     const auto manifest = std::find_if(items.begin(), items.end(), [](const Item& item) { return item.name == "pack.json"; });
-    if (manifest == items.end()) { error = "The file holds no pack.json."; return {}; }
+    if (manifest == items.end()) { error = TR_MARK("The file holds no pack.json."); return {}; }
     Pack pack;
     if (!readPackText(std::string(bytes.data() + manifest->offset, manifest->size), pack, error)) return {};
+    // pack.json goes in last: until every file it names is there, the pack is the one it was.
+    std::rotate(manifest, manifest + 1, items.end());
     auto base = safeName(pack.name);
     std::filesystem::path folder, free;
     std::error_code failed;
@@ -1086,21 +1272,42 @@ std::filesystem::path installPack(const std::filesystem::path& file, const std::
             }
         }
     if (folder.empty()) folder = free;
-    if (folder.empty()) { error = "The library has no room for another pack of that name."; return {}; }
+    if (folder.empty()) { error = TR_MARK("The library has no room for another pack of that name."); return {}; }
+    // One that will not go in leaves nothing new behind: without its pack.json it would only be in the way of the next try.
+    const bool ours = !std::filesystem::exists(folder, failed);
+    const auto without = [&](const char* why) {
+        error = why;
+        std::error_code ignored;
+        if (ours) std::filesystem::remove_all(folder, ignored);
+        return std::filesystem::path();
+    };
     std::filesystem::create_directories(folder / L"motions", failed);
     std::filesystem::create_directories(folder / L"sounds", failed);
     if (std::any_of(items.begin(), items.end(), [](const Item& item) { return item.name.rfind("cameras/", 0) == 0; }))
         std::filesystem::create_directories(folder / L"cameras", failed);
     for (const auto& item : items) {
         const std::vector<char> data(bytes.begin() + static_cast<std::ptrdiff_t>(item.offset), bytes.begin() + static_cast<std::ptrdiff_t>(item.offset + item.size));
-        if (crc32(data) != item.crc) { error = "The pack file is damaged."; return {}; }
+        if (crc32(data) != item.crc) return without(TR_MARK("The pack file is damaged."));
+        // Written beside it and renamed over it, never into it: a sound may be one file shared with other packs (a hard
+        // link made on import), and writing into it would change their sounds too. ".part" is no type a pack carries.
+        const auto target = folder / std::filesystem::u8path(item.name);
+        auto part = target;
+        part += L".part";
         {
-            std::ofstream out(folder / std::filesystem::u8path(item.name), std::ios::binary | std::ios::trunc);
+            std::ofstream out(part, std::ios::binary | std::ios::trunc);
             out.write(data.data(), static_cast<std::streamsize>(data.size()));
-            if (!out) { error = "The pack could not be unpacked."; return {}; }
+            out.close();
+            failed.clear();
+            if (out) putInPlace(part, target, failed, std::chrono::seconds(3));
+            if (!out || failed) {
+                std::error_code ignored;
+                std::filesystem::remove(part, ignored);
+                return without(TR_MARK("The pack could not be unpacked."));
+            }
         }
-        told(folder / std::filesystem::u8path(item.name), true);
+        told(target, true);
     }
+    if (installed) *installed = std::move(pack);
     return folder;
 }
 
@@ -1125,6 +1332,7 @@ std::string sexInName(const std::string& text) {
 
 std::string roleSex(const Pack& pack, std::size_t role) {
     if (role >= pack.roles.size()) return {};
+    if (auto ruled = ruleSex(pack.roles[role].rule); !ruled.empty()) return ruled;
     if (!pack.roles[role].sex.empty()) return pack.roles[role].sex;
     if (auto named = sexInName(pack.roles[role].name); !named.empty()) return named;
     // Its clips: those that say whose they are agree, and they are at least half of them.
@@ -1142,14 +1350,16 @@ std::string roleSex(const Pack& pack, std::size_t role) {
     return {};
 }
 
-void fillParts(const Pack& pack, const std::vector<Candidate>& people, std::vector<int>& cast, const std::vector<bool>& fixed) {
+void fillParts(const Pack& pack, const std::vector<Candidate>& people, std::vector<int>& cast, const std::vector<bool>& fixed,
+               const PartSuits& adjust) {
     const auto parts = cast.size();
     std::vector<std::string> wanted(parts);
     for (std::size_t r = 0; r < parts; ++r) wanted[r] = roleSex(pack, r);
     const auto suits = [&](std::size_t part, int person) {
         if (person < 0 || static_cast<std::size_t>(person) >= people.size()) return 1;
         const auto& sex = people[static_cast<std::size_t>(person)].sex;
-        return sex.empty() || wanted[part].empty() ? 1 : sex == wanted[part] ? 2 : 0;
+        const int bySex = sex.empty() || wanted[part].empty() ? 1 : sex == wanted[part] ? 2 : 0;
+        return adjust ? adjust(part, static_cast<std::size_t>(person), bySex) : bySex;
     };
     const auto held = [&](std::size_t r) { return r < fixed.size() && fixed[r]; };
     const auto castAlready = [&](std::size_t person) { return std::find(cast.begin(), cast.end(), static_cast<int>(person)) != cast.end(); };
@@ -1180,7 +1390,7 @@ void fillParts(const Pack& pack, const std::vector<Candidate>& people, std::vect
         if (!people[person].offered || castAlready(person)) continue;
         int score = -1;
         const auto best = bestFor(person, score);
-        if (best == parts) break;
+        if (best == parts) continue;  // no part open, or none open that they may take
         if (score == 0 && person > 0 && suitedLater(person)) {
             stepped.push_back(person);
             continue;
@@ -1190,7 +1400,7 @@ void fillParts(const Pack& pack, const std::vector<Candidate>& people, std::vect
     for (const auto person : stepped) {
         int score = -1;
         const auto best = bestFor(person, score);
-        if (best == parts) break;
+        if (best == parts) continue;
         cast[best] = static_cast<int>(person);
     }
     for (bool swapped = true; swapped;) {
@@ -1198,6 +1408,7 @@ void fillParts(const Pack& pack, const std::vector<Candidate>& people, std::vect
         for (std::size_t i = 0; i < parts; ++i)
             for (std::size_t j = i + 1; j < parts; ++j) {
                 if (held(i) || held(j) || cast[i] < 0 || cast[j] < 0) continue;
+                if (suits(i, cast[j]) < 0 || suits(j, cast[i]) < 0) continue;
                 if (suits(i, cast[j]) + suits(j, cast[i]) > suits(i, cast[i]) + suits(j, cast[j])) {
                     std::swap(cast[i], cast[j]);
                     swapped = true;

@@ -428,6 +428,36 @@ Addresses resolve(const Image& image) {
         a.hudSite = count == 1 ? sites[0] : 0;
     }
     if (!want("HUD hiding", {a.renderHud, a.hudSite})) a.renderHud = a.hudSite = 0;
+    // The lens composer starts by keeping its arguments and four registers and making its frame: mov rax,rsp; three
+    // moves; push rbp, rbx, rdi, r14; lea rbp,[rax-..]; sub rsp,frame. No other function in the game starts so
+    // (Kliffhanger finds it by the same head). It ends by storing the "overlap character hide" flag in the description
+    // it fills: seta al; mov [rbx+flag],al; vzeroupper; add rsp,frame; pop r14, rdi, rbx, rbp; ret.
+    // To be taken for it, that ending has to be the only one of its kind in the game, to lie inside the function the
+    // head starts and to give back the very frame the head made; and the function has to stand with the camera's own
+    // code, by its pose update (0x7E0 after it on every build seen). Anything else and nothing of the lens is routed.
+    {
+        const auto lens = find.one("48 8B C4 4C 89 40 18 48 89 50 10 48 89 48 08 55 53 57 41 56 48 8D A8");
+        const auto store = find.one("0F 97 C0 88 83 ?? ?? 00 00 C5 F8 77 48 81 C4 ?? ?? 00 00 41 5E 5F 5B 5D C3");
+        // The head kept is everything up to and including sub rsp,frame (48 81 EC, then the frame's four bytes).
+        unsigned char head[Addresses::lensHeadSize]{};
+        std::uint32_t made = 0, given = 0, flag = 0;
+        const bool whole = lens && store > lens && store - lens < 0x4000 && copyRaw(head, image.base + lens, sizeof head) &&
+                           head[27] == 0x48 && head[28] == 0x81 && head[29] == 0xec && copyRaw(&flag, image.base + store + 5, 4) &&
+                           copyRaw(&given, image.base + store + 15, 4);
+        std::memcpy(&made, head + 30, 4);
+        const auto pose = static_cast<std::uint32_t>(a.cameraPose);
+        const bool byCamera = pose && lens && (lens > pose ? lens - pose : pose - lens) < 0x10000;
+        const bool sure = whole && byCamera && made && given == made && flag && flag < 0x400;
+        if (want("keeping close characters", {sure ? std::uintptr_t(lens) : 0})) {
+            a.lensComposer = lens;
+            a.lensHideFlag = flag;
+            std::memcpy(a.lensHead, head, sizeof head);
+            // Its callers are for the log alone: with more of them than there is room for, none are listed.
+            std::uint32_t sites[Addresses::maxLensSites]{};
+            a.lensSiteCount = find.callers(lens, sites, Addresses::maxLensSites);
+            for (std::uint32_t i = 0; i < a.lensSiteCount; ++i) a.lensSites[i] = sites[i];
+        }
+    }
 
     // The game registers its AI events by name, and each registration ends by filling that event's 16-byte record:
     // lea r14,[name] ... lea rcx,[record]; mov r8b,1; call. All the names wanted are looked up in one pass over the code.

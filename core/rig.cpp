@@ -174,11 +174,14 @@ const char* slotName(int slot) {
 
 
 std::string bodySex(const std::string& modelPath) {
+    if (modelPath.find("cd_m0047_00_karanda") != std::string::npos) return "female";  // a harpy
     const auto slash = modelPath.find_last_of("/\\");
     const auto file = modelPath.substr(slash == std::string::npos ? 0 : slash + 1);
     const auto kind = file.substr(0, file.find('_'));
-    if (kind.size() != 3 || file.size() <= kind.size()) return {};
-    const char last = static_cast<char>(std::tolower(static_cast<unsigned char>(kind.back())));
+    const auto letter = [&](std::size_t i) { return static_cast<char>(std::tolower(static_cast<unsigned char>(kind[i]))); };
+    // "phw", or with two letters for the people: "ppdm".
+    if ((kind.size() != 3 && !(kind.size() == 4 && letter(0) == 'p')) || file.size() <= kind.size()) return {};
+    const char last = letter(kind.size() - 1);
     return last == 'm' ? "male" : last == 'w' ? "female" : std::string();
 }
 

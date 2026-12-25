@@ -11,11 +11,14 @@
 
 #include <DirectXMath.h>
 
+#include <array>
 #include <cmath>
 #include <algorithm>
 #include <limits>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -45,6 +48,49 @@ float degreesBetween(const V3& a, const V3& b) {
 std::size_t at(MmdJoint joint) { return static_cast<std::size_t>(joint); }
 
 MmdMotion read(const Vmd& vmd) { return readMmd(vmd.bytes(), false); }
+
+// The shots "A shot laid over a character" lays, as the code laid them on 2026-12-23 before the player's correction of
+// MMD cameras was written: the eye, the direction and up as the bits of their floats. What the correction leaves alone
+// must still be laid so, to the bit. They are that code's with this compiler and this machine's maths library;
+// FAPS_TAKE_PINS=1 prints them afresh instead of checking them, and is not for a change to how a shot is laid.
+struct PinnedShot {
+    const char* name;
+    std::uint32_t bits[9];
+};
+const PinnedShot pinnedShots[]{
+    {"same", {0x00000000, 0x3FAEFC79, 0xBFFEF0AE, 0x00000000, 0x00000000, 0x3F800000, 0x00000000, 0x3F800000, 0x00000000}},
+    {"taller", {0x40400000, 0x3FB87287, 0xC012AC37, 0x00000000, 0x00000000, 0x3F800000, 0x00000000, 0x3F800000, 0x00000000}},
+    {"wider", {0x00000000, 0x3FAEFC79, 0xBFA4A3A6, 0x00000000, 0x00000000, 0x3F800000, 0x00000000, 0x3F800000, 0x00000000}},
+    {"further", {0x00000000, 0x3FAEFC79, 0xC07F557E, 0x00000000, 0x00000000, 0x3F800000, 0x00000000, 0x3F800000, 0x00000000}},
+    {"full", {0x40400000, 0x3F5FD2E9, 0xC066935B, 0x00000000, 0x00000000, 0x3F800000, 0x00000000, 0x3F800000, 0x00000000}},
+    {"tight", {0x00000000, 0x3FAEFC79, 0xBF854679, 0x00000000, 0x00000000, 0x3F800000, 0x00000000, 0x3F800000, 0x00000000}},
+    {"askew", {0x40868DE5, 0x3F82EB40, 0xBF1AEDF3, 0xBF59F58B, 0x3E974E6D, 0x3EDDDE56, 0x3EB24BEF, 0x3F6FB0ED, 0x3D3B1BC4}},
+};
+const bool takePins = std::getenv("FAPS_TAKE_PINS") != nullptr;
+std::array<std::uint32_t, 9> shotBits(const MmdView& view) {
+    std::array<std::uint32_t, 9> bits{};
+    std::memcpy(bits.data(), view.eye.data(), 12);
+    std::memcpy(bits.data() + 3, view.forward.data(), 12);
+    std::memcpy(bits.data() + 6, view.up.data(), 12);
+    return bits;
+}
+void pinShot(const char* name, const MmdView& view) {
+    const auto bits = shotBits(view);
+    if (takePins) {
+        std::printf("    {\"%s\", {", name);
+        for (std::size_t i = 0; i < bits.size(); ++i) std::printf("%s0x%08X", i ? ", " : "", bits[i]);
+        std::printf("}},\n");
+        return;
+    }
+    for (const auto& pin : pinnedShots) {
+        if (std::strcmp(pin.name, name) != 0) continue;
+        const bool same = std::equal(bits.begin(), bits.end(), pin.bits);
+        if (!same) std::printf("the shot \"%s\" is not laid as pinned\n", name);
+        check(same, "a shot is laid over a character bit for bit as before the correction of MMD cameras");
+        return;
+    }
+    check(false, "a shot laid over a character has no pin");
+}
 
 }
 
@@ -513,6 +559,35 @@ int main(int argc, char** argv) {
         check(mmdShotOnBody(detail, own, 45.f, 1.f, tight) && std::abs(distance(tight.eye, own[4].body) - mmdNearestShot) < .02f &&
                   offLine(tight, own[4].body) < .01f,
               "a close-up tighter than the game's lens can go stays at the nearest the game draws");
+        // Each of them, to the bit, as before the correction of MMD cameras was written.
+        pinShot("same", same);
+        pinShot("taller", taller);
+        pinShot("wider", wider);
+        pinShot("further", further);
+        pinShot("full", full);
+        pinShot("tight", tight);
+        // And one that is neither level nor from in front, through another lens, on the longer trunk: pitched, turned
+        // and rolled, so no part of its direction or its up is a round number.
+        MmdCameraKey turned = closeUp;
+        turned.rotation = {.3f, 1.1f, .2f};
+        turned.fieldOfView = 22.f;
+        MmdView askew;
+        check(mmdShotOnBody(turned, tall, 45.f, 1.3f, askew), "a pitched, turned and rolled shot lays over a character");
+        pinShot("askew", askew);
+        // Where the game is kept from hiding characters the camera comes close to, the same detail may come as near as it
+        // is told: 0.3 m here, as a placed shot may. Told the usual metre it is the shot above to the bit, and so it is
+        // told anything that is no distance.
+        MmdView nearer;
+        check(mmdShotOnBody(detail, own, 45.f, 1.f, nearer, .3f) && std::abs(distance(nearer.eye, own[4].body) - .3f) < .02f &&
+                  offLine(nearer, own[4].body) < .01f,
+              "told it may, a close-up comes as near as 0.3 m and stays on the face");
+        std::printf("a 6 degree close-up through the game's 45: %.3f m from the head as made, %.3f m where close characters are kept drawn\n",
+                    distance(tight.eye, own[4].body), distance(nearer.eye, own[4].body));
+        for (const float told : {mmdNearestShot, 0.f, -1.f, 1000.f, std::numeric_limits<float>::quiet_NaN()}) {
+            MmdView usual;
+            check(mmdShotOnBody(detail, own, 45.f, 1.f, usual, told) && shotBits(usual) == shotBits(tight),
+                  "told the usual nearest, or nonsense, a close-up keeps the usual metre to the bit");
+        }
     }
 
     // ---- The importer -------------------------------------------------------------------------
@@ -604,6 +679,198 @@ int main(int argc, char** argv) {
                   "an MMD motion's axes are MMD's: left is +x, the toes point to -z");
         }
         check(!placed.motions.empty(), "a motion moved off MMD's centre imports");
+    }
+
+    // ---- Correcting a camera -----------------------------------------------------------------------
+    // The pure parts of the player's correction of MMD cameras (game/stage.h, CameraCorrection): the floor a dance
+    // really has, the chest landmark matched, and the height a camera's own close-ups ask for.
+    {
+        // The suites' dance, feet flat on MMD's ground: a slide to the dancer's left over four seconds.
+        Vmd flat;
+        for (const wchar_t* bone : {L"センター", L"左足ＩＫ", L"右足ＩＫ"}) {
+            flat.bones.push_back({bone, 0, zero, identity});
+            flat.bones.push_back({bone, 120, {4, 0, 0}, identity});
+        }
+        flat.bones.push_back({L"上半身", 0, zero, identity});
+        // The same with the feet tipped toes down through MMD's ground for a second of it: the importer takes the floor
+        // from where the body rests, so this dance's floor is its toes' lowest, well under MMD's ground.
+        Vmd tipped = flat;
+        for (const wchar_t* bone : {L"左足ＩＫ", L"右足ＩＫ"}) {
+            tipped.bones.push_back({bone, 10, {.33f, 0, 0}, axisTurn(1, 0, 0, -40)});
+            tipped.bones.push_back({bone, 40, {1.33f, 0, 0}, axisTurn(1, 0, 0, -40)});
+            tipped.bones.push_back({bone, 50, {1.67f, 0, 0}, identity});
+        }
+        // The same with the mother bone, and the whole model with it, two units down: a dance made on a lowered stage.
+        Vmd lowered = flat;
+        lowered.bones.push_back({L"全ての親", 0, {0, -2, 0}, identity});
+        lowered.bones.push_back({L"全ての親", 120, {0, -2, 0}, identity});
+        // And with the feet never still: both going up and down by half a metre all the way through.
+        Vmd restless = flat;
+        for (const wchar_t* bone : {L"左足ＩＫ", L"右足ＩＫ"})
+            for (std::uint32_t frame = 5; frame < 120; frame += 5)
+                restless.bones.push_back({bone, frame, {4.f * frame / 120.f, frame % 10 ? 6.f : 0.f, 0}, identity});
+        // MMD's ground against a motion's floor as it really is: the head's height in MMD less its height in the motion.
+        const auto really = [&](const Vmd& vmd, const Motion& m) {
+            const auto source = read(vmd);
+            MmdPose posed;
+            poseMmd(source, mmdRest(source), 0.f, posed);
+            return posed.place[at(MmdJoint::head)][1] * .08f - m.places[sHead][1];
+        };
+        const auto imported = [&](const Vmd& vmd, const wchar_t* name) {
+            write(folder / name, vmd.bytes());
+            const auto file = importMotion(folder / name);
+            check(file.motions.size() == 1, "a dance for the camera's correction imports");
+            return file.motions.empty() ? std::shared_ptr<const Motion>() : file.motions[0];
+        };
+        const auto flatMotion = imported(flat, L"flat.vmd"), tippedMotion = imported(tipped, L"tipped.vmd"),
+                   loweredMotion = imported(lowered, L"lowered.vmd"), restlessMotion = imported(restless, L"restless.vmd");
+        if (flatMotion && tippedMotion && loweredMotion && restlessMotion) {
+            const float constant = mmdGroundOffset(*flatMotion);
+            std::printf("MMD's ground against each dance's floor, mm - as it is / the one constant / as found from the planted ankles:\n"
+                        "  feet flat %+.1f / %+.1f / %+.1f; toes tipped %+.1f / %+.1f / %+.1f; mother bone 2 units down %+.1f / %+.1f / %+.1f; "
+                        "feet never still %+.1f / %+.1f / %+.1f\n",
+                        really(flat, *flatMotion) * 1000.f, constant * 1000.f, mmdGroundOf(*flatMotion) * 1000.f, really(tipped, *tippedMotion) * 1000.f,
+                        mmdGroundOffset(*tippedMotion) * 1000.f, mmdGroundOf(*tippedMotion) * 1000.f, really(lowered, *loweredMotion) * 1000.f,
+                        mmdGroundOffset(*loweredMotion) * 1000.f, mmdGroundOf(*loweredMotion) * 1000.f, really(restless, *restlessMotion) * 1000.f,
+                        mmdGroundOffset(*restlessMotion) * 1000.f, mmdGroundOf(*restlessMotion) * 1000.f);
+            check(std::abs(mmdGroundOf(*flatMotion) - constant) < .001f && std::abs(really(flat, *flatMotion) - constant) < .002f,
+                  "a dance on MMD's ground: the floor found is the one every dance was taken to have");
+            // The fault: the constant is the same for the tipped dance, whose floor the importer put elsewhere.
+            const float tippedBy = really(tipped, *tippedMotion) - mmdGroundOffset(*tippedMotion);
+            check(mmdGroundOffset(*tippedMotion) == constant && tippedBy < -.05f, "the importer moves a dance's floor to its toes' lowest, and the constant does not follow");
+            check(std::abs(mmdGroundOf(*tippedMotion) - really(tipped, *tippedMotion)) < .01f, "the planted ankles say where that dance's floor really is, within a centimetre");
+            // What the estimate cannot see, said plainly: the whole model moved, feet and all, reads as a dance on MMD's
+            // ground. That is what the player's own offset is for.
+            check(really(lowered, *loweredMotion) - constant < -.1f && std::abs(mmdGroundOf(*loweredMotion) - constant) < .001f,
+                  "a dance whose whole model was lowered reads as one on MMD's ground: the planted ankles cannot tell");
+            check(mmdGroundOf(*restlessMotion) == mmdGroundOffset(*restlessMotion), "feet that are never still say nothing: the constant stands");
+            // A dance of three quarters of an hour - the tipped one over and over - is read at frames spread through it,
+            // and says the same as the short one; and one whose feet are still for its first tenth alone says nothing.
+            {
+                Motion longer = *tippedMotion;
+                const auto once = tippedMotion->frames;
+                longer.places.clear();
+                for (int lap = 0; lap < 700; ++lap) longer.places.insert(longer.places.end(), tippedMotion->places.begin(), tippedMotion->places.end());
+                longer.frames = once * 700;
+                std::printf("a dance of %u frames, the tipped one over and over: found %+.1f mm, the short one %+.1f mm\n", longer.frames, mmdGroundOf(longer) * 1000.f,
+                            mmdGroundOf(*tippedMotion) * 1000.f);
+                check(longer.frames > 80000 && std::abs(mmdGroundOf(longer) - mmdGroundOf(*tippedMotion)) < .001f, "a very long dance's floor is found from frames spread through it");
+                // From a tenth of the way in both feet go slowly up a metre, over and over.
+                for (unsigned frame = longer.frames / 10; frame < longer.frames; ++frame)
+                    for (const int slot : {sLFoot, sRFoot}) longer.places[std::size_t(frame) * sFingers + slot][1] += static_cast<float>(frame % 4000) * .00025f;
+                check(mmdGroundOf(longer) == constant, "and with its feet still for a tenth of it alone, the constant stands");
+            }
+            // Out of bounds is no floor: planted ankles that would put MMD's ground more than half a metre under the floor.
+            Motion carried = *flatMotion;
+            for (auto& place : carried.places) place[1] += .7f;
+            check(mmdGroundOf(carried) == mmdGroundOffset(carried) && mmdGroundOffset(carried) == constant, "a floor out of bounds is refused: the constant stands");
+            Motion other = *tippedMotion;
+            other.leg *= 1.1f;
+            check(mmdGroundOf(other) == 0.f, "a motion from anything but an MMD file has no MMD ground to find");
+            Motion empty = *flatMotion;
+            empty.places.clear();
+            check(mmdGroundOf(empty) == constant, "a motion with no places kept is not read past its end");
+
+            // The landmarks. A character with the game's own woman's heights (hips 0.972 m, upper chest 1.316, neck
+            // 1.555, head 1.668; legs 0.893), standing where the dancer stands at the dance's start.
+            MotionSample sample;
+            sampleMotion(*flatMotion, 0.f, sample);
+            auto body = sample.place;
+            const auto stand = [&](int slot, float height) { body[slot] = {sample.place[sPelvis][0], height, sample.place[sPelvis][2]}; };
+            stand(sPelvis, .972f);
+            stand(sSpine2, 1.316f);
+            stand(sNeck, 1.555f);
+            stand(sHead, 1.668f);
+            const auto asImported = mmdBodyMarks(*flatMotion, sample.place, body, .893f, constant, false);
+            const auto matched = mmdBodyMarks(*flatMotion, sample.place, body, .893f, constant, true);
+            check(asImported.size() == 4 && matched.size() == 4, "a camera is laid over a body by four landmarks: ground, hips, chest and head");
+            if (asImported.size() == 4 && matched.size() == 4) {
+                const float sourceHead = asImported[3].source[1] * .08f, sourceChest = asImported[2].source[1] * .08f, sourceHips = asImported[1].source[1] * .08f;
+                std::printf("the chest landmark: on the MMD body %.1f cm under the head joint; on the character %.1f cm under it as imported, %.1f cm "
+                            "matched\n", (sourceHead - sourceChest) * 100.f, (1.668f - asImported[2].body[1]) * 100.f, (1.668f - matched[2].body[1]) * 100.f);
+                check(std::abs(sourceHead - sourceChest - .126f) < .01f && std::abs(asImported[2].body[1] - 1.316f) < 1e-4f,
+                      "as imported, the chest is the armpits on an MMD body and the middle of the chest on the game's");
+                // Matched, it is as far up the character's spine as it is up the source's.
+                const float share = (sourceChest - sourceHips) / (sourceHead - sourceHips);
+                check(std::abs((matched[2].body[1] - .972f) / (1.668f - .972f) - share) < .01f, "matched, the chest is the same share of the way from hips to head on both");
+                for (std::size_t i = 0; i < 4; ++i)
+                    check(asImported[i].source == matched[i].source && asImported[i].scale == matched[i].scale && (i == 2 || asImported[i].body == matched[i].body),
+                          "matching the chest moves that one landmark's place on the character and nothing else");
+                // A skeleton with no neck joint has it at the hips: the share is then taken along hips, chest and head.
+                auto neckless = body;
+                neckless[sNeck] = neckless[sPelvis];
+                const auto withoutNeck = mmdBodyMarks(*flatMotion, sample.place, neckless, .893f, constant, true);
+                check(withoutNeck.size() == 4 && std::abs((withoutNeck[2].body[1] - .972f) / (1.668f - .972f) - share) < .01f,
+                      "on a body without a neck joint the chest is matched all the same");
+                // A level shot from in front whose line passes 7 cm under the MMD head joint, between chest and head.
+                // In proportion (hips to head 49.3 cm on the MMD body, 69.6 on this one) it belongs 9.9 cm under the
+                // character's. As imported it lands some 19 cm under; matched, where it belongs.
+                const auto passes = [&](const std::vector<MmdMark>& marks, const V3& target) {
+                    MmdCameraKey key;
+                    key.target = target;
+                    key.distance = -25.f;
+                    key.fieldOfView = 30.f;
+                    MmdView laid;
+                    check(mmdShotOnBody(key, marks, 30.f, 1.f, laid), "a shot between chest and head lays over a character");
+                    // The height of the view where it passes the character's head.
+                    const float depth = (marks[3].body[0] - laid.eye[0]) * laid.forward[0] + (marks[3].body[1] - laid.eye[1]) * laid.forward[1] +
+                                        (marks[3].body[2] - laid.eye[2]) * laid.forward[2];
+                    return laid.eye[1] + laid.forward[1] * depth;
+                };
+                const V3 under{asImported[3].source[0], asImported[3].source[1] - .07f / .08f, asImported[3].source[2]};
+                const float proportional = 1.668f - .07f * (1.668f - .972f) / (sourceHead - sourceHips);
+                const float was = passes(asImported, under), is = passes(matched, under);
+                std::printf("a line 7 cm under the MMD head joint: %.1f cm under the character's as imported, %.1f cm matched; %.1f cm in proportion\n",
+                            (1.668f - was) * 100.f, (1.668f - is) * 100.f, (1.668f - proportional) * 100.f);
+                check(1.668f - was > .17f && 1.668f - was < .22f, "as imported, a line 7 cm under the MMD head lands nearly 20 cm under the character's");
+                check(std::abs(is - proportional) < .015f, "matched, it lands where it belongs between their chest and head");
+                // And a point level with the head of another dancer, 1.6 m to the side: the head and the chest both answer
+                // for it. As imported that pulled it down; matched, it stays level with the character's head.
+                const V3 beside{asImported[3].source[0] + 20.f, asImported[3].source[1], asImported[3].source[2]};
+                const float besideWas = passes(asImported, beside), besideIs = passes(matched, beside);
+                std::printf("a line level with the head, 1.6 m to the side: %.1f cm under the character's head as imported, %.1f cm matched\n",
+                            (1.668f - besideWas) * 100.f, (1.668f - besideIs) * 100.f);
+                check(1.668f - besideWas > .06f && std::abs(1.668f - besideIs) < .02f, "beside the body, a line level with the head stays level with it once the chest is matched");
+                // A shot on the head itself or on the hips was right before and is left where it was.
+                const float headWas = passes(asImported, asImported[3].source), headIs = passes(matched, asImported[3].source);
+                check(std::abs(headWas - 1.668f) < .005f && std::abs(headIs - 1.668f) < .005f, "a close-up on the head joint stays on it either way");
+
+                // How much a shot is of them: most in the middle of the picture, next to nothing outside it, none behind.
+                const auto of = [&](float aside, float distance, float turn = 0.f) {
+                    MmdCameraKey key;
+                    key.target = {asImported[3].source[0] + aside, asImported[3].source[1], asImported[3].source[2]};
+                    key.distance = distance;
+                    key.rotation = {0.f, turn, 0.f};
+                    key.fieldOfView = 30.f;
+                    return mmdShotShare(key, matched);
+                };
+                check(of(0.f, -25.f) > 20.f * of(5.f, -25.f) && of(5.f, -25.f) > 5.f * of(20.f, -25.f) && of(20.f, -25.f) > 0.f,
+                      "a shot is of whoever is in the middle of it");
+                check(of(0.f, 25.f) == 0.f, "and not at all of anyone behind the camera");
+                float jump = 0.f;
+                for (float aside = 0.f; aside < 12.f; aside += .01f) jump = (std::max)(jump, std::abs(of(aside + .01f, -25.f) / of(aside, -25.f) - 1.f));
+                check(jump < .05f, "it changes smoothly as the camera pans");
+            }
+
+            // The lens a shot is filmed through when the game's can be set: its own.
+            MmdCameraKey lens;
+            const auto half = [](float degrees) { return std::tan(degrees * 3.14159265f / 360.f); };
+            for (const float degrees : {5.f, 14.f, 30.f, 45.f, 100.f}) {
+                lens.fieldOfView = degrees;
+                check(std::abs(mmdOwnLens(lens, 5.f) - degrees) < 1e-3f, "a shot is filmed through its own field of view");
+            }
+            // Farther off than the game draws the world: from 40 m, with the same picture of what it looks at.
+            lens.fieldOfView = 5.f;
+            check(std::abs(half(mmdOwnLens(lens, 120.f)) * 40.f - half(5.f) * 120.f) < 1e-3f, "a camera very far off comes nearer behind a wider lens, with the same picture");
+            // Without perspective: a long lens from farther off, as far as it may go.
+            lens.fieldOfView = 30.f;
+            lens.perspective = false;
+            check(std::abs(half(mmdOwnLens(lens, 5.f)) * 4.f - half(30.f)) < 1e-4f, "a camera without perspective films through a lens four times as long");
+            check(std::abs(half(mmdOwnLens(lens, 20.f)) * 2.f - half(30.f)) < 1e-4f, "or as long as 40 m allow");
+            lens.perspective = true;
+            lens.fieldOfView = std::numeric_limits<float>::quiet_NaN();
+            check(std::isfinite(mmdOwnLens(lens, 5.f)) && mmdOwnLens(lens, std::numeric_limits<float>::quiet_NaN()) >= mmdLensLeast, "what is no number gives a lens all the same");
+        }
     }
 
     // ---- Cameras in packs -------------------------------------------------------------------------

@@ -12,6 +12,9 @@
 #include "sound.h"
 #include "triggers.h"
 #include "../core/archive.h"
+#include "../core/cast.h"
+#include "../core/children.h"
+#include "../core/lang.h"
 #include "../core/mmd.h"
 #include "../core/motion.h"
 #include "../core/sim.h"
@@ -31,6 +34,7 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <set>
 #include <thread>
 
 namespace faps::stage {
@@ -72,23 +76,65 @@ Vec3 storeVec(FXMVECTOR q) {
     return {v.x, v.y, v.z};
 }
 
+// An action of a pack's, or one asked for from outside a scene, on its way to the game's thread.
+struct Due {
+    std::string action, value, extra;
+    std::uintptr_t actor = 0;
+    bool restore = false;
+    std::uint64_t since = 0;  // when it was asked for (runNow)
+};
+
+struct Spot { float x, z, yaw; };  // scene space
+
 struct Performer {
     Cast cast;
+    // Whether they may be cast at all (castable), found out before anything is done with them: 1 the player or a grown
+    // person, 0 never (`child` then), -1 not known yet - till it is they are neither held, moved, undressed nor posed.
+    int grown = -1;
+    std::vector<Due> owed;  // what the pack has had done to them meanwhile: done once they are seen to be (seenGrown)
+    // Their animation begins away from where they stand (standingSpot): drawn where it has them from the first frame, only
+    // the pose blending in, till it first has them whole.
+    bool cutIn = false;
     // Whose own face clips the character has (Damiane's and Kliff's), or empty for their family's; and for which actor.
     std::string ownFaces;
     std::uintptr_t ownFacesOf = 0;
     std::shared_ptr<const Binding> binding;
     std::unique_ptr<Fit> fit;
     int measureIn = 0;
+    // Which measuring of a body theirs is, counted over everyone's (0: not measured): what was worked out for a cast
+    // (an MMD camera's automatic correction) looks at their build again once this is another.
+    unsigned measuredAs = 0;
     std::string refused;  // why the build was last refused, as logged
-    bool child = false;   // too small to be an adult: never posed, held or moved, whoever chose them
-    // Where they were moved to at the start, to see that the game kept them there.
+    bool child = false;   // no one to cast (castable): never posed, held, moved or undressed, whoever chose them
+    // Where their part has them stand (standingSpot), and where that is in the world: they were moved there at the start,
+    // and it is watched that the game keeps them there.
+    std::optional<Spot> stand;
+    // What that was worked out from. It is their whole part looked through, and somebody the game has yet to bring is asked
+    // about in every frame: a cast of six waited for was that five times over in each.
+    struct StandsBy {
+        const Pack* pack = nullptr;
+        std::uintptr_t actor = 0;
+        bool first = false;
+        float x = 0.f, z = 0.f, yaw = 0.f, leg = 0.f, scale = 0.f;
+        bool operator==(const StandsBy& o) const {
+            return pack == o.pack && actor == o.actor && first == o.first && x == o.x && z == o.z && yaw == o.yaw && leg == o.leg && scale == o.scale;
+        }
+    } standsBy;
     Vec3 markSpot{};
     float markYaw = 0.f;
     unsigned long long markAt = 0;     // last moved there; 0 once they are there, or given up on
     unsigned long long markSince = 0;  // first moved there
     bool markReached = false;          // drawn there: the scene need not wait, though they are watched a moment longer
+    float markOff = -1.f;              // how far from it the game draws them, as last read; -1 when it cannot be read
     int markTries = 0;
+    bool markDrawn = false;            // the game has drawn them, somewhere, since they were moved
+    // One who walks on though held (keepHeld): when they were last looked at and where they were then, how many looks in a
+    // row they had gone on, and how often they were held again and brought back.
+    struct Stray {
+        unsigned long long at = 0;
+        Vec3 from{};
+        int steps = 0, holds = 0, moves = 0;
+    } stray;
     unsigned long long setAsideSince = 0;  // first found near the scene but not drawn by the game: moved once, a moment later
     RoleSample sample;
     bool sampled = false;
@@ -100,8 +146,18 @@ struct Performer {
     bool everShown = false;  // `shown` holds a pose from this scene, even while nothing plays on them now
     unsigned long long driftAt = 0;  // dev: when their drift from the mark was last logged, and where they were drawn then
     Vec3 driftFrom{};
+    SeamCarry carry;         // over the seams of the player's own Loop
+    float mild = 0.f;        // how far in their mild face is, 0 to 1: the player's, for one the scene gives none (faceOf)
     double blendFrom = -1.;
     float blendSeconds = .3f, blendEase = 1.f;  // the blend under way: how long, and its curve
+    // Exact alignment turned on or off in play (turnedOver): since when, how far the pose they were last seen in lay
+    // from the plain animation of that moment, each joint and the hips, the plain animation of this one, and which way
+    // round each joint goes over.
+    struct Turned {
+        double since = -1.;
+        Fit::Output off, plain;
+        std::vector<XMFLOAT4> ways;
+    } turned;
     std::uint64_t lostAt = 0, waitingSince = 0;
     float nearX = 0.f, nearZ = 0.f;  // How far this character has come to meet a shorter reach, scene metres.
     float lockX = 0.f, lockZ = 0.f;  // How far locks have brought them, scene metres.
@@ -155,6 +211,28 @@ struct Performer {
     Vec3 stepBefore{};  // the step before that, to see whether the game took it
     unsigned stepFrameBefore = 0;
     float outsideShare = 0.f;  // how far a hold from outside the scene has them this frame
+    // A first-person view through their eyes (povHead): where the eye point sits from the head joint, in the head's own
+    // axes at rest (a model's), metres at the size the rig is made - measured once for the skeleton they have.
+    const Binding* eyeOf = nullptr;
+    Vec3 eyeFromHead{};
+    bool eyeballs = false;  // from the rig's two eyeball joints; false: the Fit's head ball stands in
+    float drawnSize = 1.f;  // the size the game last drew them at, kept for a frame their place can't be read in
+    // Their head as drawn, as such a view has seen it recorded (povHead), by the scene's clock in seconds: whose it
+    // was, and the frame of the recording last seen; when a view last asked, when a new recording was last seen, and
+    // since when new ones have come without a gap; whether the drawn head was served last time, and whether it has
+    // gone stale since it was.
+    std::uintptr_t povOf = 0;
+    unsigned povFrame = 0;
+    double povAsked = -1e9, povRecorded = -1e9, povSteady = -1e9;
+    bool povServed = false, povLapsed = false;
+    // How often their head has been put elsewhere at once (a scrub, a stage going round as its pack has it or moved on
+    // from, the pack starting again): a view riding it takes each as a cut. Not a seam the player's Loop carries them
+    // over, which their head goes over as it moves anyway.
+    unsigned viewCuts = 0;
+    // How many of those their pose last made was made after (a scrub is asked between two frames, and posed in the
+    // next), and the game's frame the first pose after the last of them was made in: a head drawn in that frame or
+    // later, or the scene's own pose from then on, is of the moment the clock was put to.
+    unsigned viewPosed = 0, viewPosedFrame = 0;
 };
 
 struct Scene {
@@ -171,11 +249,29 @@ struct Scene {
     double last = 0.;
     bool scrubbed = false;
     std::map<std::size_t, bool> sounding;
+    // Each sound's voice, by its place in the pack: 1000 + that place as the scene opens. An edit that takes out or puts
+    // back a block before a sound moves it in the list; it keeps its voice (carryVoices), so a song playing on is not cut.
+    std::vector<std::uint64_t> voices;
+    std::uint64_t nextVoice = 1000;  // the next voice for a sound an edit adds
+    // Where each sound playing through its laps was in its file when the scene paused: it carries on from there.
+    std::map<std::size_t, double> resumeAt;
+    // The sounds played through to their end since the clock was last put anywhere by hand (a seek, a start partway):
+    // a lap-patterned one is not started again, midway, on the stages after its own (dueOnLap).
+    std::set<std::size_t> playedOut;
+    // Heard while the playhead is dragged (scrub): a moment of what sounds where it was last put. By the clock's seconds,
+    // the soonest the next may start, and when this one stops.
+    bool grainDue = false;
+    double grainNext = 0., grainEnds = 0.;
     std::string message;
     float sharedScale = 1.f;
     // The pack's MMD cameras by file.
     std::map<std::string, MmdCameraTrack> cameras;
+    // MMD's ground against each motion's own floor (core/mmd.h, mmdGroundOf), found once for a motion and kept.
+    std::map<const Motion*, float> cameraGrounds;
     unsigned serial = 0, triggers = 0;
+    // How often the clock has been put elsewhere at once (a scrub, a stage going round or moved on from, the pack
+    // starting again): an MMD camera cuts there.
+    unsigned cuts = 0;
     std::vector<float> lockGaps;
     // Diagnostics: for each held pair this tick, the joints and where the scene meant them to be in the world.
     struct HoldProbe {
@@ -225,12 +321,24 @@ struct Scene {
     };
     std::vector<SimGrip> simGrips;
     double simAt = -1.;
+    // Exact alignment (stage.h, setExactAlignment), as this frame has it, and whether it was turned on or off in it.
+    bool exact = false, exactTurned = false;
+    // The player's own Loop (setLooping): the clock went round a lap in this frame, and how much of the frame was play.
+    bool seam = false;
+    float played = 0.f;
+    // The full-gear toggle (hideGear): for everyone cast, and those for whom it was turned the other way since.
+    bool gearHidden = false;
+    std::map<std::uintptr_t, bool> gearOf;
+    // How much of the scene's own expressions shows, by the player's choice of faces: 1 all of it; below 0 before the
+    // first frame.
+    float faceSoft = -1.f;
     // Holds and faces added while the scene plays (the SDK), after the pack's own, each with its id.
     std::vector<Lock> liveLocks;
     std::vector<std::uint32_t> liveLockIds;
     // The clock added holds and faces keep: real seconds while the scene's clock runs (neither paused nor waiting to
     // start), so a stage going round or a change of speed neither cuts nor stretches them.
     double liveClock = 0.;
+    double leftAt = -1e9;  // when a character last left (the scene's clock, real seconds): said for a few seconds
     PlayFlags flags;
     // Holds whose holder is a character outside the scene (holdFromOutside), each with its id, on the live clock.
     struct Outside {
@@ -247,6 +355,7 @@ struct Scene {
     std::vector<Outside> outside;
     // Their bodies: measured once, then stood each frame in the game's own pose.
     struct OutsideBody {
+        std::string who;  // the game's id for them, as Performer::cast has it
         std::shared_ptr<const Binding> binding;
         std::unique_ptr<Fit> fit;
     };
@@ -276,6 +385,7 @@ struct Scene {
 };
 
 unsigned serials = 0;  // guarded by the lock
+unsigned measures = 0;  // bodies measured so far, for Performer::measuredAs; guarded by the lock
 std::mutex lock;  // guards the scene and the wishes; held briefly by both threads
 std::unique_ptr<Scene> scene;
 // The screen effects of the frame now, for the render thread: their own lock, so drawing never waits on a scene.
@@ -305,10 +415,13 @@ constexpr float sameOriginWithin = .5f;   // m
 constexpr float leftThereWithin = .3f;    // m
 constexpr float sameOriginTurn = .2618f;  // radians: 15 degrees
 
+// Somebody is in the role, and not one who is left out of the scene.
+bool filled(const Performer& p) { return p.cast.actor != 0 && !p.child; }
+
 // A scene put away: where it left its first character, for the next play's layout.
 void noteWhereLeft(const Scene& s) {
     if (!s.anchored) return;
-    const auto first = std::find_if(s.people.begin(), s.people.end(), [](const Performer& p) { return p.cast.actor != 0; });
+    const auto first = std::find_if(s.people.begin(), s.people.end(), filled);
     Placement place;
     if (first == s.people.end() || first->cast.actor != laidAt.actor || !readPlacement(first->cast.actor, place)) return;
     laidAt.ended = true;
@@ -324,10 +437,14 @@ void retire(std::unique_ptr<Scene>& old) {
     leaving.push_back(std::move(old));
 }
 // Actions run on the game's thread with nothing held, since other mods may call back.
-struct Due { const std::string action, value, extra; std::uintptr_t actor; bool restore; };
 std::vector<Due> due;
 std::vector<Due> soon;  // runNow, from any thread
 std::atomic<bool> partnerContacts{true};
+std::atomic<bool> exactOn{false};
+std::atomic<bool> loopOn{false};
+std::atomic<float> paceOn{1.f};
+std::atomic<int> movesOnLaps{0};
+std::atomic<float> movesOnSeconds{0.f};
 std::atomic<float> audioOffset{0.f};
 
 // ---- Who may be cast (the SDK's castable) ---------------------------------------------------------------------------
@@ -337,9 +454,17 @@ std::atomic<float> audioOffset{0.f};
 struct CastCheck {
     std::string id;
     int answer = -1;
-    std::uint64_t askedAt = 0;
+    std::uint64_t askedAt = 0, answeredAt = 0;
     bool watching = false;
+    std::uint64_t watchedAt = 0;
+    bool measured = false;     // `answer` is by their body as the game drew it
+    bool childs = false;       // and that is a child's: a no for good
+    int looks = 0;             // how many moments they were measured at so far, of those one look is not enough for
+    std::uint64_t lookedAt = 0;
+    float leg = 0.f;
 };
+constexpr int looksNeeded = 5;
+constexpr std::uint64_t betweenLooks = 2000;  // ms
 std::mutex castLock;
 std::map<std::uintptr_t, CastCheck> castChecks;
 // Whether a character is watched for castable now (so a scene ending leaves them watched).
@@ -347,6 +472,10 @@ bool castChecking(std::uintptr_t actor) {
     std::lock_guard held(castLock);
     const auto found = castChecks.find(actor);
     return found != castChecks.end() && found->second.watching;
+}
+// Done with somebody of a scene; whoever is still being looked at to be cast is watched on (forgetCastChecks).
+void stopWatching(std::uintptr_t actor) {
+    if (!castChecking(actor)) watchActor(actor, false);
 }
 
 // ---- Frames for other mods (the SDK's frame listeners) --------------------------------------------------------------
@@ -356,11 +485,7 @@ std::vector<std::pair<FrameListener, void*>> frameListeners;
 std::atomic<DWORD> gameThread{0};
 std::atomic<unsigned> listenFrame{0};  // a count of the game's frames, for one step per character per frame
 
-std::uint64_t voiceId(std::size_t sound) { return 1000 + sound; }
-
 // ---- Placing -----------------------------------------------------------------------------
-
-struct Spot { float x, z, yaw; };  // scene space
 
 XMVECTOR sceneToWorld(const Scene& s, FXMVECTOR place) {
     return XMVector3Rotate(place, XMQuaternionRotationAxis(XMVectorSet(0, 1, 0, 0), s.anchorYaw)) + load(s.anchor);
@@ -368,6 +493,16 @@ XMVECTOR sceneToWorld(const Scene& s, FXMVECTOR place) {
 
 // Where the pack puts a character, and where they stand once they have come close enough to be reached.
 Spot authoredSpot(const Performer& p) { return {p.sample.x, p.sample.z, p.sample.yaw}; }
+// Exact alignment turned on or off: the pose is blended over so long, and someone a hold or a reach had drawn away from
+// their place is this near it again (a third of the way off, in e-fold time), seconds.
+constexpr float exactBlend = .5f, exactReturn = .12f;
+
+// The clock put elsewhere at once: a cut for the camera, and for a view riding anyone's head.
+void clockPut(Scene& s) {
+    ++s.cuts;
+    for (auto& p : s.people) ++p.viewCuts;
+}
+
 Spot spotOf(const Performer& p) {
     // Walking along: where the game has them this frame, whatever the pack would put them.
     if (p.walk) return {p.walkX + p.nearX + p.lockX, p.walkZ + p.nearZ + p.lockZ, p.walkYaw};
@@ -390,7 +525,7 @@ XMVECTOR sceneToModel(const Performer& p, FXMVECTOR place) {
 constexpr float sceneLeft = 40.f;  // m
 void followFirst(Scene& s) {
     if (!s.anchored) return;
-    const auto first = std::find_if(s.people.begin(), s.people.end(), [](const Performer& p) { return p.cast.actor != 0; });
+    const auto first = std::find_if(s.people.begin(), s.people.end(), filled);
     Placement here;
     if (first == s.people.end() || !readPlacement(first->cast.actor, here)) return;
     const auto spot = spotOf(*first);
@@ -402,6 +537,7 @@ void followFirst(Scene& s) {
     s.anchored = false;
     for (auto& p : s.people) {
         p.moved = false;
+        p.stand.reset();
         p.markAt = 0;
         p.markReached = false;
     }
@@ -410,7 +546,7 @@ void followFirst(Scene& s) {
 // The scene is laid out so its first character plays where they stand, facing the way they face.
 void anchor(Scene& s) {
     if (s.anchored) return;
-    const auto first = std::find_if(s.people.begin(), s.people.end(), [](const Performer& p) { return p.cast.actor != 0; });
+    const auto first = std::find_if(s.people.begin(), s.people.end(), filled);
     Placement place;
     // Where the pack puts them depends on their build, so it waits until that is known.
     if (first == s.people.end() || !first->fit || !first->fit->measured()) return;
@@ -556,6 +692,20 @@ void fixObject(const Scene& s, const Performer& p, int role, const std::string& 
     fixed.pinned = objects::pinAt(fixed.sync, where, t);
 }
 
+// How far a carried object is in its place now. Over the seam of a lap the player's Loop carries over, one put there on
+// both sides of it stays there. (Those added while the scene plays go by the live clock and know no seam.)
+Attachment carriedAttachment(const Scene& s, const Attachment& a, const Lap& lap) {
+    return carriedBlock(s.pack->attachments, a, lap, &Attachment::blendIn, &Attachment::blendOut, [&](const Attachment& other) {
+        return other.role == a.role && other.object == a.object && other.other == a.other && other.to == a.to;
+    });
+}
+float carriedWeight(const Scene& s, const Attachment& a, float now) {
+    const auto& own = s.pack->attachments;
+    const bool ours = std::any_of(own.begin(), own.end(), [&](const Attachment& x) { return &x == &a; });
+    const auto lap = s.timeline.lap();
+    return ours && lap.carries() ? carriedAttachment(s, a, lap).weightAt(now) : a.weightAt(now);
+}
+
 // What role `role` carries, put where each object goes this moment: the bone it hangs on turned and placed against its
 // parent so it sits on the other character's part. One object's blocks are taken in the order they start, each moving
 // it on from where the ones before put it, so blocks in a row carry it from place to place. Joints added to `out`, the
@@ -575,7 +725,7 @@ void attachObjects(const Scene& s, const Performer& p, int role, double now, Fit
         if (bone < 0) continue;
         // A fixed object is found first, where the game hangs it; its bone is not moved until then.
         const bool found = a->physics || findFixed(s, p, role, a->object, bone);
-        const float w = a->weightAt(static_cast<float>(now));
+        const float w = carriedWeight(s, *a, static_cast<float>(now));
         if (w <= 0.f || a->other < 0 || a->other >= static_cast<int>(s.people.size())) continue;
         if (!found && s.fixedObjects[std::to_string(role) + ":" + a->object].looked <= 45) continue;
         const int parent = rig.bones[static_cast<std::size_t>(bone)].parent;
@@ -635,7 +785,7 @@ void attachObjects(const Scene& s, const Performer& p, int role, double now, Fit
 bool pinnedByObjects(const Scene& s, int role) {
     const float now = static_cast<float>(s.timeline.time());
     const auto pins = [&](const Attachment& a) {
-        return !a.physics && a.other != a.role && (a.role == role || a.other == role) && a.weightAt(now) > 0.f;
+        return !a.physics && a.other != a.role && (a.role == role || a.other == role) && carriedWeight(s, a, now) > 0.f;
     };
     return std::any_of(s.pack->attachments.begin(), s.pack->attachments.end(), pins) ||
            std::any_of(s.liveAttachments.begin(), s.liveAttachments.end(), pins);
@@ -671,6 +821,16 @@ ScreenLook lookOf(const Scene& s) {
 
 const Motion* motionOf(Scene& s, const std::string& name) { return s.motions.get(name); }
 
+// Someone goes on from the pose they were last shown in, over so many seconds, along one of the easings (core/pack.h).
+void blendFromShown(Performer& p, double now, float seconds, float ease) {
+    if (!p.hasShown) return;
+    p.from = p.shown;
+    p.blendFrom = now;
+    p.blendFirst = {};
+    p.blendSeconds = seconds;
+    p.blendEase = ease;
+}
+
 void sampleEveryone(Scene& s) {
     const double now = s.timeline.time();
     const auto lap = s.timeline.lap();
@@ -690,27 +850,72 @@ void sampleEveryone(Scene& s) {
         }
     }
     s.sharedScale = scale = counted && simSettings().sharedScale ? scale / counted : 1.f;
-    for (std::size_t i = 0; i < s.people.size(); ++i)
-        s.people[i].sampled = sampleRole(*s.pack, static_cast<int>(i), layers[i], scale, motion, s.people[i].sample);
+    for (std::size_t i = 0; i < s.people.size(); ++i) {
+        auto& p = s.people[i];
+        p.sampled = sampleRole(*s.pack, static_cast<int>(i), layers[i], scale, motion, p.sample);
+        // With the player's own Loop, a lap goes on from the last. Before anything else sees the sample: the fit, the
+        // partners' hands, the holds and the simulated bodies all follow it as one animation that never broke off.
+        if (!p.sampled || !(lap.loops || p.carry.carrying())) p.carry.clear();
+        else if (p.carry.over(p.sample, s.played, s.seam, lap.wraps ? lap.end - lap.start : lap.finish)) blendFromShown(p, clockSeconds(), .2f, 1.f);
+        if (p.carry.putBack()) ++p.viewCuts;
+    }
 }
 
-// Whether a character's legs say whether they're an adult, by their id: a human's do (nhm_, nhw_, or no id known);
-// goblins, dwarves and other smaller peoples are small as adults, and their children are known by their ids alone.
-bool legsDecide(const std::string& id) {
-    if (id.empty()) return true;
-    std::string lower(id);
-    for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    for (const auto* people : {"goblin", "dwarf", "gnome", "halfling", "kobold", "fairy", "pixie"})
-        if (lower.find(people) != std::string::npos) return false;
-    return lower.rfind("nhm_", 0) == 0 || lower.rfind("nhw_", 0) == 0;
+// Whether a body measured is to be taken for a child's (core/children.h).
+bool childsBody(const std::string& id, const Fit& fit) { return fit.childs() || (fit.childsLimbs() && seenOftenFirst(id, fit.leg())); }
+bool saysChild(const std::string& id, const Fit& fit) { return mayBeChild(id, childsBody(id, fit), fit.leg()); }
+// The same of the player's character: whose the game's three are is known, whatever they were made to look like. A later
+// update's may be anyone, and is one by a child's body alone, never by their height or face.
+bool saysPlayedChild(const std::string& id, const Fit& fit) { return !id.empty() && !listedGrown(id) && fit.childs(); }
+const char* whyChild(const std::string& id, const Fit& fit) {
+    return childsBody(id, fit) ? "a child's body" : countedAs(id) ? "small, and the game's files don't agree that they are grown" : "small, and in none of the game's files";
+}
+bool isPlayedChild(std::uintptr_t actor) {
+    std::string id;
+    return characterId(actor, id) && playedChild(id);
+}
+// Whether something may be done to somebody of the scene besides posing them: they are grown, and their body was seen to be.
+// (The game's three are known without.)
+bool playsKnown(std::uintptr_t actor) {
+    std::string id;
+    return actor == playerActor() && characterId(actor, id) && listedGrown(id);
+}
+bool seenGrown(const Performer& p) { return p.grown == 1 && !p.child && ((p.fit && p.fit->measured()) || playsKnown(p.cast.actor)); }
+
+// Somebody cast who is no one to cast after all: left out of the scene, and given back to the game.
+void leaveOut(Performer& p) {
+    p.child = true;
+    p.grown = 0;
+    p.owed.clear();
+    due.erase(std::remove_if(due.begin(), due.end(), [&](const Due& one) { return one.actor == p.cast.actor; }), due.end());
+    if (p.held) holdCharacter(p.cast.actor, false);
+    p.held = false;
+    setPose(p.cast.actor, nullptr);
+    if (p.moved && !p.walked && actorAlive(p.cast.actor)) moveCharacter(p.cast.actor, p.home.position, facingOf(p.home.rotation));
+    p.moved = true;
+    p.walked = true;
+}
+
+// Finds out whether somebody cast may be (Performer::grown): the player unless they play a child, anyone else as castable says. Once
+// known it stays so for as long as they are who they were (knowCast).
+void knowGrown(Performer& p) {
+    const auto actor = p.cast.actor;
+    std::string id;
+    if (!actor || p.grown >= 0) return;
+    if (actor == playerActor()) p.grown = isPlayedChild(actor) ? 0 : 1;
+    else if (actorAlive(actor) && characterId(actor, id)) p.grown = castable(actor);
+    if (!p.grown) {
+        LOG("A character who may not be cast was chosen; they are left out of the scene.");
+        leaveOut(p);
+    }
 }
 
 bool ready(Performer& p) {
-    if (!p.cast.actor) return false;
+    if (!p.cast.actor || p.child) return false;
     std::shared_ptr<const Binding> binding;
     std::vector<Matrix> locals;
     if (!p.fit || p.measureIn-- <= 0) {
-        if (!actorBuild(p.cast.actor, binding, locals)) {
+        if (p.grown != 1 || !actorBuild(p.cast.actor, binding, locals)) {
             if (p.refused.empty() && p.waitingSince && ticks() - p.waitingSince > 2000) {
                 p.refused = "not drawn";
                 LOG("A character has not been drawn since they were chosen, so their build is not known.");
@@ -732,21 +937,22 @@ bool ready(Performer& p) {
                 static_cast<unsigned long long>(p.cast.actor), drawnGirth.chest, drawnGirth.waist, drawnGirth.hips, drawnGirth.thighs, drawnGirth.arms,
                 drawnGirth.calves);
         bool good = p.fit->measure(locals);
-        // Never a child, however they were chosen (the cast lists leave children out by the game's id for them; an SDK
-        // caller or a mod's renamed character might not): a human body too small to be an adult's is not posed. Only a
-        // human's: goblins, dwarves and other smaller peoples are small as adults, and their children are known by
-        // their ids alone. Never the player.
-        const auto human = legsDecide(p.cast.id);
-        if (good && human && p.cast.actor != playerActor() && p.fit->leg() < 0.70f) {
+        // Never a child, however they were chosen. They were asked about before this (knowCast); here it is once more
+        // by the very build the scene would pose.
+        if (good && (p.cast.actor == playerActor() ? saysPlayedChild(p.cast.id, *p.fit) : saysChild(p.cast.id, *p.fit))) {
             good = false;
-            if (!p.child) LOG("A character too small to be an adult (legs %.2f m) was chosen; they are left out of the scene.", p.fit->leg());
-            p.child = true;
-            if (p.held) holdCharacter(p.cast.actor, false);
-            p.held = false;
-            setPose(p.cast.actor, nullptr);
-            if (p.moved && !p.walked && actorAlive(p.cast.actor)) moveCharacter(p.cast.actor, p.home.position, facingOf(p.home.rotation));
-            p.moved = true;
-            p.walked = true;
+            LOG("A character who can't be told to be an adult (%s, legs %.2f m) was chosen; they are left out of the scene.",
+                whyChild(p.cast.id, *p.fit), p.fit->leg());
+            {
+                std::lock_guard held(castLock);  // nor offered for the next one
+                auto& c = castChecks[p.cast.actor];
+                c.id = p.cast.id;
+                c.answer = 0;
+                c.measured = true;
+                c.childs = childsBody(p.cast.id, *p.fit);
+                c.askedAt = c.answeredAt = ticks();
+            }
+            leaveOut(p);
         }
         if (!good && !p.child && p.refused != p.fit->problem()) {
             p.refused = p.fit->problem();
@@ -756,6 +962,7 @@ bool ready(Performer& p) {
         // frames it is drawn in mid-step, its legs read a little differently each time, and every metre it has walked
         // grows or shrinks with them - a leap every time.
         p.measureIn = good ? std::numeric_limits<int>::max() : 20;
+        p.measuredAs = good ? ++measures : 0;
         // Which skeleton the character has, and which of the standard joints it lacks, for the log.
         if (good) {
             std::string missing;
@@ -791,6 +998,19 @@ float lockWeight(const Lock& hold, double now) {
     if (hold.blendIn > 0.f) w *= ease(into / hold.blendIn);
     if (hold.blendOut > 0.f) w *= ease(left / hold.blendOut);
     return w;
+}
+
+// The same for a hold of the pack's in the scene as it plays. Over the seam of a lap the player's Loop carries over, one
+// that lies on both sides of it neither lets go nor takes hold again.
+Lock carriedLock(const Scene& s, const Lock& hold, const Lap& lap) {
+    return carriedBlock(s.pack->locks, hold, lap, &Lock::blendIn, &Lock::blendOut, [&](const Lock& other) {
+        return other.role == hold.role && other.other == hold.other && other.part == hold.part && other.otherPart == hold.otherPart &&
+               other.mover == hold.mover;
+    });
+}
+float packLockWeight(const Scene& s, const Lock& hold, double now) {
+    const auto lap = s.timeline.lap();
+    return lap.carries() ? lockWeight(carriedLock(s, hold, lap), now) : lockWeight(hold, now);
 }
 
 // The joint a spot sits on or ends at, for diagnostics.
@@ -897,7 +1117,8 @@ void holdLocks(Scene& s, float passed) {
     struct Active { const Lock* lock; int a, b, first, second; float weight; };
     std::vector<Active> active;
     for (const auto& held : s.pack->locks) {
-        const float w = lockWeight(held, now);
+        if (s.exact) break;  // this solver knows the pack's own holds only
+        const float w = packLockWeight(s, held, now);
         const int a = spotIndex(held.part), b = spotIndex(held.otherPart);
         if (w <= 1e-3f || a < 0 || b < 0 || held.role >= static_cast<int>(s.people.size()) || held.other >= static_cast<int>(s.people.size())) continue;
         auto& first = s.people[static_cast<std::size_t>(held.role)];
@@ -1507,7 +1728,7 @@ void holdLocks(Scene& s, float passed) {
         if (total[i] > 0.f) {
             const auto step = pull[i] / total[i] * (1.f - std::exp(-passed / .2f));
             offset = XMVector3ClampLength(offset + step, 0.f, reach[i]);
-        } else offset *= std::exp(-passed / 1.5f);
+        } else offset *= std::exp(-passed / (s.exact ? exactReturn : 1.5f));
         p.lockX = XMVectorGetX(offset);
         p.lockZ = XMVectorGetZ(offset);
     }
@@ -1582,66 +1803,72 @@ struct SimField {
     float low, high;
 };
 std::vector<SimField> simFields(SimSettings& s) {
-    const char* holds = "Holds and bodies";
-    const char* limits = "Advanced: rotation limits";
-    const char* solve = "Advanced: solver";
-    const char* buffers = "Advanced: buffers and thresholds";
-    const char* easing = "Advanced: easing and blending";
-    const char* fitting = "Advanced: fitting";
-    const char* faces = "Advanced: faces";
-    return {{"On", "Simulated skeletons", holds, &s.on, nullptr, 0, 1},
-            {"Speed", "Response speed", holds, nullptr, &s.speed, .25f, 4.f},
-            {"Gravity", "Gravity", holds, &s.gravity, nullptr, 0, 1},
-            {"GravityStrength", "Gravity strength", holds, nullptr, &s.gravityScale, 0.f, 3.f},
-            {"JointLimits", "Joint limits", holds, &s.limits, nullptr, 0, 1},
-            {"EndStiffness", "Stiff near the end of range", holds, nullptr, &s.endStiffness, 0.f, 4.f},
-            {"Damping", "Damping", holds, &s.damping, nullptr, 0, 1},
-            {"LimbDamping", "Limb damping", holds, nullptr, &s.jointDamping, 0.f, 4.f},
-            {"SwingDamping", "Swing damping", holds, nullptr, &s.swingDamping, 0.f, 4.f},
-            {"ReturnDamping", "Back to the animation", holds, nullptr, &s.returnDamping, 0.f, 4.f},
-            {"FloorCushion", "Floor cushion", holds, &s.cushion, nullptr, 0, 1},
-            {"KeepApart", "Bodies keep apart", holds, &s.apart, nullptr, 0, 1},
-            {"GripTurn", "Grip keeps the part's turn", holds, nullptr, &s.gripTurn, 0.f, 3.f},
-            {"ExactHolds", "Holds close exactly", holds, &s.exact, nullptr, 0, 1},
-            {"HolderWrist", "Holding wrist keeps its animation", holds, nullptr, &s.holderWrist, 0.f, 1.f},
-            {"HeldPlace", "Held body keeps its place", holds, nullptr, &s.heldPlace, 0.f, 1.f},
-            {"HeldLimb", "Held limb keeps its animation", holds, nullptr, &s.heldLimb, 0.f, 1.f},
-            {"LetGoTime", "Let go: simulated for", holds, nullptr, &s.letGoTime, 0.f, 10.f},
-            {"LogFrames", "Log every frame", holds, &s.log, nullptr, 0, 1},
-            {"RangeSpine", "Spine", limits, nullptr, &s.rangeSpine, .1f, 3.f},
-            {"RangeNeck", "Neck and head", limits, nullptr, &s.rangeNeck, .1f, 3.f},
-            {"RangeShoulders", "Shoulders", limits, nullptr, &s.rangeShoulders, .1f, 3.f},
-            {"RangeElbows", "Elbows", limits, nullptr, &s.rangeElbows, .1f, 3.f},
-            {"RangeWrists", "Wrists", limits, nullptr, &s.rangeWrists, .1f, 3.f},
-            {"RangeHips", "Hips", limits, nullptr, &s.rangeHips, .1f, 3.f},
-            {"RangeKnees", "Knees", limits, nullptr, &s.rangeKnees, .1f, 3.f},
-            {"RangeAnkles", "Ankles and toes", limits, nullptr, &s.rangeAnkles, .1f, 3.f},
-            {"RangeTwist", "Twist of every joint", limits, nullptr, &s.rangeTwist, .1f, 3.f},
-            {"SoftFrom", "Ends stiffen from", limits, nullptr, &s.softFrom, .3f, 1.f},
-            {"Rounds", "Rounds a frame", solve, nullptr, &s.rounds, 1.f, 20.f},
-            {"StepLimit", "Largest step a round", solve, nullptr, &s.stepLimit, .02f, .5f},
-            {"HoldFirmness", "Hold firmness", solve, nullptr, &s.holdFirmness, .1f, 5.f},
-            {"KeepSpeed", "Speed kept a frame", solve, nullptr, &s.keepSpeed, .5f, 1.f},
-            {"CutDistance", "A cut: joints jumping", buffers, nullptr, &s.cutDistance, .1f, 2.f},
-            {"LiftStart", "Weight lifts from", buffers, nullptr, &s.liftStart, 0.f, .2f},
-            {"LiftFull", "Weight fully lifted at", buffers, nullptr, &s.liftFull, .02f, .5f},
-            {"StuckGap", "Stuck: held parts apart", buffers, nullptr, &s.stuckGap, .005f, .2f},
-            {"StuckTurn", "Stuck: grip turned", buffers, nullptr, &s.stuckTurn, 5.f, 90.f},
-            {"StuckFrames", "Stuck: for frames", buffers, nullptr, &s.stuckFrames, 1.f, 30.f},
-            {"SettleDrift", "Let go: back within", buffers, nullptr, &s.settleDrift, .002f, .1f},
-            {"CushionZone", "Floor cushion depth", buffers, nullptr, &s.cushionZone, .02f, .5f},
-            {"TrunkSpacing", "Trunk spacing", buffers, nullptr, &s.trunkSpacing, 0.f, 2.f},
-            {"HoldEase", "Holds come and go", easing, nullptr, &s.holdEase, 0.f, 4.f},
-            {"JumpBlend", "After a jump, blend over", easing, nullptr, &s.jumpBlend, 0.f, 2.f},
-            {"JumpEase", "After a jump, blend along", easing, nullptr, &s.jumpEase, 0.f, 4.f},
-            {"LetGoBlend", "Let go far off, blend over", easing, nullptr, &s.letGoBlend, 0.f, 2.f},
-            {"FitFloor", "Feet meet the floor", fitting, &s.fitFloor, nullptr, 0, 1},
-            {"FitContacts", "Hands keep their contacts", fitting, &s.fitContacts, nullptr, 0, 1},
-            {"FitClearance", "Arms and thighs stay out of the body", fitting, &s.fitClearance, nullptr, 0, 1},
-            {"SharedScale", "Characters share one scale", fitting, &s.sharedScale, nullptr, 0, 1},
-            {"MeasureGirth", "Body shape from shaping mods", fitting, &s.measureGirth, nullptr, 0, 1},
-            {"Faces", "Expressions", faces, &s.faces, nullptr, 0, 1},
-            {"FaceStrength", "Expression strength", faces, nullptr, &s.faceStrength, 0.f, 2.f}};
+    const char* holds = TR_MARK("Holds and bodies");
+    const char* limits = TR_MARK("Advanced: rotation limits");
+    const char* solve = TR_MARK("Advanced: solver");
+    const char* buffers = TR_MARK("Advanced: buffers and thresholds");
+    const char* easing = TR_MARK("Advanced: easing and blending");
+    const char* fitting = TR_MARK("Advanced: fitting");
+    const char* faces = TR_MARK("Advanced: faces");
+    return {{"On", TR_MARK("Simulated skeletons"), holds, &s.on, nullptr, 0, 1},
+            {"Speed", TR_MARK("Response speed"), holds, nullptr, &s.speed, .25f, 4.f},
+            {"Gravity", TR_MARK("Gravity"), holds, &s.gravity, nullptr, 0, 1},
+            {"GravityStrength", TR_MARK("Gravity strength"), holds, nullptr, &s.gravityScale, 0.f, 3.f},
+            {"JointLimits", TR_MARK("Joint limits"), holds, &s.limits, nullptr, 0, 1},
+            {"EndStiffness", TR_MARK("Stiff near the end of range"), holds, nullptr, &s.endStiffness, 0.f, 4.f},
+            {"Damping", TR_MARK("Damping"), holds, &s.damping, nullptr, 0, 1},
+            {"LimbDamping", TR_MARK("Limb damping"), holds, nullptr, &s.jointDamping, 0.f, 4.f},
+            {"SwingDamping", TR_MARK("Swing damping"), holds, nullptr, &s.swingDamping, 0.f, 4.f},
+            {"ReturnDamping", TR_MARK("Back to the animation"), holds, nullptr, &s.returnDamping, 0.f, 4.f},
+            {"FloorCushion", TR_MARK("Floor cushion"), holds, &s.cushion, nullptr, 0, 1},
+            {"KeepApart", TR_MARK("Bodies keep apart"), holds, &s.apart, nullptr, 0, 1},
+            {"GripTurn", TR_MARK("Grip keeps the part's turn"), holds, nullptr, &s.gripTurn, 0.f, 3.f},
+            {"ExactHolds", TR_MARK("Holds close exactly"), holds, &s.exact, nullptr, 0, 1},
+            {"HolderWrist", TR_MARK("Holding wrist keeps its animation"), holds, nullptr, &s.holderWrist, 0.f, 1.f},
+            {"HeldPlace", TR_MARK("Held body keeps its place"), holds, nullptr, &s.heldPlace, 0.f, 1.f},
+            {"HeldLimb", TR_MARK("Held limb keeps its animation"), holds, nullptr, &s.heldLimb, 0.f, 1.f},
+            {"LetGoTime", TR_MARK("Let go: simulated for"), holds, nullptr, &s.letGoTime, 0.f, 10.f},
+            {"LogFrames", TR_MARK("Log every frame"), holds, &s.log, nullptr, 0, 1},
+            // Translators: how far each may bend.
+            {"RangeSpine", TR_MARK("Spine"), limits, nullptr, &s.rangeSpine, .1f, 3.f},
+            {"RangeNeck", TR_MARK("Neck and head"), limits, nullptr, &s.rangeNeck, .1f, 3.f},
+            {"RangeShoulders", TR_MARK("Shoulders"), limits, nullptr, &s.rangeShoulders, .1f, 3.f},
+            {"RangeElbows", TR_MARK("Elbows"), limits, nullptr, &s.rangeElbows, .1f, 3.f},
+            {"RangeWrists", TR_MARK("Wrists"), limits, nullptr, &s.rangeWrists, .1f, 3.f},
+            {"RangeHips", TR_MARK("Hips"), limits, nullptr, &s.rangeHips, .1f, 3.f},
+            {"RangeKnees", TR_MARK("Knees"), limits, nullptr, &s.rangeKnees, .1f, 3.f},
+            {"RangeAnkles", TR_MARK("Ankles and toes"), limits, nullptr, &s.rangeAnkles, .1f, 3.f},
+            {"RangeTwist", TR_MARK("Twist of every joint"), limits, nullptr, &s.rangeTwist, .1f, 3.f},
+            {"SoftFrom", TR_MARK("Ends stiffen from"), limits, nullptr, &s.softFrom, .3f, 1.f},
+            // Translators: how the simulation works each frame out: in so many rounds, none moving anything further than so much.
+            {"Rounds", TR_MARK("Rounds a frame"), solve, nullptr, &s.rounds, 1.f, 20.f},
+            {"StepLimit", TR_MARK("Largest step a round"), solve, nullptr, &s.stepLimit, .02f, .5f},
+            {"HoldFirmness", TR_MARK("Hold firmness"), solve, nullptr, &s.holdFirmness, .1f, 5.f},
+            {"KeepSpeed", TR_MARK("Speed kept a frame"), solve, nullptr, &s.keepSpeed, .5f, 1.f},
+            // Translators: a cut is where an animation jumps from one pose to another.
+            {"CutDistance", TR_MARK("A cut: joints jumping"), buffers, nullptr, &s.cutDistance, .1f, 2.f},
+            {"LiftStart", TR_MARK("Weight lifts from"), buffers, nullptr, &s.liftStart, 0.f, .2f},
+            {"LiftFull", TR_MARK("Weight fully lifted at"), buffers, nullptr, &s.liftFull, .02f, .5f},
+            // Translators: when a hold counts as stuck, by how far apart it is, how far turned, and for how many frames.
+            {"StuckGap", TR_MARK("Stuck: held parts apart"), buffers, nullptr, &s.stuckGap, .005f, .2f},
+            {"StuckTurn", TR_MARK("Stuck: grip turned"), buffers, nullptr, &s.stuckTurn, 5.f, 90.f},
+            {"StuckFrames", TR_MARK("Stuck: for frames"), buffers, nullptr, &s.stuckFrames, 1.f, 30.f},
+            {"SettleDrift", TR_MARK("Let go: back within"), buffers, nullptr, &s.settleDrift, .002f, .1f},
+            {"CushionZone", TR_MARK("Floor cushion depth"), buffers, nullptr, &s.cushionZone, .02f, .5f},
+            {"TrunkSpacing", TR_MARK("Trunk spacing"), buffers, nullptr, &s.trunkSpacing, 0.f, 2.f},
+            {"HoldEase", TR_MARK("Holds come and go"), easing, nullptr, &s.holdEase, 0.f, 4.f},
+            {"JumpBlend", TR_MARK("After a jump, blend over"), easing, nullptr, &s.jumpBlend, 0.f, 2.f},
+            {"JumpEase", TR_MARK("After a jump, blend along"), easing, nullptr, &s.jumpEase, 0.f, 4.f},
+            {"LetGoBlend", TR_MARK("Let go far off, blend over"), easing, nullptr, &s.letGoBlend, 0.f, 2.f},
+            {"FitFloor", TR_MARK("Feet meet the floor"), fitting, &s.fitFloor, nullptr, 0, 1},
+            {"FitContacts", TR_MARK("Hands keep their contacts"), fitting, &s.fitContacts, nullptr, 0, 1},
+            {"FitClearance", TR_MARK("Arms and thighs stay out of the body"), fitting, &s.fitClearance, nullptr, 0, 1},
+            {"SharedScale", TR_MARK("Characters share one scale"), fitting, &s.sharedScale, nullptr, 0, 1},
+            {"MeasureGirth", TR_MARK("Body shape from shaping mods"), fitting, &s.measureGirth, nullptr, 0, 1},
+            {"Faces", TR_MARK("Expressions"), faces, &s.faces, nullptr, 0, 1},
+            {"FaceStrength", TR_MARK("Expression strength"), faces, nullptr, &s.faceStrength, 0.f, 2.f},
+            {"FaceChoice", TR_MARK("Faces play"), faces, nullptr, &s.faceChoice, 0.f, 2.f},
+            {"FaceGentle", TR_MARK("Softer and Gentle: strength"), faces, nullptr, &s.faceGentle, .1f, 1.f}};
 }
 
 std::wstring wide(const char* text) { return std::wstring(text, text + std::strlen(text)); }
@@ -1679,6 +1906,8 @@ void saveSimSettings() {
 // Every hold of the scene: its pack's, then those added while it plays.
 std::vector<Lock> allLocks(const Scene& s) {
     auto all = s.pack->locks;
+    if (const auto lap = s.timeline.lap(); lap.carries())
+        for (auto& hold : all) hold = carriedLock(s, hold, lap);
     // Added holds keep the live clock: put on the timeline's as far into them as they are now.
     const double now = s.timeline.time();
     for (auto hold : s.liveLocks) {
@@ -1691,6 +1920,9 @@ std::vector<Lock> allLocks(const Scene& s) {
 std::uint32_t holdNumber(const Scene& s, std::size_t index) {
     return index < s.pack->locks.size() ? static_cast<std::uint32_t>(index + 1) : s.liveLockIds[index - s.pack->locks.size()];
 }
+// Exact alignment lets go of the pack's holds. They keep their places in every list, so nobody else's hold changes its
+// number.
+bool letGoForExact(const Scene& s, std::size_t index) { return s.exact && index < s.pack->locks.size(); }
 
 void simulateLocks(Scene& s, float passed) {
     const auto locks = allLocks(s);
@@ -1727,7 +1959,7 @@ void simulateLocks(Scene& s, float passed) {
         const auto usable = [](const Performer& p) { return p.cast.actor && p.sampled && p.fit && p.fit->measured() && p.binding; };
         for (std::size_t i = 0; i < locks.size(); ++i) {
             const auto& lock = locks[i];
-            if (lock.mover == Lock::Mover::neither) continue;
+            if (lock.mover == Lock::Mover::neither || letGoForExact(s, i)) continue;
             const float w = lockWeight(lock, now);
             const int a = spotIndex(lock.part), b = spotIndex(lock.otherPart);
             if (w <= 1e-3f || a < 0 || b < 0 || lock.role < 0 || lock.other < 0 || lock.role >= count || lock.other >= count) continue;
@@ -1740,6 +1972,16 @@ void simulateLocks(Scene& s, float passed) {
                               firstLeads ? b : a, w, in, grip, lock.mover != Lock::Mover::both});
             on[i] = true;
         }
+        // A hold in two blocks, one to the end of a lap and one from its start: the second goes on with the first's grip.
+        if (s.seam)
+            for (std::size_t i = 0; i < on.size(); ++i)
+                for (std::size_t j = 0; j < on.size() && !on[i] && s.simGrips[i].have; ++j)
+                    if (on[j] && !s.simGrips[j].have && locks[i].role == locks[j].role && locks[i].other == locks[j].other && locks[i].part == locks[j].part &&
+                        locks[i].otherPart == locks[j].otherPart && locks[i].mover == locks[j].mover) {
+                        s.simGrips[j] = s.simGrips[i];
+                        s.events.push_back({FAPS_EVENT_HOLD_BEGAN, holdNumber(s, j)});
+                        break;
+                    }
         for (std::size_t i = 0; i < on.size(); ++i)
             if (!on[i] && s.simGrips[i].have) {
                 s.simGrips[i].have = false;
@@ -1768,7 +2010,8 @@ void simulateLocks(Scene& s, float passed) {
             p.simLetGo = 0.f;
             continue;
         }
-        if (!p.wasSimulated || jumped || !p.fit || !p.fit->measured() || !p.binding || !p.sim.started()) continue;
+        // (Not for exact alignment: that is over to the animation there and then, by a blend - see tick.)
+        if (!p.wasSimulated || jumped || (s.exact && s.exactTurned) || !p.fit || !p.fit->measured() || !p.binding || !p.sim.started()) continue;
         p.simLetGo += (std::max)(passed, 0.f);
         if ((p.sim.support < .95f || p.simDrift > simSettings().settleDrift) && p.simLetGo < simSettings().letGoTime) involved[static_cast<std::size_t>(i)] = true;
     }
@@ -2058,7 +2301,7 @@ void simulateLocks(Scene& s, float passed) {
         if (total[i] > 0.f) {
             const auto step = pull[i] / total[i] * (1.f - std::exp(-dt / .2f));
             offset = XMVector3ClampLength(offset + step, 0.f, reach[i]);
-        } else offset *= std::exp(-dt / 1.5f);
+        } else offset *= std::exp(-dt / (s.exact ? exactReturn : 1.5f));
         p.lockX = XMVectorGetX(offset);
         p.lockZ = XMVectorGetZ(offset);
         // The animation brought over is not the animation moving: the simulated body is not carried along with it (it
@@ -2146,6 +2389,15 @@ void simulateLocks(Scene& s, float passed) {
 
 void meetPartners(Scene& s, float passed) {
     struct Reach { std::size_t who, whom; int side; Vec3 goal; float weight; };
+    if (s.exact) {
+        // Back to where the animation has them, soon but not in one frame: up to 0.4 m went at once would show.
+        const float keep = std::exp(-passed / exactReturn);
+        for (auto& p : s.people) {
+            p.nearX = std::abs(p.nearX * keep) < 1e-4f ? 0.f : p.nearX * keep;
+            p.nearZ = std::abs(p.nearZ * keep) < 1e-4f ? 0.f : p.nearZ * keep;
+        }
+        return;
+    }
     if (!partnerContacts.load()) {
         for (auto& p : s.people) p.nearX = p.nearZ = 0.f;
         return;
@@ -2213,6 +2465,9 @@ void meetPartners(Scene& s, float passed) {
                 // Round a stage that loops, as it plays.
                 if (lap.wraps && lap.end > lap.start && at > lap.end) at = lap.start + (at - lap.end);
                 if (lap.lapped && lap.end > lap.start && at < lap.start) at = lap.end - (lap.start - at);
+                // And round a pack the player loops.
+                if (lap.loops && !lap.wraps && at > finish) at -= finish;
+                if (lap.round && !lap.lapped && at < 0.) at += finish;
                 at = std::clamp(at, 0., (std::max)(0., finish));
                 besideHad[i][static_cast<std::size_t>(k)] = sampleRole(*s.pack, static_cast<int>(i), roleAt(*s.pack, static_cast<int>(i), at, motion, &lap),
                                                                        s.sharedScale, motion, beside[i][static_cast<std::size_t>(k)]);
@@ -2377,9 +2632,70 @@ void blend(Fit::Output& out, const Fit::Output& from, const Fit::Output& first, 
     out.rootPlace = storeVec(XMVectorLerp(load(from.rootPlace), load(out.rootPlace), share));
 }
 
+// The fit of the plain animation, as exact alignment has it: nobody moved for a partner or a fuller build.
+FitOptions plainFit(const Performer& p) {
+    FitOptions options;
+    options.floor = p.sample.floor && simSettings().fitFloor;
+    options.contacts = options.clearance = false;
+    options.lift = p.sample.lift;
+    return options;
+}
+void solvePlain(Performer& p, Fit::Output& out) {
+    p.fit->solve(p.sample.sample, 1.f, p.sample.rest, plainFit(p));
+    p.fit->finish(out);
+}
+
+// Exact alignment turned on or off in this frame: holds, reaches and the rest come or go at once. What they did to
+// someone is kept as each joint's turn from the plain animation, and worn off on top of the animation as it plays on
+// (turnedOver). Blended from the pose they were last seen in, as after a jump, a body stood still while the scene went
+// on, and with a stage change in that half second its limbs were thrown up to a metre in one frame.
+// Asked for before the frame is sampled: `sample` and `shown` are the last one's.
+void noteTurned(Performer& p, double now) {
+    p.turned = {};
+    if (!p.hasShown || !p.sampled || p.child || !p.fit || !p.fit->measured()) return;
+    Fit::Output plain;
+    solvePlain(p, plain);
+    auto& off = p.turned.off;
+    off = p.shown;
+    if (plain.joints.size() != off.joints.size()) return blendFromShown(p, now, exactBlend, 1.f);
+    const auto between = [](const Quat& from, const Quat& to) { return storeQuat(XMQuaternionMultiply(XMQuaternionInverse(load(from)), load(to))); };
+    for (std::size_t i = 0; i < off.joints.size(); ++i) off.joints[i].local = between(plain.joints[i].local, off.joints[i].local);
+    off.rootTurn = between(plain.rootTurn, off.rootTurn);
+    for (int axis = 0; axis < 3; ++axis) off.rootPlace[axis] -= plain.rootPlace[axis];
+    p.turned.since = now;
+    p.blendFrom = -1.;  // a blend under way is in the pose they were seen in
+}
+// This frame's pose on its way from the plain animation with what was done to it before, to what it is now.
+void turnedOver(Performer& p, Fit::Output& out, double now) {
+    auto& t = p.turned;
+    if (t.since < 0.) return;
+    const float into = static_cast<float>((now - t.since) / exactBlend);
+    const auto count = out.joints.size();
+    if (into >= 1.f || t.plain.joints.size() != count || t.off.joints.size() != count) {
+        t = {};
+        return;
+    }
+    const float share = faps::ease(Expression::Ease::smooth, into);
+    const bool first = t.ways.size() != count + 1;
+    if (first) t.ways.assign(count + 1, XMFLOAT4(0, 0, 0, 1));
+    const auto over = [&](const Quat& plain, const Quat& off, Quat& to, XMFLOAT4& way) {
+        const auto from = XMQuaternionMultiply(load(plain), load(off));
+        // The way round it takes is kept from one frame to the next, the short one at first.
+        auto turn = XMQuaternionMultiply(XMQuaternionInverse(from), load(to));
+        if (XMVectorGetX(XMVector4Dot(turn, XMLoadFloat4(&way))) < 0.f) turn = XMVectorNegate(turn);
+        XMStoreFloat4(&way, turn);
+        const auto part = XMVectorLerp(XMQuaternionIdentity(), turn, share);
+        if (XMVectorGetX(XMVector4Length(part)) > 1e-4f) to = storeQuat(XMQuaternionMultiply(from, XMQuaternionNormalize(part)));
+    };
+    for (std::size_t i = 0; i < count; ++i) over(t.plain.joints[i].local, t.off.joints[i].local, out.joints[i].local, t.ways[i]);
+    over(t.plain.rootTurn, t.off.rootTurn, out.rootTurn, t.ways[count]);
+    out.rootPlace = storeVec(XMVectorLerp(load(t.plain.rootPlace) + load(t.off.rootPlace), load(out.rootPlace), share));
+}
+
 // The face expressions put on a performer at a moment: every active expression's face changes, scaled by its strength
 // through its fades, added together. Empty when none shows.
 std::vector<BodyPose::FaceMove> faceOf(const Scene& s, const Performer& p, int role, double time);
+void turnFaces(Scene& s, float passed);
 // Whose own face clips the character with game key `key` has ("damian", "kliff"), or empty for their family's.
 std::string ownFaceClips(std::uint32_t key);
 
@@ -2477,6 +2793,13 @@ Fit* outsideFit(Scene& s, std::uintptr_t actor, Placement& stood) {
         Girth drawn;
         if (simSettings().measureGirth && actorGirth(actor, drawn)) body.fit->girth(drawn);
         if (!body.fit->measure(locals)) return nullptr;
+        if (actor == playerActor() ? saysPlayedChild(body.who, *body.fit) : saysChild(body.who, *body.fit)) {
+            LOG("[sim] a character holding from outside the scene can't be told to be an adult (%s); their holds end.", whyChild(body.who, *body.fit));
+            for (auto& h : s.outside)
+                if (h.actor == actor) h.length = (std::min)(h.length, static_cast<float>((std::max)(0., s.liveClock - h.start)));
+            body.fit.reset();
+            return nullptr;
+        }
     }
     return body.fit->takePose(locals) ? body.fit.get() : nullptr;
 }
@@ -2592,25 +2915,80 @@ void holdOutside(Scene& s) {
     }
 }
 
+// Somebody else stands at the address of a character of the scene: the game lets a character go and gives their memory to
+// the next it brings in, a child as soon as anyone. The scene's own is gone: let go at once, and nothing is done with
+// the one there now.
+void knowCast(Scene& s) {
+    const auto player = playerActor();
+    std::string id;
+    for (auto& p : s.people) {
+        const auto actor = p.cast.actor;
+        // Out of the game's list for a moment, nothing is known of them: pose() counts how long.
+        if (!actor || !actorAlive(actor) || !characterId(actor, id)) continue;
+        if (p.cast.id.empty() || actor == player) p.cast.id = id;
+        if (p.cast.id != id) {
+            LOG("Somebody else (%s) stands where %s of the scene did, who has left it; nothing is done with them.", id.c_str(), p.cast.id.c_str());
+            s.gearOf.erase(actor);
+            setPose(actor, nullptr);
+            if (p.held) holdCharacter(actor, false);
+            stopWatching(actor);
+            p = Performer{};
+            s.leftAt = clockSeconds();
+            continue;
+        }
+        if (p.grown < 0) {
+            knowGrown(p);
+            if (p.grown != 1) continue;
+            readPlacement(actor, p.home);
+        }
+        if (p.owed.empty() || !seenGrown(p)) continue;
+        due.insert(due.end(), p.owed.begin(), p.owed.end());
+        p.owed.clear();
+    }
+    for (auto it = s.outsideBodies.begin(); it != s.outsideBodies.end();) {
+        const auto actor = it->first;
+        const bool there = actorAlive(actor) && characterId(actor, id);
+        if (there && (it->second.who.empty() || actor == player)) it->second.who = id;
+        if (!there || it->second.who == id) {
+            ++it;
+            continue;
+        }
+        LOG("[sim] somebody else stands where a character holding from outside the scene did; their holds end.");
+        for (auto& h : s.outside) {
+            if (h.actor != actor) continue;
+            h.length = (std::min)(h.length, static_cast<float>((std::max)(0., s.liveClock - h.start)));
+            h.posed = false;
+        }
+        setPose(actor, nullptr);
+        wantOwnPose(actor, false);
+        stopWatching(actor);
+        it = s.outsideBodies.erase(it);
+    }
+}
+
 void pose(Scene& s, float passed) {
     for (auto& p : s.people) ready(p);
     sampleEveryone(s);
     if (!s.flags.walkAlong) followFirst(s);
     anchor(s);
     walkSpots(s);
+    constexpr const char* leftOut = TR_MARK("A child, or someone who can't be told to be an adult, is left out. Choose someone else for their part.");
     if (!s.anchored) {
-        s.message = "Waiting for a character to come into view.";
+        s.message = std::none_of(s.people.begin(), s.people.end(), filled) && std::any_of(s.people.begin(), s.people.end(), [](const Performer& p) { return p.child; })
+            ? leftOut : TR_MARK("Waiting for a character to come into view.");
         return;
     }
     for (auto& p : s.people) {
         if (!p.sampled || !p.fit || !p.fit->measured()) continue;
         FitOptions options;
         options.floor = p.sample.floor && simSettings().fitFloor;
-        options.contacts = p.sample.contacts && simSettings().fitContacts;
-        options.clearance = p.sample.clearance && simSettings().fitClearance;
+        options.contacts = p.sample.contacts && simSettings().fitContacts && !s.exact;
+        options.clearance = p.sample.clearance && simSettings().fitClearance && !s.exact;
         options.lift = p.sample.lift;
+        if (p.turned.since >= 0. && !s.exact) solvePlain(p, p.turned.plain);
         // Samples are in legs, so the source's leg is one.
         p.fit->solve(p.sample.sample, 1.f, p.sample.rest, options);
+        if (p.turned.since >= 0. && s.exact) p.fit->finish(p.turned.plain);
         for (int limb = 0; limb < 4; ++limb) p.animLimbs[static_cast<std::size_t>(limb)] = p.fit->limbState(limb);
         p.animLowest = p.fit->lowest();
     }
@@ -2619,32 +2997,34 @@ void pose(Scene& s, float passed) {
     if (simulatedHolds()) simulateLocks(s, passed);
     else holdLocks(s, passed);
     holdOutside(s);
+    turnFaces(s, passed);
     const double now = clockSeconds();
     s.message.clear();
+    if (now - s.leftAt < 6.) s.message = TR_MARK("A character left. Choose another to take their place.");
     for (auto& p : s.people) {
         if (!p.cast.actor) continue;
         if (!actorAlive(p.cast.actor)) {
             // Streaming can lose someone for a moment; only a lasting loss lets them go.
             if (!p.lostAt) p.lostAt = ticks();
             if (ticks() - p.lostAt > 3000) {
-                watchActor(p.cast.actor, false);
+                stopWatching(p.cast.actor);
                 p.cast.actor = 0;
-                s.message = "A character left. Choose another to take their place.";
+                s.leftAt = now;
             }
             continue;
         }
         p.lostAt = 0;
         if (!p.sampled || !p.fit || !p.fit->measured() || p.child) {
             setPose(p.cast.actor, nullptr);
-            if (!p.fit) s.message = "Waiting for a character to come into view.";
-            if (p.child) s.message = "A character too small to be an adult is left out. Choose someone else for their part.";
+            if (!p.fit) s.message = TR_MARK("Waiting for a character to come into view.");
+            if (p.child) s.message = leftOut;
             p.hasShown = false;
             continue;
         }
         Fit::Output out;
         p.fit->finish(out);
         // Let go by the simulated skeleton still far from its animation (it ran out of time), a body eases back to it.
-        if (p.wasSimulated && !p.simulated && p.hasShown && p.simDrift > 2.f * simSettings().settleDrift) {
+        if (p.wasSimulated && !p.simulated && p.hasShown && !s.exactTurned && p.simDrift > 2.f * simSettings().settleDrift) {
             p.from = p.shown;
             p.blendFrom = now;
             p.blendFirst = {};
@@ -2663,6 +3043,7 @@ void pose(Scene& s, float passed) {
             p.heldEarlier = {};
             p.unlockedEarlier = {};
         }
+        turnedOver(p, out, now);
         if (p.blendFrom >= 0. && p.from.joints.size() == out.joints.size()) {
             if (p.blendFirst.joints.size() != out.joints.size()) p.blendFirst = out;
             const float t = p.blendSeconds > 1e-3f ? static_cast<float>((now - p.blendFrom) / p.blendSeconds) : 1.f;
@@ -2703,6 +3084,16 @@ void pose(Scene& s, float passed) {
         }
         body->face = faceOf(s, p, static_cast<int>(&p - s.people.data()), s.timeline.time());
         if (s.pack->ending == Pack::Ending::stay && p.cast.actor != playerActor()) body->placeWeight = 1.f;
+        if (p.cutIn && p.sample.weight > .999f) p.cutIn = false;
+        if (p.cutIn) body->placeWeight = 1.f;
+        // The scene began before the game had them on their mark (awaitingMarks): there at once, only the pose blending in,
+        // or they slid there from where they are drawn. And pinned there, for the game's own move lands in between.
+        if (p.moved && p.markSince && !p.markReached) {
+            if (p.markAt) body->placeWeight = 1.f;
+            body->inWorld = true;
+            body->worldPlace = worldPlace;
+            body->worldTurn = worldTurn;
+        }
         setPose(p.cast.actor, std::move(body));
     }
     for (auto& p : s.people) p.stepped = false;  // a step is for the frame it was made in
@@ -2720,7 +3111,7 @@ void pose(Scene& s, float passed) {
         char part[160];
         for (std::size_t i = 0; i < s.pack->locks.size() && i < s.lockGaps.size(); ++i) {
             if (std::isnan(s.lockGaps[i])) continue;
-            std::snprintf(part, sizeof part, " | hold %zu share %.2f surfaces %.0f mm", i + 1, lockWeight(s.pack->locks[i], s.timeline.time()),
+            std::snprintf(part, sizeof part, " | hold %zu share %.2f surfaces %.0f mm", i + 1, packLockWeight(s, s.pack->locks[i], s.timeline.time()),
                           s.lockGaps[i] * 1000.f);
             locks += part;
         }
@@ -2865,11 +3256,83 @@ bool oldShortMoves() {
 #endif
 }
 
+// Where a part takes its character, on average over the scene, in scene space. The dancers of a group dance all start on
+// one spot, each metres from where they then dance; and the game draws, lights and shadows a character by where it has
+// them, so with that spot out of the picture they were not drawn, in the middle of it. The pack's own spot for a part that
+// stays about there, as nearly all do, and for one that starts there (somebody who walks off from it). Somebody whose part
+// begins later waits where it begins, facing as they do there. Else the turn stays the pack's. Where that is not where their
+// animation begins, they are drawn at its beginning from the first frame (Performer::cutIn), and nobody slides there.
+constexpr float carriedLeast = .75f, carriedMost = 4.f;  // m
+constexpr double beginsLater = 1.;                       // s
+Spot standingSpot(Scene& s, std::size_t role, const Spot& at) {
+    auto& p = s.people[role];
+    const double length = s.pack->duration();
+    if (!(length > 0.)) return at;
+    const auto motion = [&](const std::string& name) { return motionOf(s, name); };
+    RoleSample sample;
+    // As if all blended in: a long Blend in leaves next to nothing of the part's first moments, and it is no less where
+    // they are.
+    const auto hipsAt = [&](double time, float& x, float& z) {
+        auto layers = roleAt(*s.pack, static_cast<int>(role), time, motion);
+        if (std::count_if(layers.begin(), layers.end(), [](const RoleLayer& layer) { return !layer.overlay; }) == 1)
+            for (auto& layer : layers) if (!layer.overlay) layer.weight = 1.f;
+        if (!sampleRole(*s.pack, static_cast<int>(role), layers, s.sharedScale, motion, sample)) return false;
+        const float leg = p.fit && p.fit->measured() ? p.fit->leg() : sample.leg * s.sharedScale;
+        const auto hips = XMVector3Rotate(XMVectorSet(sample.sample.place[sPelvis][0] * leg, 0.f, sample.sample.place[sPelvis][2] * leg, 0.f),
+                                          XMQuaternionRotationAxis(XMVectorSet(0, 1, 0, 0), sample.yaw));
+        x = sample.x + XMVectorGetX(hips);
+        z = sample.z + XMVectorGetZ(hips);
+        return true;
+    };
+    double begins = length;
+    const Clip* earliest = nullptr;
+    for (const auto& clip : s.pack->clips)
+        if (clip.role == static_cast<int>(role) && (!earliest || clip.start < earliest->start)) begins = clip.start, earliest = &clip;
+    float fromX = 0.f, fromZ = 0.f;
+    if (!earliest || !hipsAt(begins + .02, fromX, fromZ)) return at;
+    // The pack's own spot, that is, not `at`: for the dancers of one file `at` is already where their first moment is. A
+    // pack can say it of the part or of its first clip.
+    const auto& own = s.pack->roles[role];
+    const Spot spot{own.x + earliest->x, own.z + earliest->z, at.yaw};
+    const bool startsThere = std::hypot(fromX - spot.x, fromZ - spot.z) <= carriedLeast;
+    const auto standAt = [&](const Spot& chosen) {
+        p.cutIn = std::hypot(fromX - chosen.x, fromZ - chosen.z) > .5f;
+        return chosen;
+    };
+    if (begins > beginsLater) {
+        if (startsThere) return spot;
+        if (!std::isfinite(fromX + fromZ + sample.yaw)) return at;
+        DEV_LOG("[move] part %d begins %.1f s in, %.1f m from where the pack puts them; they wait there.", static_cast<int>(role) + 1, begins,
+                std::hypot(fromX - at.x, fromZ - at.z));
+        return {fromX, fromZ, sample.yaw};
+    }
+    if (startsThere) return spot;
+    constexpr int moments = 48;
+    float x = 0.f, z = 0.f;
+    int counted = 0;
+    for (int i = 0; i < moments; ++i) {
+        float hx = 0.f, hz = 0.f;
+        if (!hipsAt(length * (i + .5) / moments, hx, hz)) continue;
+        x += hx;
+        z += hz;
+        ++counted;
+    }
+    if (!counted) return at;
+    x = x / counted - at.x;
+    z = z / counted - at.z;
+    const float off = std::hypot(x, z);
+    if (!(off > carriedLeast)) return standAt(at);  // nor for a number that is none
+    const float keep = (std::min)(1.f, carriedMost / off);
+    DEV_LOG("[move] part %d takes its character %.1f m from where the pack puts them, on average; they stand there.", static_cast<int>(role) + 1, off);
+    return standAt({at.x + x * keep, at.z + z * keep, at.yaw});
+}
+
 void takeMarks(Scene& s) {
     if (!s.anchored) return;
+    const auto first = std::find_if(s.people.begin(), s.people.end(), filled);
     for (std::size_t i = 0; i < s.people.size(); ++i) {
         auto& p = s.people[i];
-        if (!p.cast.actor || p.cast.actor == playerActor() || p.child) continue;
+        if (!p.cast.actor || p.cast.actor == playerActor() || p.grown != 1) continue;
         if (s.flags.walkAlong) {
             // Walking along: nobody is moved to a mark, nor back at the end; their AI is held while they're cast.
             if (!p.held) {
@@ -2880,8 +3343,19 @@ void takeMarks(Scene& s) {
             continue;
         }
         // The game lights, shadows and culls a character where it has them, so it gets them there too.
-        const auto& role = s.pack->roles[i];
-        const auto at = p.sampled ? authoredSpot(p) : Spot{role.x, role.z, XMConvertToRadians(role.yaw)};
+        // The scene's first character has it laid out round where they stand, and stays there.
+        if (p.moved && p.held) continue;
+        if (!p.stand || !p.sampled) {
+            const auto& role = s.pack->roles[i];
+            const auto put = p.sampled ? authoredSpot(p) : Spot{role.x, role.z, XMConvertToRadians(role.yaw)};
+            const bool lead = first != s.people.end() && &p == &*first;
+            const Performer::StandsBy by{s.pack.get(), p.cast.actor, lead, put.x, put.z, put.yaw, p.fit && p.fit->measured() ? p.fit->leg() : -1.f, s.sharedScale};
+            if (!p.stand || !(by == p.standsBy)) {
+                p.stand = lead ? put : standingSpot(s, i, put);
+                p.standsBy = by;
+            }
+        }
+        const auto at = *p.stand;
         const auto mark = sceneToWorld(s, XMVectorSet(at.x, 0, at.z, 0));
         const Vec3 spot = storeVec(mark);
         const float yaw = s.anchorYaw + at.yaw;
@@ -2907,6 +3381,8 @@ void takeMarks(Scene& s) {
         }
         if (p.moved) continue;
         p.moved = true;
+        p.stray = {};
+        p.markDrawn = false;
         p.markSpot = spot;  // where they belong, moved there or already standing there
         p.markYaw = yaw;
         if (!(away <= farthestMove)) {
@@ -2923,6 +3399,7 @@ void takeMarks(Scene& s) {
                 p.markAt = p.markSince = ticks();
                 p.markTries = 1;
                 p.markReached = false;
+                p.markOff = -1.f;
             }
     }
 }
@@ -2931,7 +3408,10 @@ void takeMarks(Scene& s) {
 // and carries it out in its own time - seconds, for an NPC away from the player - and moved home by a scene that just
 // ended and out again at once, it can take them back where it had them. So they are moved again now and then, and the
 // scene's clock waits for them (awaitingMarks), a few seconds at most.
+// Somebody it has not drawn at all since is not waited for as long: a soldier it kept posted out of sight stayed there for
+// good, time and again, where others from as far off stood on their marks within two seconds (dev 0.6.106).
 constexpr unsigned long long markPatience = 12000;  // ms
+constexpr unsigned long long unseenPatience = 5000;  // ms
 bool awaitingMarks(const Scene& s);
 void keepMarks(Scene& s) {
     const auto now = ticks();
@@ -2944,6 +3424,7 @@ void keepMarks(Scene& s) {
             const float dx = here.position[0] - p.markSpot[0], dz = here.position[2] - p.markSpot[2];
             off = std::sqrt(dx * dx + dz * dz);
         }
+        p.markOff = off;
         if (off >= 0.f && off < (oldShortMoves() ? .5f : 2.f * closeEnough)) {
             if (!p.markReached && (p.markTries > 1 || now - p.markSince > 1500))
                 DEV_LOG("[move] actor %llx is drawn on the mark %llu ms after being moved (%d moves).", static_cast<unsigned long long>(p.cast.actor),
@@ -2954,7 +3435,8 @@ void keepMarks(Scene& s) {
             continue;
         }
         p.markReached = false;
-        if (now - p.markSince > markPatience) {
+        p.markDrawn = p.markDrawn || drawnNow(p.cast.actor);
+        if (now - p.markSince > (p.markDrawn ? markPatience : unseenPatience)) {
             DEV_LOG("[move] actor %llx is still drawn %.1f m from the mark after %llu ms; the scene goes on.", static_cast<unsigned long long>(p.cast.actor), off,
                 now - p.markSince);
             p.markAt = 0;
@@ -2974,7 +3456,57 @@ void keepMarks(Scene& s) {
         }
         p.markAt = now;
     }
-    if (!s.begun && s.message.empty() && awaitingMarks(s)) s.message = "Waiting for everyone to reach their place.";
+    if (!s.begun && s.message.empty() && awaitingMarks(s)) s.message = TR_MARK("Waiting for everyone to reach their place.");
+}
+
+// Somebody cast on their way somewhere can walk on under the pose, though held: their AI takes no notice of a hold sent
+// before the game draws them, it seems. A citizen went 28 m from the scene in half a minute, and was lost to it once the
+// game no longer drew them there (Hernand Town, dev 0.6.106). So they are held again, and once they stand they are brought
+// back. A few times at most: every move writes their body's records again.
+constexpr unsigned long long strayLook = 700;  // ms
+constexpr float strayStep = .3f;               // m in that time: a stroll is twice as much, a nudge in passing less
+constexpr int strayHolds = 5, strayMoves = 3;
+void keepHeld(Scene& s) {
+    const auto now = ticks();
+    for (auto& p : s.people) {
+        if (!p.held || !p.moved || p.walked || p.child || !p.cast.actor || p.cast.actor == playerActor()) continue;
+        auto& stray = p.stray;
+        if (stray.at && now - stray.at < strayLook) continue;
+        Placement here;
+        if (!readDrawnPlacement(p.cast.actor, here)) continue;
+        const auto apart = [&](const Vec3& from) { return std::hypot(here.position[0] - from[0], here.position[2] - from[2]); };
+        const float step = stray.at ? apart(stray.from) : 0.f, off = apart(p.markSpot);
+        stray.at = now;
+        stray.from = here.position;
+        // On their way to the mark, they are for keepMarks.
+        if (p.markAt) {
+            stray.steps = 0;
+            continue;
+        }
+        if (step > strayStep) {
+            if (++stray.steps < 2 || off < closeEnough || stray.holds >= strayHolds) continue;
+            stray.steps = 0;
+            ++stray.holds;
+            static std::atomic<int> told{0};
+            if (told.fetch_add(1) < 20) LOG("A character walks on though held, %.1f m from their mark: held again.", off);
+            holdAgain(p.cast.actor);
+            continue;
+        }
+        stray.steps = 0;
+        if (!stray.holds || stray.moves >= strayMoves || off < 2.f * closeEnough || !(off < farthestMove) || !drawnNow(p.cast.actor)) continue;
+        ++stray.moves;
+        static std::atomic<int> told{0};
+        if (told.fetch_add(1) < 20) LOG("They stand, and are brought back to their mark from %.1f m off.", off);
+        moveCharacter(p.cast.actor, p.markSpot, p.markYaw, off < shortMove);
+        if (off < shortMove) continue;
+        // The game carries a far one out in its own time, and is not to be written into meanwhile: watched as the first was,
+        // and sent once more at the most.
+        stray.moves = strayMoves;
+        p.markAt = p.markSince = now;
+        p.markTries = 1;
+        p.markReached = p.markDrawn = false;
+        p.markOff = -1.f;
+    }
 }
 
 // Dev: every 2 s, how far each held NPC moved to a mark is drawn from it, and how far they went since - whether their
@@ -3002,10 +3534,20 @@ void logDrift(Scene& s) {
 
 // Whether the scene waits for someone still on their way to their mark.
 // Someone the game does not draw yet, given a moment before their one move, is awaited too: the scene began without
-// them, and they appeared on their mark partway through it.
+// them, and they appeared on their mark partway through it. So is one it has not drawn since they were chosen, who is
+// not even moved before their build says they are grown - as long as a mark is waited for, then the scene goes on.
+// Somebody the game has busy where they are - on a cart's seat, asleep at a table - is drawn there for seconds after they
+// are moved: seven of them for a man on a cart 4 m off, with everyone else standing about. Their pose reaches the mark from
+// where they are drawn (place()), so from close by the scene waits this long for them and no longer.
+constexpr unsigned long long nearPatience = 1200;  // ms
+constexpr float posedFrom = 8.f;                   // m: farther off the camera may well not have where they stand in view
 bool awaitingMarks(const Scene& s) {
-    for (const auto& p : s.people)
-        if (((p.markAt && !p.markReached) || (p.setAsideSince && !p.moved)) && !p.walked && !p.child && p.cast.actor) return true;
+    for (const auto& p : s.people) {
+        if (!filled(p)) continue;
+        const bool posed = p.markAt && p.markOff >= 0.f && p.markOff < posedFrom && ticks() - p.markSince > nearPatience && drawnNow(p.cast.actor);
+        if (((p.markAt && !p.markReached && !posed) || (p.setAsideSince && !p.moved)) && !p.walked) return true;
+        if (p.grown < 0 && p.waitingSince && ticks() - p.waitingSince < markPatience) return true;
+    }
     return false;
 }
 
@@ -3017,7 +3559,7 @@ void leave(Scene& s) {
     for (auto& [actor, body] : s.outsideBodies) {
         setPose(actor, nullptr);
         wantOwnPose(actor, false);
-        if (!castChecking(actor)) watchActor(actor, false);
+        stopWatching(actor);
     }
     s.outsideBodies.clear();
     for (auto& p : s.people) {
@@ -3027,40 +3569,213 @@ void leave(Scene& s) {
         // whose AI is running again can come apart - their body taken home, the character shown where the AI had them,
         // with nothing to bump into and gone from the game's lists.
         if (p.held) holdCharacter(p.cast.actor, false);
-        watchActor(p.cast.actor, false);
+        stopWatching(p.cast.actor);
     }
 }
 
 // ---- Sound -----------------------------------------------------------------------------------
 
+// A sound with no lap pattern: on every lap from the first, as F.A.P.S 1.0.5 played every sound.
+bool everyLap(const Sound& item) { return item.every == 1 && item.after == 0; }
+
+// A song's tail as F.A.P.S 1.0.5 laid it: playing through, on every lap, not looping. Only that plays on to its own end
+// once the scene has finished; any other sound still playing then (a looping one, or an imported song or moan) ends
+// with the scene.
+bool playsPastEnd(const Sound& item) { return item.through && everyLap(item) && !item.loop; }
+
+// How long a sound playing through its laps takes to fade out as the scene finishes.
+constexpr float songFade = 1.f;  // seconds
+// A decoded sound asked for within this long is still in use: a scene just stopped (played again, it starts at once), or
+// a pack on show in the Studio, whose waves are drawn every frame.
+constexpr double askedLately = 2.;  // seconds
+
+// Whether a sound's block is due on this time round: its lap pattern, read against the laps of the section the clock is
+// in. A block running on from an earlier section (a song laid over several stages) is due there only while its sound
+// has not played to its end: a song that ended does not start again, midway, on a later stage's first lap, while one
+// whose stage the clock was put in by hand (a seek, a start partway) starts at its own place in the file there.
+// `sectionStart`: where the section the clock is in starts, or below any time outside them. `playedOut`: the sound has
+// played to its end since the clock was last put anywhere by hand. A sound with no pattern is due wherever its block
+// is, as in F.A.P.S 1.0.5.
+bool dueOnLap(const Sound& item, int lap, double sectionStart, bool playedOut) {
+    if (!item.playsOnLap(lap)) return false;
+    return everyLap(item) || !playedOut || item.start >= sectionStart - 1e-4;
+}
+
+// Where the clock is, as the sounds' lap patterns read it.
+struct LapPlace {
+    double now = 0.;
+    int lap = 0;                  // its time round the section it is in (Timeline::laps)
+    double sectionStart = -1e30;  // where that section starts; below any time outside them
+    double sectionEnd = 1e30;     // where it ends; past any time outside them
+};
+LapPlace lapPlace(const Scene& s) {
+    LapPlace at;
+    at.now = s.timeline.time();
+    at.lap = s.timeline.laps();
+    const int section = s.timeline.section();
+    if (section >= 0 && at.now >= s.pack->sections[static_cast<std::size_t>(section)].start) {
+        const auto& current = s.pack->sections[static_cast<std::size_t>(section)];
+        at.sectionStart = current.start;
+        if (at.now < current.end) at.sectionEnd = current.end;
+    }
+    return at;
+}
+
+// Whether the clock is in sound `i`'s block, on a lap it is due.
+bool inBlock(const Scene& s, std::size_t i, const LapPlace& at) {
+    const auto& item = s.pack->sounds[i];
+    const double into = at.now - item.start;
+    return into >= 0. && into < item.length && dueOnLap(item, at.lap, at.sectionStart, s.playedOut.count(i) > 0);
+}
+
+// Whether a sound playing through its laps, its block just moved, plays on: only as a song carried on past its own block,
+// over the laps its pattern skips, or on from a stage before the clock's that its block lay in before the move and lies
+// in still. Where its block is due now its voice is out of step with it, even with the clock outside it (the block moved
+// past the playhead), and moved on into a stage after the clock's, nothing would have started it yet: either way it
+// stops, and starts at its new place once the clock is in the block. Kept on, it went on from its old place, and on
+// through its new block. `was`: the sound before the move. `playedOut` as for dueOnLap.
+bool carriedOn(const Sound& item, const Sound& was, const LapPlace& at, bool playedOut) {
+    // Ended by the start of the clock's stage, read as inBlock reads it: a block reaching even a hair into the stage can
+    // start its sound there.
+    const auto earlier = [&](const Sound& x) { return at.sectionStart - x.start >= x.length; };
+    if (item.start >= at.sectionEnd - 1e-4) return false;  // moved on into a later stage
+    if (earlier(item) && earlier(was)) return true;        // carried on from a stage before, both before the move and now
+    return !dueOnLap(item, at.lap, at.sectionStart, playedOut);
+}
+
+// The same sound, field for field: one an edit left alone, wherever it is in the list now.
+bool sameSound(const Sound& a, const Sound& b) {
+    return a.file == b.file && a.name == b.name && a.start == b.start && a.length == b.length && a.in == b.in &&
+           a.volume == b.volume && a.loop == b.loop && a.through == b.through && a.clock == b.clock && a.every == b.every &&
+           a.phase == b.phase && a.after == b.after;
+}
+
+// Each sound's voice as the scene opens: 1000 + its place in the pack.
+void firstVoices(Scene& s) {
+    s.voices.clear();
+    for (std::size_t i = 0; i < s.pack->sounds.size(); ++i) s.voices.push_back(1000 + i);
+    s.nextVoice = 1000 + s.voices.size();
+}
+
+// An edit while the scene is open (the Studio's, every frame a block is dragged): a voice whose sound keeps its file,
+// looping or not as before, plays on as it was, at the sound's new volume, so changing one block or moving another
+// does not cut a song short. Stopping every voice, as before, left a song on a lap its pattern skips silent for the rest
+// of the scene.
+// Each sound is matched to itself before the edit: unchanged at its own place; else unchanged elsewhere, the nearest
+// place first, as a block taken out or put back before it moves it along the list by one (matched by place alone, a
+// song moved along was cut, and stayed silent on a lap its pattern skips; nearest, of two blocks alike the one taken
+// out is the one that stops); else the sound that was at its place, as the block itself was changed. It keeps that
+// sound's voice, where a pause left it and whether it has played out.
+// A sound moved (its start, or where it starts in its file) stops, and starts again at its new place once the clock is in
+// its block, as before; one playing through plays on only as a song carried on past its own block (carriedOn), which
+// has no place on this lap to start from. `was`: the pack before the edit; the scene already has the new one and its
+// clock.
+void carryVoices(Scene& s, const Pack& was) {
+    const auto& before = was.sounds;
+    const auto& edited = s.pack->sounds;
+    const auto at = lapPlace(s);
+    constexpr auto none = static_cast<std::size_t>(-1);
+    std::vector<std::size_t> self(edited.size(), none);  // by sound now: its place before the edit
+    std::vector<bool> found(before.size(), false);
+    const auto take = [&](std::size_t i, std::size_t k) {
+        self[i] = k;
+        found[k] = true;
+    };
+    for (std::size_t i = 0; i < edited.size() && i < before.size(); ++i)
+        if (sameSound(edited[i], before[i])) take(i, i);
+    for (std::size_t i = 0; i < edited.size(); ++i)
+        for (std::size_t d = 1; self[i] == none && (d <= i || i + d < before.size()); ++d) {
+            if (i + d < before.size() && !found[i + d] && sameSound(edited[i], before[i + d])) take(i, i + d);
+            else if (d <= i && i - d < before.size() && !found[i - d] && sameSound(edited[i], before[i - d])) take(i, i - d);
+        }
+    for (std::size_t i = 0; i < edited.size() && i < before.size(); ++i)
+        if (self[i] == none && !found[i]) take(i, i);
+    std::vector<std::uint64_t> voices(edited.size());
+    std::map<std::size_t, bool> sounding;
+    std::map<std::size_t, double> resumeAt;
+    std::set<std::size_t> playedOut;
+    for (std::size_t i = 0; i < edited.size(); ++i) {
+        const auto k = self[i];
+        if (k == none) {
+            voices[i] = s.nextVoice++;  // a sound the edit added
+            continue;
+        }
+        voices[i] = s.voices[k];
+        const auto& item = edited[i];
+        const auto& old = before[k];
+        bool keep = item.file == old.file && item.loop == old.loop;
+        if (keep && (item.start != old.start || item.in != old.in))
+            keep = item.through && carriedOn(item, old, at, s.playedOut.count(k) > 0);
+        if (!keep) {
+            sound::stop(voices[i], .05f);
+            continue;
+        }
+        if (item.volume != old.volume) sound::setVolume(voices[i], item.volume);
+        if (const auto on = s.sounding.find(k); on != s.sounding.end()) sounding[i] = on->second;
+        if (const auto paused = s.resumeAt.find(k); paused != s.resumeAt.end()) resumeAt[i] = paused->second;
+        if (s.playedOut.count(k)) playedOut.insert(i);
+    }
+    for (std::size_t k = 0; k < before.size(); ++k)
+        if (!found[k]) sound::stop(s.voices[k], .05f);  // a sound the edit took out
+    s.voices = std::move(voices);
+    s.sounding = std::move(sounding);
+    s.resumeAt = std::move(resumeAt);
+    s.playedOut = std::move(playedOut);
+}
+
+// The files a scene's sounds play from.
+std::vector<std::filesystem::path> soundFiles(const Scene& s) {
+    std::vector<std::filesystem::path> files;
+    if (s.pack && s.folder)
+        for (const auto& item : s.pack->sounds) files.push_back(*s.folder / L"sounds" / std::filesystem::u8path(item.file));
+    return files;
+}
+
 void updateSounds(Scene& s, const Timeline::Step& step) {
     const auto& sounds = s.pack->sounds;
-    const double now = s.timeline.time();
-    const bool running = s.timeline.playing();
+    const bool running = s.timeline.playing(), finished = s.timeline.finished();
     const double offset = audioOffset.load() / 1000.;
+    // Which time round its stage this is: read after the clock moved, so a wrap this frame already counts.
+    const auto at = lapPlace(s);
     for (std::size_t i = 0; i < sounds.size(); ++i) {
         const auto& item = sounds[i];
         const auto file = *s.folder / L"sounds" / std::filesystem::u8path(item.file);
         sound::prepare(file);
-        const auto id = voiceId(i);
-        const double into = now - item.start;
-        const bool inside = into >= 0. && into < item.length;
+        const auto id = s.voices[i];
+        const double into = at.now - item.start;
         auto& on = s.sounding[i];
         if (!running) {
-            if (on && !(item.through && s.timeline.finished())) sound::stop(id, .05f);
+            if (on && !(finished && playsPastEnd(item))) {
+                // Paused, a sound playing through its laps is picked up where it was, on whatever lap the clock is then.
+                if (item.through && !finished) {
+                    if (const auto heard = sound::position(id)) s.resumeAt[i] = *heard;
+                    else s.playedOut.insert(i);  // it ended as the scene paused
+                }
+                sound::stop(id, finished && item.through ? songFade : .05f);
+            }
             on = false;
             continue;
         }
-        if (item.through && on) {
-            // Plays on over loops until its own end or the scene's.
-            if (!sound::active(id)) on = false;
-            else {
+        if (const auto paused = s.resumeAt.find(i); !on && paused != s.resumeAt.end()) {
+            const double from = paused->second;
+            s.resumeAt.erase(paused);
+            on = sound::play(id, file, from, item.volume, item.loop);
+            if (on) {
                 sound::setRate(id, s.timeline.rate());
                 continue;
             }
-            if (!inside) continue;
         }
-        if (!inside) {
+        if (item.through && on) {
+            // Plays on over loops until its own end or the scene's.
+            if (sound::active(id)) {
+                sound::setRate(id, s.timeline.rate());
+                continue;
+            }
+            on = false;
+            s.playedOut.insert(i);
+        }
+        // On a lap its pattern skips, a sound is outside its block: it stops, unless it plays through and is playing.
+        if (!inBlock(s, i, at)) {
             if (on) sound::stop(id, .03f);
             on = false;
             continue;
@@ -3074,10 +3789,56 @@ void updateSounds(Scene& s, const Timeline::Step& step) {
             const auto heard = sound::position(id);
             restart = !heard || std::abs(*heard - want) > .03;
         }
-        if (restart) on = length > 0. && sound::play(id, file, want, item.volume, item.loop);
+        if (restart) {
+            on = length > 0. && sound::play(id, file, want, item.volume, item.loop);
+            if (on) s.playedOut.erase(i);  // started afresh (the pack went round to its start, say): it may end again
+        }
         // At the stage's speed, keeping its pitch.
         if (on) sound::setRate(id, s.timeline.rate());
     }
+}
+
+// A moment of every sound the playhead is over while it is dragged: several in a second, each a little longer than the
+// wait for the next, so a steady drag is heard without gaps. A place the pointer has left again is passed over.
+void updateGrains(Scene& s, double now) {
+    constexpr double apart = .07, lasts = .09;  // seconds
+    if (s.grainEnds > 0. && (now >= s.grainEnds || s.timeline.playing())) {
+        // Playing again, those in their blocks have been started afresh.
+        for (std::size_t i = 0; i < s.voices.size(); ++i)
+            if (!s.sounding[i]) sound::stop(s.voices[i], .03f);
+        s.grainEnds = 0.;
+    }
+    if (s.timeline.playing()) s.grainDue = false;
+    if (!s.grainDue || now < s.grainNext) return;
+    s.grainDue = false;
+    s.grainNext = now + apart;
+    const auto at = lapPlace(s);
+    for (std::size_t i = 0; i < s.pack->sounds.size(); ++i) {
+        const auto& item = s.pack->sounds[i];
+        if (!inBlock(s, i, at)) continue;
+        const auto file = *s.folder / L"sounds" / std::filesystem::u8path(item.file);
+        const double length = sound::length(file);
+        double want = item.in + at.now - item.start + audioOffset.load() / 1000.;
+        if (item.loop && length > 0.) want = std::fmod((std::max)(0., want), length);
+        if (want >= 0. && want < length && sound::play(s.voices[i], file, want, item.volume, false)) s.grainEnds = now + lasts;
+    }
+}
+
+// The clock put somewhere by hand. `heard`: what sounds there is heard for a moment, unless the scene plays on from it.
+void putAt(Scene& s, double seconds, bool heard) {
+    for (auto& p : s.people) p.carry.clear();
+    const bool playing = s.timeline.playing();
+    s.timeline.seek(seconds);
+    if (playing) s.timeline.play();
+    s.scrubbed = true;
+    clockPut(s);
+    // Only a moment heard from the last place is left to sound on. Paused and put elsewhere between two frames, as the
+    // Studio does it, the scene's own sounds are still going: left, a song went on for as long as the scene stood still.
+    if (s.grainEnds <= 0. || !heard || playing) sound::stopAll();
+    s.grainDue = heard && !playing;
+    s.sounding.clear();
+    s.resumeAt.clear();
+    s.playedOut.clear();
 }
 
 // The leading sound, while one plays, keeps the time.
@@ -3085,7 +3846,7 @@ void followSound(Scene& s) {
     for (std::size_t i = 0; i < s.pack->sounds.size(); ++i) {
         const auto& item = s.pack->sounds[i];
         if (!item.clock || item.loop || !s.sounding[i]) continue;
-        const auto heard = sound::position(voiceId(i));
+        const auto heard = sound::position(s.voices[i]);
         if (!heard) continue;
         s.timeline.follow(item.start + (*heard - item.in) - audioOffset.load() / 1000.);
         return;
@@ -3094,15 +3855,30 @@ void followSound(Scene& s) {
 
 void fire(Scene& s, const std::vector<const Event*>& events) {
     for (const auto* event : events) {
-        const auto actor = event->role < static_cast<int>(s.people.size()) ? s.people[event->role].cast.actor : 0;
-        due.push_back({event->action, event->value, event->extra, actor, event->restore});
+        auto* p = event->role < static_cast<int>(s.people.size()) ? &s.people[event->role] : nullptr;
+        Due one{event->action, event->value, event->extra, p ? p->cast.actor : 0, event->restore};
+        // What is done to somebody - their clothes, another mod's doing - waits until their body was seen to be a grown one,
+        // and is never done to a child: their part is an empty one. The camera's and Hex Appeal's own are done to no actor.
+        if (one.actor && !seenGrown(*p) && one.action.rfind("camera.", 0) != 0 && one.action.rfind("hexappeal.", 0) != 0) {
+            if (p->grown != 0) {
+                // The last of each, as a scene played from midway has it (Timeline::stateAt); of parts, which are named by the
+                // value, the last of each part.
+                auto& owed = p->owed;
+                const bool part = one.action.rfind("part.", 0) == 0;
+                owed.erase(std::remove_if(owed.begin(), owed.end(), [&](const Due& o) { return o.action == one.action && o.extra == one.extra && (!part || o.value == one.value); }), owed.end());
+                owed.push_back(std::move(one));
+                continue;
+            }
+            one.actor = 0;
+        }
+        due.push_back(std::move(one));
     }
 }
 
 // ---- The game's skeletons and clips ------------------------------------------------------------
 
 std::mutex rigLock;
-std::string rigStatus = "Reading the game's skeletons...";
+std::string rigStatus = TR_MARK("Reading the game's skeletons...");
 bool rigsDone = false;
 std::vector<std::shared_ptr<const Rig>> rigs;
 archive::Index gameClips;
@@ -3317,10 +4093,52 @@ std::shared_ptr<const FaceSource> faceSource(const Rig& rig, const std::string& 
     return made;
 }
 
+// The player's choice of faces (SimSettings::faceChoice).
+enum class FaceChoice { asMade, softer, gentle };
+FaceChoice faceChoice() { return static_cast<FaceChoice>(std::clamp(static_cast<int>(std::lround(simSettings().faceChoice)), 0, 2)); }
+// How long a face takes to come to that choice when it is changed while a scene plays, seconds; and a mild face to come in.
+constexpr float faceTurn = .5f;
+
+// The mild face Gentle has for whoever the scene gives none: the mouth of the game's own calm. Their eyes and brows stay
+// the game's, so they blink and look about as they did.
+const Expression& mildFace() {
+    static const Expression face = [] {
+        Expression e;
+        e.face = "calm";
+        e.part = "mouth";
+        return e;
+    }();
+    return face;
+}
+
+// Once a frame, before anyone's face is worked out. As the scene says, as made, the first is 1 and the others 0, so
+// faceOf is what it was before there was a choice, and nobody without a face of their own has one written.
+void turnFaces(Scene& s, float passed) {
+    const auto toward = [&](float now, float to) { return now < to ? (std::min)(to, now + passed / faceTurn) : (std::max)(to, now - passed / faceTurn); };
+    const auto choice = faceChoice();
+    const float soft = choice == FaceChoice::asMade ? 1.f : std::clamp(simSettings().faceGentle, 0.f, 1.f);
+    s.faceSoft = s.faceSoft < 0.f ? soft : toward(s.faceSoft, soft);
+    for (std::size_t role = 0; role < s.people.size(); ++role) {
+        const auto& own = s.pack->expressions;
+        const bool none = choice == FaceChoice::gentle &&
+                          std::none_of(own.begin(), own.end(), [&](const Expression& e) { return e.role == static_cast<int>(role); });
+        s.people[role].mild = toward(s.people[role].mild, none ? 1.f : 0.f);
+    }
+}
+
+Expression carriedFace(const Scene& s, const Expression& face, const Lap& lap) {
+    return carriedBlock(s.pack->expressions, face, lap, &Expression::fadeIn, &Expression::fadeOut, [&](const Expression& other) {
+        return other.role == face.role && other.face == face.face && other.part == face.part;
+    });
+}
+
 std::vector<BodyPose::FaceMove> faceOf(const Scene& s, const Performer& p, int role, double time) {
     std::vector<BodyPose::FaceMove> moves;
-    if (!s.pack || (s.pack->expressions.empty() && s.liveFaces.empty()) || !p.binding || !p.binding->rig || !simSettings().faces) return moves;
+    if (!s.pack || (s.pack->expressions.empty() && s.liveFaces.empty() && p.mild <= 0.f) || !p.binding || !p.binding->rig || !simSettings().faces) return moves;
     auto faces = s.pack->expressions;
+    // Over the seam of a lap the player's Loop carries over, a face that lies on both sides of it stays on.
+    if (const auto lap = s.timeline.lap(); lap.carries())
+        for (auto& face : faces) face = carriedFace(s, face, lap);
     // Added faces keep the live clock: put on the timeline's as far into them as they are now.
     for (auto e : s.liveFaces) {
         e.start = static_cast<float>(time - (s.liveClock - e.start));
@@ -3334,10 +4152,14 @@ std::vector<BodyPose::FaceMove> faceOf(const Scene& s, const Performer& p, int r
         FaceArea part;  // the part of the face it keeps to; `other` for the whole face
     };
     std::vector<On> on;
-    float mouth = 0.f;
+    float mouth = 0.f, given = 0.f;
     for (const auto& e : faces) {
         if (e.role != role) continue;
-        const float weight = e.weightAt(static_cast<float>(time));
+        float weight = e.weightAt(static_cast<float>(time));
+        given += weight;
+        // Softened by the player's choice: what a face shows, not what it does. A mouth opened to sing or to meet
+        // something, eyes shut and a blink are as wide as the scene has them, or lids would hang half closed.
+        if (s.faceSoft != 1.f && e.face != "mouth open" && e.face != "eyes closed" && e.face != "blink") weight *= s.faceSoft;
         if (weight <= 1e-3f) continue;
         auto source = faceSource(*p.binding->rig, e.face, p.ownFaces);
         if (!source || !source->clip || source->clip->frames == 0) continue;
@@ -3346,6 +4168,12 @@ std::vector<BodyPose::FaceMove> faceOf(const Scene& s, const Performer& p, int r
         on.push_back({&e, weight, std::move(source), open ? FaceArea::other : faceAreaNamed(e.part)});
     }
     mouth = (std::min)(mouth, 1.f);
+    // The mild face gives way to one another mod puts on them meanwhile, as far as that one is in.
+    if (const float weight = p.mild * s.faceSoft * (1.f - (std::min)(given, 1.f)); weight > 1e-3f) {
+        const auto& mild = mildFace();
+        auto source = faceSource(*p.binding->rig, mild.face, p.ownFaces);
+        if (source && source->clip && source->clip->frames) on.push_back({&mild, weight, std::move(source), faceAreaNamed(mild.part)});
+    }
     // How much of a face a bone takes: all of it for a whole face; for a face kept to one part, all of it in that part
     // and a share fading out across the skin around it, so the rest of the face stays the game's without a step between.
     const auto shareOf = [](const On& face, std::size_t b) {
@@ -3484,7 +4312,8 @@ void listenFrames() {
 }
 
 // Characters asked about for castable and not asked again for 10 s are watched no longer (unless a scene has them); the
-// answers are kept a while longer, then forgotten too.
+// answers are kept for as long as they are there, so that one measured earlier can still be fetched from where the game
+// does not draw them.
 void forgetCastChecks() {
     static std::uint64_t lookedAt = 0;
     const auto now = ticks();
@@ -3499,7 +4328,7 @@ void forgetCastChecks() {
                 c.watching = false;
                 stale.push_back(it->first);
             }
-            it = now - c.askedAt > 120000 && !c.watching ? castChecks.erase(it) : std::next(it);
+            it = now - c.askedAt > 120000 && !c.watching && (c.answer < 0 || !actorAlive(it->first)) ? castChecks.erase(it) : std::next(it);
         }
     }
     if (stale.empty()) return;
@@ -3514,23 +4343,61 @@ void forgetCastChecks() {
     }
 }
 
+void useBindings(const std::vector<std::shared_ptr<const Binding>>& found) {
+    setBindings(found);
+    // A part can be kept for a body: for any the installed game's people have (core/cast.h).
+    std::vector<std::string> bodies;
+    for (const auto& binding : found)
+        if (standsAsPerson(*binding)) bodies.push_back(binding->rig->path);
+    cast::alsoBodies(bodies);
+}
+
+// New people may be on a creature's skeleton of their own, as the harpies are. Who the game's people are is read meanwhile
+// (game/people.cpp), and that can take its time: nobody else waits for it.
+void readNewRigs(std::vector<std::shared_ptr<const Binding>> found) {
+    while (censusUnderWay.load()) Sleep(100);
+    const auto* census = liveCensus.load(std::memory_order_acquire);
+    if (!census) return;
+    const auto before = found.size();
+    for (const auto& [path, entry] : census->skeletons) {
+        if (std::any_of(found.begin(), found.end(), [&](const auto& had) { return had->rig->path == path; })) continue;
+        try {
+            std::string error;
+            if (auto binding = bindRig(std::make_shared<const Rig>(readRig(path, archive::read(entry))), error)) found.push_back(std::move(binding));
+            else LOG("The skeleton %s can't be used: %s.", path.c_str(), error.c_str());
+        } catch (const std::exception& error) {
+            LOG("The skeleton %s can't be read: %s.", path.c_str(), error.what());
+        }
+    }
+    if (found.size() == before) return;
+    useBindings(found);
+    LOG("Read %zu skeletons of new people.", found.size() - before);
+}
+
 void readRigs(std::filesystem::path root) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     try {
         unsigned unreadable = 0;
-        constexpr std::string_view models = "character/model/1_pc/";
+        constexpr std::string_view models = "character/model/1_pc/", harpy = "character/model/2_mon/cd_m0047_00_karanda/";
         constexpr std::string_view variations = "character/binary/skeletonvariation/1_pc/";
         const auto headFile = [&](std::string_view path) {
             return path.size() > 5 && path.substr(path.size() - 5) == ".pabc" && path.substr(0, variations.size()) == variations &&
                    path.find("/head/head/") != path.npos;
         };
-        auto index = archive::scan(root, {".pab", ".paa", ".pabc"}, [&](std::string_view path) {
+        const auto wanted = [&](std::string_view path) {
             const auto type = path.size() > 4 ? path.substr(path.size() - 4) : std::string_view();
-            // Body clips, the faces' clips F.A.P.S uses, and the heads' skeleton variations.
-            return (type == ".pab" && path.substr(0, models.size()) == models) ||
+            // The people's skeletons and the harpies', body clips, the faces' clips F.A.P.S uses, and the heads' variations.
+            return (type == ".pab" && (path.substr(0, models.size()) == models || path.substr(0, harpy.size()) == harpy)) ||
                    (type == ".paa" && path.substr(0, playedMotions.size()) == playedMotions && path.find("/99_") == path.npos) ||
                    faceClipFile(path) || headFile(path);
-        }, &unreadable);
+        };
+        archive::Index index;
+        // What a DLC brings is in its own folder: a new people's skeleton, and clips.
+        for (const auto& folder : archive::roots(root)) {
+            unsigned failed = 0;
+            for (auto& [path, entry] : archive::scan(folder, {".pab", ".paa", ".pabc"}, wanted, &failed)) index[path] = std::move(entry);
+            unreadable += failed;
+        }
         auto faces = takeFaceClips(index);
         archive::Index heads;
         for (auto it = index.begin(); it != index.end();) {
@@ -3561,7 +4428,7 @@ void readRigs(std::filesystem::path root) {
             it = index.erase(it);
         }
         LOG("Read %zu character skeletons and listed %zu of the game's clips and %zu of its face clips.", found.size(), index.size(), faces.size());
-        setBindings(found);
+        useBindings(found);
         // Each skeleton's heads: character/model/1_pc/2_phw/phw_01.pab wears those under
         // character/binary/skeletonvariation/1_pc/2_phw/head/head/.
         for (const auto& rig : read) {
@@ -3583,16 +4450,19 @@ void readRigs(std::filesystem::path root) {
             LOG("[face] %zu heads for %s.", worn.size(), rig->path.c_str());
             setFaceHeads(rig->path, std::move(worn));
         }
-        std::lock_guard guard(rigLock);
-        rigs = std::move(read);
-        gameClips = std::move(index);
-        faceClips = std::move(faces);
-        rigsDone = !found.empty();
-        rigStatus = rigsDone ? "" : "The game's character skeletons could not be read.";
+        {
+            std::lock_guard guard(rigLock);
+            rigs = std::move(read);
+            gameClips = std::move(index);
+            faceClips = std::move(faces);
+            rigsDone = !found.empty();
+            rigStatus = rigsDone ? "" : TR_MARK("The game's character skeletons could not be read.");
+        }
+        readNewRigs(std::move(found));
     } catch (const std::exception& error) {
         LOG_ERR("The game's skeletons could not be read: %s", error.what());
         std::lock_guard guard(rigLock);
-        rigStatus = "The game's character skeletons could not be read.";
+        rigStatus = TR_MARK("The game's character skeletons could not be read.");
     }
 }
 
@@ -3631,6 +4501,26 @@ void readCameras(const Pack& pack, const std::filesystem::path& folder, std::map
     }
 }
 
+namespace {
+// Somebody chosen for a role, by the game's own id for them: another mod names none (api.cpp). Chosen by name and no
+// longer there, nobody: who stands at their address now was never chosen.
+Performer chosen(Cast cast) {
+    std::string id;
+    if (cast.actor && cast.actor != playerActor() && characterId(cast.actor, id)) {
+        if (cast.id.empty()) cast.id = id;
+        else if (cast.id != id) {
+            LOG("%s, chosen for a part, is no longer there; %s stands in their place, who was not chosen.", cast.id.c_str(), id.c_str());
+            cast.actor = 0;
+        }
+    }
+    Performer p;
+    p.cast = std::move(cast);
+    watchActor(p.cast.actor, true);
+    knowGrown(p);
+    return p;
+}
+}
+
 void open(std::shared_ptr<const Pack> pack, std::shared_ptr<const std::filesystem::path> folder, std::vector<Cast> cast, PlayFlags flags) {
     clearProbes();
     auto made = std::make_unique<Scene>();
@@ -3640,6 +4530,7 @@ void open(std::shared_ptr<const Pack> pack, std::shared_ptr<const std::filesyste
     if (flags.playerFree || flags.walkAlong)
         LOG("A scene opens%s%s.", flags.playerFree ? ", leaving the player the game's" : "", flags.walkAlong ? ", walking along with its characters" : "");
     made->pack = pack;
+    firstVoices(*made);
     made->folder = folder;
     made->motions.folder(*folder);
     // Read every motion before the scene starts, here rather than on the game's thread.
@@ -3647,12 +4538,10 @@ void open(std::shared_ptr<const Pack> pack, std::shared_ptr<const std::filesyste
     for (const auto& item : pack->sounds) sound::prepare(*folder / L"sounds" / std::filesystem::u8path(item.file));
     readCameras(*pack, *folder, made->cameras);
     made->timeline.load(pack);
+    made->exact = exactOn.load();
     made->people.resize(pack->roles.size());
     made->last = clockSeconds();
-    for (std::size_t i = 0; i < made->people.size() && i < cast.size(); ++i) {
-        made->people[i].cast = cast[i];
-        watchActor(cast[i].actor, true);
-    }
+    for (std::size_t i = 0; i < made->people.size() && i < cast.size(); ++i) made->people[i] = chosen(cast[i]);
     std::lock_guard guard(lock);
     retire(scene);
     made->serial = ++serials;
@@ -3674,38 +4563,39 @@ void edit(std::shared_ptr<const Pack> pack) {
     for (const auto& clip : pack->clips) motions.get(clip.motion);
     std::lock_guard guard(lock);
     if (!scene) return;
-    const auto time = scene->timeline.time();
     const bool playing = scene->timeline.playing();
-    if (pack->sounds.size() != scene->pack->sounds.size() ||
-        !std::equal(pack->sounds.begin(), pack->sounds.end(), scene->pack->sounds.begin(),
-                    [](const Sound& a, const Sound& b) { return a.file == b.file && a.start == b.start && a.in == b.in && a.volume == b.volume; })) {
-        sound::stopAll();
-        scene->sounding.clear();
-    }
+    const auto was = scene->pack;
     scene->pack = pack;
     scene->original = original;
     scene->motions = std::move(motions);
     if (scene->folder) readCameras(*pack, *scene->folder, scene->cameras);
-    scene->timeline.load(pack);
-    scene->timeline.seek(time);
+    scene->cameraGrounds.clear();
+    // At the same time, and on the same lap of the same stage: an edit is not a new start (Timeline::reload).
+    scene->timeline.reload(pack);
     if (playing) scene->timeline.play();
+    carryVoices(*scene, *was);
     const auto before = scene->people.size();
     for (std::size_t i = pack->roles.size(); i < before; ++i) {
         auto& p = scene->people[i];
         if (p.held) holdCharacter(p.cast.actor, false);
         setPose(p.cast.actor, nullptr);
-        watchActor(p.cast.actor, false);
+        stopWatching(p.cast.actor);
     }
     scene->people.resize(pack->roles.size());
-    for (auto& p : scene->people) p.moved = false;  // Marks may have changed.
+    for (auto& p : scene->people) {  // Marks may have changed.
+        p.moved = false;
+        p.stand.reset();
+    }
 }
 
 void setCast(std::size_t role, const Cast& cast) {
     std::lock_guard guard(lock);
     if (!scene || role >= scene->people.size()) return;
     auto& p = scene->people[role];
-    if (p.cast.actor == cast.actor) {
+    if (p.cast.actor == cast.actor && (cast.id.empty() || p.cast.id.empty() || cast.id == p.cast.id)) {
+        const auto id = p.cast.id;
         p.cast = cast;
+        if (p.cast.id.empty()) p.cast.id = id;
         p.measureIn = 0;
         return;
     }
@@ -3720,22 +4610,29 @@ void setCast(std::size_t role, const Cast& cast) {
     if (p.cast.actor && !stillCast(p.cast.actor)) {
         if (p.held) holdCharacter(p.cast.actor, false);
         setPose(p.cast.actor, nullptr);
-        watchActor(p.cast.actor, false);
+        stopWatching(p.cast.actor);
     }
-    p = Performer{};
-    p.cast = cast;
-    watchActor(cast.actor, true);
-    if (cast.actor) readPlacement(cast.actor, p.home);
+    p = chosen(cast);
+    scene->leftAt = -1e9;
+    if (p.cast.actor) readPlacement(p.cast.actor, p.home);
     if (role == 0) {
         scene->anchored = false;
-        for (auto& other : scene->people) other.moved = false;
+        for (auto& other : scene->people) {
+            other.moved = false;
+            other.stand.reset();
+        }
     }
 }
 
 void play() {
     std::lock_guard guard(lock);
     if (!scene) return;
-    if (scene->timeline.finished() || scene->timeline.time() >= scene->timeline.duration() - 1e-3) scene->timeline.seek(0.);
+    if (scene->timeline.finished() || scene->timeline.time() >= scene->timeline.duration() - 1e-3) {
+        scene->timeline.seek(0.);
+        scene->resumeAt.clear();
+        scene->playedOut.clear();
+        clockPut(*scene);
+    }
     // Starting midway, the outfit and whatever else the scene changed by then are changed first.
     fire(*scene, scene->scrubbed ? scene->timeline.stateAt(scene->timeline.time()) : std::vector<const Event*>{});
     scene->scrubbed = false;
@@ -3750,18 +4647,172 @@ void pause() {
 
 void seek(double seconds) {
     std::lock_guard guard(lock);
-    if (!scene) return;
-    const bool playing = scene->timeline.playing();
-    scene->timeline.seek(seconds);
-    if (playing) scene->timeline.play();
-    scene->scrubbed = true;
-    sound::stopAll();
-    scene->sounding.clear();
+    if (scene) putAt(*scene, seconds, false);
 }
 
-void runNow(const std::string& action, std::uintptr_t actor, const std::string& value, const std::string& extra) {
+void scrub(double seconds) {
     std::lock_guard guard(lock);
-    if (soon.size() < 256) soon.push_back({action, value, extra, actor, false});
+    if (scene) putAt(*scene, seconds, true);
+}
+
+void step(int frames) {
+    std::lock_guard guard(lock);
+    if (!scene) return;
+    auto& s = *scene;
+    s.timeline.pause();
+    const auto moved = s.timeline.step(frames / 30.);
+    for (auto& p : s.people) p.carry.clear();
+    fire(s, moved.fired);
+    clockPut(s);
+    // As after a scrub, sounds are found again from the clock once it runs.
+    sound::stopAll();
+    s.sounding.clear();
+    s.resumeAt.clear();
+}
+
+bool goTo(std::size_t section) {
+    float start = 0.f;
+    {
+        std::lock_guard guard(lock);
+        if (!scene || section >= scene->pack->sections.size()) return false;
+        start = scene->pack->sections[section].start;
+    }
+    seek(start);
+    std::lock_guard guard(lock);
+    if (!scene) return false;
+    auto& s = *scene;
+    // Everyone goes over to it as they do to a stage moved on to, and a scene that plays has what was changed by then.
+    const double now = clockSeconds();
+    for (auto& p : s.people) blendFromShown(p, now, simSettings().jumpBlend, simSettings().jumpEase);
+    if (s.timeline.playing()) {
+        fire(s, s.timeline.stateAt(start));
+        s.scrubbed = false;
+    }
+    return true;
+}
+
+namespace {
+// With the lock held: whether the toggle has this character's gear hidden. Never a child's, and nobody's before they are
+// known to be grown.
+bool gearHiddenOf(const Scene& s, const Performer& p) {
+    if (!p.cast.actor || p.grown != 1) return false;
+    const auto own = s.gearOf.find(p.cast.actor);
+    return own != s.gearOf.end() ? own->second : s.gearHidden;
+}
+const Performer* castAs(const Scene& s, std::uintptr_t actor) {
+    const auto found = std::find_if(s.people.begin(), s.people.end(), [&](const Performer& p) { return p.cast.actor == actor; });
+    return actor && found != s.people.end() ? &*found : nullptr;
+}
+
+// Whether an action takes something off somebody, or puts something else on them; showing it again takes nothing.
+bool undresses(const std::string& action, const std::string& value) {
+    if (action == "part.hide" || action == "outfit.wear") return true;
+    return action.rfind("outfit.", 0) == 0 && actions::yes(value);
+}
+// Somebody known by who they are is a yes at once, wherever they are (castable). Before anything is done to them all the same
+// their body is looked at, if the game draws them: 0 when it is a child's, -1 for the moment it takes to be told.
+int drawnGrown(std::uintptr_t actor, const std::string& id) {
+    std::lock_guard held(castLock);
+    auto& c = castChecks[actor];
+    if (c.id != id) return -1;
+    if (c.measured) return c.answer;
+    const auto now = ticks();
+    c.askedAt = now;
+    if (!c.watching) {
+        watchActor(actor, true);
+        c.watching = true;
+        c.watchedAt = now;
+    }
+    std::shared_ptr<const Binding> binding;
+    std::vector<Matrix> locals;
+    if (actorBuild(actor, binding, locals) && binding)
+        if (Fit fit(binding); fit.measure(locals)) {
+            c.measured = true;
+            if (saysChild(id, fit)) {
+                c.answer = 0;
+                c.childs = childsBody(id, fit);
+                c.answeredAt = now;
+                LOG("A character known as grown is drawn with a child's body: left alone.");
+            }
+            return c.answer;
+        }
+    return now - c.watchedAt < 500 ? -1 : c.answer;
+}
+// The same of the player's character. The game's three are known; a later update's is looked at as well, and is a child by who
+// they are or by a child's body, never by their height or face.
+int playedGrown(std::uintptr_t actor) {
+    std::string id;
+    if (!characterId(actor, id)) return 1;
+    if (playedChild(id)) return 0;
+    if (listedGrown(id)) return 1;
+    std::lock_guard held(castLock);
+    auto& c = castChecks[actor];
+    if (c.id != id) {
+        c = {};
+        c.id = id;
+    }
+    if (c.childs) return 0;
+    const auto now = c.askedAt = ticks();
+    if (!c.watching) {
+        watchActor(actor, true);
+        c.watching = true;
+        c.watchedAt = now;
+    }
+    std::shared_ptr<const Binding> binding;
+    std::vector<Matrix> locals;
+    if (actorBuild(actor, binding, locals) && binding)
+        if (Fit fit(binding); fit.measure(locals)) {
+            if (!saysPlayedChild(id, fit)) return 1;
+            c.answer = 0;
+            c.measured = c.childs = true;
+            c.answeredAt = now;
+            return 0;
+        }
+    return now - c.watchedAt < 500 ? -1 : 1;
+}
+// Whether it may be done to them, in a scene or out of one: 1 to the player, a grown person or what is no person (a
+// horse's tack), 0 never, -1 while it is not known yet.
+int mayUndress(std::uintptr_t actor) {
+    std::string id;
+    if (!actor) return 1;
+    if (actor == playerActor()) return playedGrown(actor);
+    if (characterId(actor, id) && !humanId(id) && !childId(id)) return 1;
+    const int may = castable(actor);
+    return may == 1 ? drawnGrown(actor, id) : may;
+}
+}
+
+bool hideGear(bool hidden) {
+    std::lock_guard guard(lock);
+    // A scene that has come to its end has given everything back: nothing would say when to give it back again.
+    if (!scene || scene->timeline.finished()) return false;
+    scene->gearHidden = hidden;
+    scene->gearOf.clear();
+    return true;
+}
+
+bool hideGear(std::uintptr_t actor, bool hidden) {
+    std::lock_guard guard(lock);
+    const auto* p = scene && !scene->timeline.finished() ? castAs(*scene, actor) : nullptr;
+    if (!p || p->child) return false;
+    scene->gearOf[actor] = hidden;
+    return true;
+}
+
+bool gearHidden(std::uintptr_t actor) {
+    std::lock_guard guard(lock);
+    const auto* p = scene ? castAs(*scene, actor) : nullptr;
+    return p && gearHiddenOf(*scene, *p);
+}
+
+bool runNow(const std::string& action, std::uintptr_t actor, const std::string& value, const std::string& extra) {
+    if (undresses(action, value) && !mayUndress(actor)) {
+        LOG("\"%s\" was asked for on someone who may not be undressed; it is not done.", action.c_str());
+        return false;
+    }
+    std::lock_guard guard(lock);
+    if (soon.size() < 256) soon.push_back({action, value, extra, actor, false, ticks()});
+    return true;
 }
 
 bool trigger(const std::string& named) {
@@ -3811,52 +4862,91 @@ float keptAway() {
 #endif
 }
 
-void keepClear(const Scene& s, XMVECTOR& eye, FXMVECTOR forward, const Performer* subject) {
-    const auto clear = [&](FXMVECTOR head, float least) {
+// Told by whoever asks the camera (stage.h, keepCloseCharacters): the game no longer hides who the camera comes close to.
+std::atomic<bool> closeKept{false};
+// With nobody hidden for being close, a directed view need only stay out of the head itself: the head's ball is some
+// 0.1 m across each way from a point 0.1 m above the joint, and the game's lens cuts off what is nearer than its
+// near plane.
+constexpr float nearestWhenKept = .3f;
+
+// `onward`: a head behind the eye - a shot from just before a face, looking away from it - has it go on the way it looks
+// instead, where that takes it into nobody else's: backing out, it would go through the head and film the back of it.
+void keepClear(const Scene& s, XMVECTOR& eye, FXMVECTOR forward, const Performer* subject, float fromSubject, float fromOthers, bool onward = false) {
+    const auto there = [](const Performer& p) { return p.hasShown && p.cast.actor; };
+    const auto headOf = [&](const Performer& p) { return sceneToWorld(s, modelToScene(p, load(p.shown.place[sHead]))); };
+    const auto clear = [&](const Performer& who, float least) {
         const float reach = (std::max)(least, keptAway());
-        const auto away = eye - head;
+        const auto away = eye - headOf(who);
         const float along = XMVectorGetX(XMVector3Dot(away, forward)), near2 = XMVectorGetX(XMVector3LengthSq(away));
         if (near2 >= reach * reach) return;
-        const float back = along + std::sqrt((std::max)(0.f, along * along - near2 + reach * reach));
-        eye -= forward * back;
+        const float half = std::sqrt((std::max)(0.f, along * along - near2 + reach * reach));
+        // (Not for the player's own distance, which is told as backing out, and can be metres.)
+        if (onward && along > 0.f && reach <= least) {
+            const auto on = eye + forward * (half - along);
+            if (std::none_of(s.people.begin(), s.people.end(), [&](const Performer& p) {
+                    return &p != &who && there(p) && XMVectorGetX(XMVector3Length(on - headOf(p))) < (&p == subject ? fromSubject : fromOthers);
+                })) {
+                eye = on;
+                return;
+            }
+        }
+        eye -= forward * (along + half);
     };
     for (const auto& other : s.people)
-        if (&other != subject && other.hasShown && other.cast.actor)
-            clear(sceneToWorld(s, modelToScene(other, load(other.shown.place[sHead]))), mmdClearOthers);
-    if (subject && subject->hasShown) clear(sceneToWorld(s, modelToScene(*subject, load(subject->shown.place[sHead]))), mmdNearestShot);
+        if (&other != subject && there(other)) clear(other, fromOthers);
+    if (subject && subject->hasShown) clear(*subject, fromSubject);
     // Never under the ground the scene stands on.
     eye = XMVectorSetY(eye, (std::max)(XMVectorGetY(eye), s.anchor[1] + .05f));
 }
 }  // namespace
 
-bool cameraView(float gameFieldOfView, CameraView& view) {
-    std::lock_guard guard(lock);
-    if (!scene || !scene->anchored || scene->pack->cameras.empty()) return false;
-    auto& s = *scene;
-    const double now = s.timeline.time();
+void keepCloseCharacters(bool kept) { closeKept.store(kept, std::memory_order_relaxed); }
+float nearestToSubject() { return closeKept.load(std::memory_order_relaxed) ? nearestWhenKept : mmdNearestShot; }
+float nearestToOthers() { return closeKept.load(std::memory_order_relaxed) ? nearestWhenKept : mmdClearOthers; }
+
+namespace {
+// ---- The player's correction of MMD cameras (stage.h, CameraCorrection) ------------------------------
+
+// As last told (correctCamera): any thread tells, the game's and the render thread read.
+std::atomic<bool> correctionOn{false}, correctionAutomatic{true};
+std::atomic<float> correctionOffset{0.f};
+
+CameraCorrection correctionNow() {
+    CameraCorrection now;
+    now.on = correctionOn.load(std::memory_order_relaxed);
+    now.automatic = correctionAutomatic.load(std::memory_order_relaxed);
+    now.offset = correctionOffset.load(std::memory_order_relaxed);
+    return now;
+}
+
+// The MMD camera block a moment of the pack is on, as filmAsMade chooses it: where blocks overlap, the last of them.
+const Camera* cameraAt(const Scene& s, double t) {
     const Camera* chosen = nullptr;
     for (const auto& camera : s.pack->cameras)
-        if (now >= camera.start && now < camera.start + camera.length) chosen = &camera;
-    if (!chosen) return false;
-    const auto track = s.cameras.find(chosen->file);
-    if (track == s.cameras.end() || track->second.empty() || s.people.empty()) return false;
-    const auto role = static_cast<std::size_t>(std::clamp(chosen->role, 0, static_cast<int>(s.people.size()) - 1));
-    auto& p = s.people[role];
-    if (!p.fit || !p.fit->measured() || !p.everShown) return false;
+        if (t >= camera.start && t < camera.start + camera.length) chosen = &camera;
+    return chosen;
+}
+const Camera* cameraNow(const Scene& s) { return cameraAt(s, s.timeline.time()); }
+// Its frame there, 30 a second.
+float cameraFrame(const Camera& camera, double t) { return static_cast<float>((t - camera.start + camera.in) * 30.); }
+// The role a camera block is laid over, of a scene with roles.
+std::size_t filmedRole(const Scene& s, const Camera& camera) {
+    return static_cast<std::size_t>(std::clamp(camera.role, 0, static_cast<int>(s.people.size()) - 1));
+}
 
-    // The camera was made for the body in the motion the character plays, in that motion's own space (an MMD motion
-    // keeps MMD's, 8 cm a unit). Where that body's landmarks are this moment, and where the character's are.
-    const auto lap = s.timeline.lap();
-    const auto layers = roleAt(*s.pack, static_cast<int>(role), now, [&](const std::string& name) { return motionOf(s, name); }, &lap);
+// The body a role's camera landmarks come from at a moment, as filmAsMade finds it: the clip they play (the strongest
+// that is not an overlay), or between their clips the one they last played, held at its end - or, before their first,
+// the one to come. `into`: how far into it, seconds. `together`: it is played in the space its file shares with the
+// other dancers' (Clip::shared), so their bodies are where the camera's author saw them. Null with nothing to go by.
+const Motion* cameraSource(Scene& s, std::size_t role, double now, const Lap* lap, double& into, bool* together = nullptr) {
+    const auto layers = roleAt(*s.pack, static_cast<int>(role), now, [&](const std::string& name) { return motionOf(s, name); }, lap);
     const RoleLayer* strongest = nullptr;
     for (const auto& layer : layers)
         if (!layer.overlay && (!strongest || layer.weight > strongest->weight)) strongest = &layer;
     const Motion* source = strongest && strongest->clip ? motionOf(s, strongest->clip->motion) : nullptr;
-    double into = strongest ? strongest->seconds : 0.;
+    into = strongest ? strongest->seconds : 0.;
+    if (together) *together = source && strongest->clip->shared;
     if (!source) {
-        // Between the filmed character's clips, or after their last (a duet whose two dances end apart), the camera
-        // goes on: its shots are laid over the clip they last played, held at its end - or, before their first, over
-        // the clip to come - and over the pose they were last shown in.
         const Clip* last = nullptr;
         const Clip* next = nullptr;
         for (const auto& clip : s.pack->clips) {
@@ -3874,55 +4964,184 @@ bool cameraView(float gameFieldOfView, CameraView& view) {
             const double length = source->duration();
             const double t = last ? use->in + use->length * use->speed : use->in;
             into = use->loop && length > 1e-3 ? std::fmod(t, length) : (std::min)(t, length);
+            if (together) *together = use->shared;
         }
     }
-    if (!source || source->places.empty() || !(source->leg > 0.f)) return false;
-    MotionSample sample;
-    sampleMotion(*source, static_cast<float>(into), sample);
-    constexpr float unit = .08f;  // metres in an MMD unit
-    const auto& from = sample.place;
-    const auto& to = p.shown.place;
-    const auto span = [](const Vec3& a, const Vec3& b) { return XMVectorGetX(XMVector3Length(load(a) - load(b))); };
-    // Their legs set their size; above the hips their trunk may be longer or shorter than the source's, within reason.
-    const float lower = unit * p.fit->leg() / source->leg;
-    const float sourceTrunk = span(from[sNeck], from[sPelvis]), bodyTrunk = span(to[sNeck], to[sPelvis]);
-    const float upper = sourceTrunk > .05f && bodyTrunk > .05f ? std::clamp(unit * bodyTrunk / sourceTrunk, lower * .6f, lower * 1.6f) : lower;
-    // Heights from MMD's own ground, where the camera's space has it.
-    const float ground = mmdGroundOffset(*source);
-    std::vector<MmdMark> marks;
-    const auto mark = [&](const Vec3& at, const Vec3& on, float scale) {
-        marks.push_back({{at[0] / unit, (at[1] + ground) / unit, at[2] / unit}, on, scale});
-    };
-    mark({from[sPelvis][0], -ground, from[sPelvis][2]}, {to[sPelvis][0], 0.f, to[sPelvis][2]}, lower);
-    mark(from[sPelvis], to[sPelvis], lower);
-    // Not the neck: skeletons put that joint at different heights up the neck (MMD's sits just under the head), so a
-    // point near the head would be stretched along a neck of another length.
-    for (const int slot : {sSpine2, sHead})
-        if (source->has[slot]) mark(from[slot], to[slot], upper);
+    if (!source || source->places.empty() || !(source->leg > 0.f)) return nullptr;
+    return source;
+}
 
-    const float frame = static_cast<float>((now - chosen->start + chosen->in) * 30.);
+// MMD's ground against a motion's floor as the importer really put it, found once for each motion of the scene and
+// kept: finding it reads every frame of the motion.
+float cameraGround(Scene& s, const Motion& motion) {
+    const auto known = s.cameraGrounds.find(&motion);
+    if (known != s.cameraGrounds.end()) return known->second;
+    const float ground = mmdGroundOf(motion);
+    s.cameraGrounds.emplace(&motion, ground);
+    return ground;
+}
+
+// Told by whoever drives the camera (stage.h, filmThroughOwnLens): MMD's field of view can be set in the game's lens.
+std::atomic<bool> ownLens{false};
+
+// An MMD camera's view. The camera was made for every dancer of its dance at once, each where the others see them; the
+// characters are of other sizes, so it cannot stand right for all of them. It is laid over each dancer in turn, and
+// stands where those say, each counting by how much the shot is of them (mmdShotShare): a portrait is laid over the one
+// it is of. (Laid over the first role alone, as it was up to dev 0.6.106, a portrait of the fifth dancer in Roly Poly
+// was aimed by where the first stood, and in the game's wider lens it went by the first's distance too: into the
+// fifth's face, but for the 0.9 m it was kept off.) A dancer whose motion is not of the same dance has no such place,
+// and a camera that films only one is laid over them alone.
+bool film(Scene& s, float gameFieldOfView, const CameraCorrection& correction, CameraView& view) {
+    const double now = s.timeline.time();
+    const Camera* const chosen = cameraNow(s);
+    if (!chosen) return false;
+    const auto track = s.cameras.find(chosen->file);
+    if (track == s.cameras.end() || track->second.empty() || s.people.empty()) return false;
+    const auto role = filmedRole(s, *chosen);
+    if (!s.people[role].fit || !s.people[role].fit->measured() || !s.people[role].everShown) return false;
+
+    const float frame = cameraFrame(*chosen, now);
     auto key = sampleMmdCamera(track->second, frame);
     // Settings > Advanced > Animation > MMD: the camera's field of view and distance, as multiples of its own.
     const auto mmd = tuning::current(tuning::Group::mmd);
     if (mmd[tuning::Key::cameraFov] != 1.f) key.fieldOfView *= mmd[tuning::Key::cameraFov];
     const float distance = mmd[tuning::Key::cameraDistance] != 1.f ? chosen->distance * mmd[tuning::Key::cameraDistance] : chosen->distance;
-    MmdView shot;
-    if (!mmdShotOnBody(key, marks, gameFieldOfView, distance, shot)) return false;
-    const auto spot = spotOf(p);
-    const auto turn = XMQuaternionRotationAxis(XMVectorSet(0, 1, 0, 0), spot.yaw + s.anchorYaw);
-    const auto forward = XMVector3Normalize(XMVector3Rotate(load(shot.forward), turn));
-    const auto up = XMVector3Normalize(XMVector3Rotate(load(shot.up), turn));
-    auto eye = sceneToWorld(s, modelToScene(p, load(shot.eye)));
-    keepClear(s, eye, forward, &p);
+    constexpr float unit = .08f;  // metres in an MMD unit
+    // Through its own lens it stands where MMD has it. Otherwise the game's lens stays, and the camera moves along its
+    // view until whoever it films is as large in the picture.
+    const bool own = ownLens.load(std::memory_order_relaxed);
+    const float lens = own ? mmdOwnLens(key, key.distance * unit * distance) : gameFieldOfView;
+    // Its own lens puts it no nearer to anyone than MMD does, and a close-up may be close: it is only kept out of heads.
+    // Not while the game hides whoever the camera comes close to, nor through the game's lens, which brings it nearer
+    // than it was made to come.
+    const bool closely = own && closeKept.load(std::memory_order_relaxed);
+
+    const auto lap = s.timeline.lap();
+    // Automatic: heights from MMD's ground as each dance really has it, and the chest landmark matched.
+    const bool automatic = correction.on && correction.automatic;
+    struct Laid {
+        XMVECTOR eye, target, forward, up;
+        float share = 0.f;
+    };
+    // Laid over one role's dancer: where their source body's landmarks are this moment, and where the character's are.
+    // The camera was made for the body in the motion they play, in that motion's own space (an MMD motion keeps MMD's).
+    // Between the clips, or after the last (a duet whose two dances end apart), it goes on over the clip they last
+    // played, held at its end, and the pose they were last shown in (cameraSource).
+    const auto lay = [&](std::size_t of, Laid& laid, bool* together, bool only) {
+        const auto& p = s.people[of];
+        double into = 0.;
+        const Motion* source = cameraSource(s, of, now, &lap, into, together);
+        if (!source || (!only && !*together)) return false;
+        MotionSample sample;
+        sampleMotion(*source, static_cast<float>(into), sample);
+        const float ground = automatic ? cameraGround(s, *source) : mmdGroundOffset(*source);
+        const auto marks = mmdBodyMarks(*source, sample.place, p.shown.place, p.fit->leg(), ground, automatic);
+        laid.share = mmdShotShare(key, marks);
+        if (!only && !(laid.share > 0.f)) return false;
+        MmdView shot;
+        if (!mmdShotOnBody(key, marks, lens, distance, shot, closely ? .05f : mmdNearestShot)) return false;
+        const auto turn = XMQuaternionRotationAxis(XMVectorSet(0, 1, 0, 0), spotOf(p).yaw + s.anchorYaw);
+        laid.forward = XMVector3Normalize(XMVector3Rotate(load(shot.forward), turn));
+        laid.up = XMVector3Normalize(XMVector3Rotate(load(shot.up), turn));
+        laid.eye = sceneToWorld(s, modelToScene(p, load(shot.eye)));
+        laid.target = sceneToWorld(s, modelToScene(p, load(shot.target)));
+        return true;
+    };
+    bool together = false;
+    Laid laid;
+    if (!lay(role, laid, &together, true)) return false;
+    int dancers = 1;
+    if (together) {
+        // (A shot of nobody - the stage, the sky - is laid over the first alone, as it was.)
+        Laid sum = laid;
+        const auto weigh = [](Laid& l) {
+            for (auto* part : {&l.eye, &l.target, &l.forward, &l.up}) *part *= l.share;
+        };
+        weigh(sum);
+        for (std::size_t k = 0; k < s.people.size(); ++k) {
+            const auto& p = s.people[k];
+            if (k == role || !p.cast.actor || p.child || !p.fit || !p.fit->measured() || !p.everShown || !p.hasShown) continue;
+            Laid other;
+            bool theirs = false;
+            if (!lay(k, other, &theirs, false)) continue;
+            weigh(other);
+            sum.eye += other.eye;
+            sum.target += other.target;
+            sum.forward += other.forward;
+            sum.up += other.up;
+            sum.share += other.share;
+            ++dancers;
+        }
+        if (dancers > 1 && XMVectorGetX(XMVector3Length(sum.forward)) > .5f * sum.share && XMVectorGetX(XMVector3Length(sum.up)) > .5f * sum.share) {
+            laid.eye = sum.eye / sum.share;
+            laid.target = sum.target / sum.share;
+            laid.forward = XMVector3Normalize(sum.forward);
+            laid.up = XMVector3Normalize(sum.up);
+        }
+    }
+    auto eye = laid.eye, target = laid.target;
+    // The player's own offset, by height alone, the eye and what it looks at together: before the eye is kept clear of
+    // heads and of the ground, so both still hold.
+    const float lift = correction.on && std::isfinite(correction.offset) ? std::clamp(correction.offset, -mmdLiftMost, mmdLiftMost) : 0.f;
+    if (lift != 0.f) {
+        const auto raise = XMVectorSet(0.f, lift, 0.f, 0.f);
+        eye += raise;
+        target += raise;
+    }
+    if (closely) keepClear(s, eye, laid.forward, nullptr, mmdOutsideHead, mmdOutsideHead, true);
+    else keepClear(s, eye, laid.forward, dancers > 1 ? nullptr : &s.people[role], mmdNearestShot, mmdClearOthers);
     const auto finite = [](FXMVECTOR v) { return !XMVector3IsNaN(v) && !XMVector3IsInfinite(v); };
-    if (!finite(eye) || !finite(forward) || !finite(up)) return false;
+    if (!finite(eye) || !finite(laid.forward) || !finite(laid.up)) return false;
     view.eye = storeVec(eye);
-    view.forward = storeVec(forward);
-    view.up = storeVec(up);
-    view.target = storeVec(sceneToWorld(s, modelToScene(p, load(shot.target))));
+    view.forward = storeVec(laid.forward);
+    view.up = storeVec(laid.up);
+    view.target = storeVec(target);
+    view.fieldOfView = own ? lens : 0.f;
     view.frame = frame;
     view.shot = static_cast<int>(mmdShotAt(track->second, frame));
     view.name = chosen->name;
+    return true;
+}
+}  // namespace
+
+bool cameraView(float gameFieldOfView, CameraView& view) {
+    std::lock_guard guard(lock);
+    if (!scene || !scene->anchored || scene->pack->cameras.empty()) return false;
+    return film(*scene, gameFieldOfView, correctionNow(), view);
+}
+
+void filmThroughOwnLens(bool possible) { ownLens.store(possible, std::memory_order_relaxed); }
+
+void correctCamera(const CameraCorrection& correction) {
+    correctionOn.store(correction.on, std::memory_order_relaxed);
+    correctionAutomatic.store(correction.automatic, std::memory_order_relaxed);
+    correctionOffset.store(std::isfinite(correction.offset) ? std::clamp(correction.offset, -mmdLiftMost, mmdLiftMost) : 0.f, std::memory_order_relaxed);
+}
+
+bool cameraAuto(CameraAuto& found) {
+    found = {};
+    const auto correction = correctionNow();
+    std::lock_guard guard(lock);
+    if (!correction.on || !correction.automatic || !scene || scene->pack->cameras.empty() || scene->people.empty()) return false;
+    auto& s = *scene;
+    const Camera* const on = cameraNow(s);
+    const auto& camera = on ? *on : s.pack->cameras.front();
+    const auto role = filmedRole(s, camera);
+    const auto& p = s.people[role];
+    if (!p.cast.actor || p.child || (!p.refused.empty() && !(p.fit && p.fit->measured()))) {
+        found.nobody = true;
+        return true;
+    }
+    if (!p.fit || !p.fit->measured()) {
+        found.measuring = true;
+        return true;
+    }
+    const auto lap = s.timeline.lap();
+    double into = 0.;
+    if (const Motion* source = cameraSource(s, role, on ? s.timeline.time() : camera.start, on ? &lap : nullptr, into))
+        found.floor = (mmdGroundOffset(*source) - cameraGround(s, *source)) * p.fit->leg() / source->leg;
+    if (!std::isfinite(found.floor)) found.floor = 0.f;
+    found.known = true;
     return true;
 }
 
@@ -3961,7 +5180,7 @@ bool lookFrom(const Scene& s, XMVECTOR eye, FXMVECTOR target, const Performer* s
     auto forward = target - eye;
     if (XMVectorGetX(XMVector3LengthSq(forward)) < 1e-4f) forward = XMVectorSet(0, 0, 1, 0);
     forward = XMVector3Normalize(forward);
-    keepClear(s, eye, forward, subject);
+    keepClear(s, eye, forward, subject, nearestToSubject(), nearestToOthers());
     forward = target - eye;
     if (XMVectorGetX(XMVector3LengthSq(forward)) < 1e-4f) return false;
     forward = XMVector3Normalize(forward);
@@ -4090,6 +5309,226 @@ bool shotFromView(const std::array<float, 3>& eyeWorld, const std::array<float, 
     return true;
 }
 
+// ---- First person: the head a view rides -----------------------------------------------------------
+
+namespace {
+// The head as drawn is recorded each time the game draws its character (game/pose.cpp), and a view asks for it between
+// frames, on another thread: what it gets is the newest recording, of the frame last drawn - a frame behind the pose
+// the next picture will show, as everything read off what was drawn is. It is ridden while new recordings keep being
+// seen. None for this long, seconds - or for three of the view's own frames, where those are longer - and the game has
+// stopped drawing them: the head stays as last recorded while the body moves on, so the scene's own pose stands in.
+// Judged by the recordings seen to change, never by counting the game's frames: its two frame calls can both come in
+// one frame, and one recorded before the view looked may be of any age.
+constexpr double povStale = .1;
+// Not asked about for this long, seconds, what is recorded is of nobody knows when: it counts from the next one seen.
+constexpr double povForget = .5;
+// A drawn head that went stale is ridden again once new recordings have come without such a gap for this long,
+// seconds: one drawn only now and then would have the view going to and fro between it and the scene's own pose.
+constexpr double povBack = .5;
+// No head is drawn further than this from where the scene's own pose has it, metres at the size they are drawn - not
+// in a blend from another stage's pose, nor held, nor moved late by the game. What reads further is not their head
+// (the game's memory read wrongly, a character the game has somewhere else), and a camera is never put on it.
+constexpr float povHeadWithin = 10.f;
+
+// Where the eye point sits from the head joint on this skeleton, in the head's own axes at rest (a model's: +X left,
+// +Y up, -Z out through the face): the middle between its two eyeball joints, each found up the rig's rest pose to the
+// head. False on a skeleton without both under its head.
+bool restEyes(const Binding& binding, Vec3& out) {
+    const auto& rig = *binding.rig;
+    const int head = binding.bone[sHead], headCore = binding.at[sHead];
+    if (head < 0 || headCore < 0 || static_cast<std::size_t>(headCore) >= binding.reference.size()) return false;
+    auto sum = XMVectorZero();
+    for (const char* name : {"B_Eyeball_L", "B_Eyeball_R"}) {
+        int bone = rig.find(name);
+        if (bone < 0) return false;
+        // The eyeball in the head bone's own axes: its place against its parent, carried up through each bone between.
+        auto within = XMMatrixIdentity();
+        int steps = 0;
+        for (; bone >= 0 && bone != head && steps < 64; bone = rig.bones[static_cast<std::size_t>(bone)].parent, ++steps) {
+            const auto& b = rig.bones[static_cast<std::size_t>(bone)];
+            within = within * (XMMatrixRotationQuaternion(XMQuaternionNormalize(load(b.bind))) * XMMatrixTranslationFromVector(load(b.rest)));
+        }
+        if (bone != head) return false;
+        sum += XMVectorSetW(within.r[3], 0.f);
+    }
+    // Into the model's axes by the head's own turn at rest, which its turn from rest is measured against.
+    const auto eye = XMVector3Rotate(XMVectorScale(sum, .5f), XMQuaternionNormalize(load(binding.reference[static_cast<std::size_t>(headCore)])));
+    if (XMVector3IsNaN(eye) || !(XMVectorGetX(XMVector3Length(eye)) < .5f)) return false;
+    out = storeVec(eye);
+    return true;
+}
+
+// The same on a skeleton without eyeballs, from the Fit's head ball (core/fit.h): its middle, and three quarters of its
+// radius out through the face, about where eyes sit in a head that size.
+Vec3 ballEyes(const Fit& fit) {
+    const auto middle = fit.spotFrame(spHead).offset;
+    return {middle[0], middle[1], middle[2] - .75f * fit.spot(spHead).radius};
+}
+
+#ifndef FAPS_RELEASE
+// Dev builds, read again at most once a second. The view is put at a Present and first seen in the frame after it. Read
+// off the drawn head, it is then a pose behind the body in that picture - two, where the Present fell before the frame's
+// own drawing - so the eye trails the skull by what the head moves in a frame, and by a frame more or less as the two
+// threads fall. Not seen in game yet. [Debug] PovHead=fit rides the scene's own pose of the head whatever was drawn: the
+// newest pose made, never older than the drawn head and at times a frame newer, but without the game's own late
+// touches - for telling in game which of the two sits steadier in the body. [Debug] LogPov=1 tells once a second
+// which a view rides, how long ago a new recording of the drawn head was seen, and how far apart the two are.
+struct PovDebug {
+    bool fitOnly = false, log = false;
+};
+PovDebug povDebug() {
+    static std::uint64_t readAt = 0;
+    static PovDebug now;
+    const auto tick = ticks();
+    if (!readAt || tick - readAt > 1000) {
+        readAt = tick;
+        now.fitOnly = _wcsicmp(config::text(L"Debug", L"PovHead", L"drawn").c_str(), L"fit") == 0;
+        now.log = config::number(L"Debug", L"LogPov", 0) != 0;
+    }
+    return now;
+}
+#endif
+}  // namespace
+
+bool povHead(int role, PovHead& out) {
+    std::lock_guard guard(lock);
+    if (!scene || !scene->anchored || role < 0 || role >= static_cast<int>(scene->people.size())) return false;
+    auto& s = *scene;
+    auto& p = s.people[static_cast<std::size_t>(role)];
+    // Somebody posed by the scene: an adult, measured, and given a pose already.
+    if (!p.cast.actor || p.child || !p.binding || !p.binding->rig || !p.fit || !p.fit->measured() || !p.hasShown) return false;
+    const int bone = p.binding->bone[sHead], core = p.binding->at[sHead];
+    if (bone < 0 || core < 0 || static_cast<std::size_t>(core) >= p.binding->reference.size()) return false;
+    if (p.eyeOf != p.binding.get()) {
+        p.eyeOf = p.binding.get();
+        p.eyeballs = restEyes(*p.binding, p.eyeFromHead);
+    }
+    const Vec3 eyes = p.eyeballs ? p.eyeFromHead : ballEyes(*p.fit);
+    // The size they are drawn at: everything of them is that much further from where they stand, the eye from its
+    // joint as well. Taken as one size, the mean of the three, as the game draws nobody stretched - and only a size a
+    // character could have, as the scene's own pose of the head, which the drawn one is judged by below, goes by it.
+    Placement here;
+    if (readDrawnPlacement(p.cast.actor, here)) {
+        const float read = (here.scale[0] + here.scale[1] + here.scale[2]) / 3.f;
+        if (read > .2f && read < 5.f) p.drawnSize = read;
+    }
+    const float size = p.drawnSize;
+
+    // The scene's own pose of the head, in the world as the scene places their body: the Fit's joint, and its turn
+    // from the reference stance turned as the role stands.
+    const auto mark = modelToWorld(s, p, XMVectorZero());
+    const auto fitPlace = mark + (modelToWorld(s, p, load(p.fit->frame(sHead).place)) - mark) * size;
+    const auto fitTurn = XMQuaternionNormalize(
+        XMQuaternionMultiply(load(p.fit->referenceTurn(sHead)), XMQuaternionRotationAxis(XMVectorSet(0, 1, 0, 0), spotOf(p).yaw + s.anchorYaw)));
+    // The head as drawn: asked for from now on, and what was last recorded of it.
+    probeJoint(p.cast.actor, bone);
+    Vec3 at{};
+    Quat turned{0, 0, 0, 1};
+    unsigned frame = 0;
+    const bool recorded = drawnBone(p.cast.actor, bone, at, turned, frame);
+    // Whether it is still being recorded, by the recordings this view has seen change.
+    const double now = clockSeconds(), since = now - p.povAsked;
+    p.povAsked = now;
+    double age = -1.;
+    bool fresh = false;
+    if (since < 0. || since > povForget || p.povOf != p.cast.actor) {
+        // Asked about for the first time, after a while, or with somebody else in the role: whatever is recorded now
+        // is taken as old.
+        p.povOf = p.cast.actor;
+        p.povFrame = frame;
+        p.povRecorded = p.povSteady = -1e9;
+        p.povServed = p.povLapsed = false;
+    } else {
+        const double allowed = (std::max)(povStale, 3. * since);
+        if (recorded && frame != p.povFrame) {
+            if (now - p.povRecorded > allowed) p.povSteady = now;
+            p.povFrame = frame;
+            p.povRecorded = now;
+        }
+        age = now - p.povRecorded;
+        fresh = recorded && age <= allowed;
+    }
+    // Its turn from rest is its drawn turn against the turn the rig's head has at rest. And it is theirs only near
+    // where the scene's own pose has their head: that comes from the scene's place and the pose it made, nothing read
+    // from the game this frame, so a place read wrongly cannot vouch for itself.
+    XMVECTOR place = XMVectorZero(), turn = XMQuaternionIdentity();
+    if (fresh) {
+        place = load(at);
+        turn = XMQuaternionNormalize(XMQuaternionMultiply(XMQuaternionInverse(XMQuaternionNormalize(load(p.binding->reference[static_cast<std::size_t>(core)]))),
+                                                          load(turned)));
+        const bool theirs = !XMVector3IsNaN(place) && !XMVector4IsNaN(turn) &&
+                            XMVectorGetX(XMVector3Length(place - fitPlace)) < povHeadWithin * (std::max)(1.f, size);
+        if (!theirs) {
+            p.povSteady = now;
+            fresh = false;
+        }
+    }
+    // Once it has gone stale under a view, it is gone back to only when it has come steadily for a while.
+    if (!fresh && p.povServed) p.povLapsed = true;
+    bool drawn = fresh && (!p.povLapsed || now - p.povSteady >= povBack);
+    p.povServed = drawn;
+    if (drawn) p.povLapsed = false;
+#ifndef FAPS_RELEASE
+    const auto debug = povDebug();
+    if (debug.log) {
+        static std::uint64_t toldAt = 0;
+        if (const auto tick = ticks(); tick - toldAt > 1000) {
+            toldAt = tick;
+            // The drawn head against the scene's own pose of it, whichever is ridden: while the scene plays that is how
+            // far the head drawn last trails the pose made since, and paused, what the game adds to the scene's pose.
+            const bool both = recorded && !XMVector3IsNaN(load(at)) && !XMVector4IsNaN(load(turned));
+            const auto drawnTurn = XMQuaternionNormalize(XMQuaternionMultiply(
+                XMQuaternionInverse(XMQuaternionNormalize(load(p.binding->reference[static_cast<std::size_t>(core)]))), load(turned)));
+            const float apart = both ? XMVectorGetX(XMVector3Length(load(at) - fitPlace)) : 0.f;
+            const float angle = both ? 2.f * std::acos((std::min)(1.f, std::abs(XMVectorGetX(XMVector4Dot(drawnTurn, fitTurn))))) : 0.f;
+            DEV_LOG("[pov] role %d's head: %s%s; recorded in frame %u, now %u; a new recording last seen %.0f ms ago, asked %.0f ms after the last ask; "
+                    "the drawn head is %.1f mm and %.2f degrees from the scene's own pose of it; eye point from %s, %.1f cm from the joint; drawn "
+                    "at %.3f of their size.",
+                    role + 1, drawn && !debug.fitOnly ? "the drawn bone" : "the scene's own pose", debug.fitOnly ? " ([Debug] PovHead=fit)" : "", frame,
+                    drawnFrame(), age < 0. || age > 1e6 ? -1. : age * 1000., since < 0. || since > 1e6 ? -1. : since * 1000., apart * 1000.f,
+                    XMConvertToDegrees(angle), p.eyeballs ? "the rig's eyeballs" : "the head ball", XMVectorGetX(XMVector3Length(load(eyes))) * 100.f, size);
+        }
+    }
+    if (debug.fitOnly) drawn = false;
+#else
+    (void)age;
+#endif
+    if (!drawn) {
+        place = fitPlace;
+        turn = fitTurn;
+    }
+    out.head = {};
+    out.head.place = storeVec(place);
+    out.head.turn = storeQuat(turn);
+    out.head.eyeFromJoint = {eyes[0] * size, eyes[1] * size, eyes[2] * size};
+    // The floor the scene stands on; walking along, the ground under this walker.
+    out.head.hasFloor = true;
+    out.head.floor = p.walk ? p.walkY : s.anchor[1];
+    out.actor = p.cast.actor;
+    out.drawn = drawn;
+    out.cuts = p.viewCuts;
+    // Whether this head is of the clock as the last cut left it: the scene's own pose once it has been made since,
+    // and the drawn head once it was recorded in that frame or a later one.
+    out.settled = p.viewPosed == p.viewCuts && (!drawn || static_cast<int>(frame - p.viewPosedFrame) >= 0);
+    return true;
+}
+
+std::vector<RoleInfo> roles() {
+    std::vector<RoleInfo> out;
+    const auto player = playerActor();
+    std::lock_guard guard(lock);
+    if (!scene) return out;
+    for (std::size_t i = 0; i < scene->people.size(); ++i) {
+        const auto& p = scene->people[i];
+        RoleInfo info;
+        if (i < scene->pack->roles.size()) info.name = scene->pack->roles[i].name;
+        info.cast = filled(p);
+        info.player = p.cast.actor != 0 && p.cast.actor == player;
+        out.push_back(std::move(info));
+    }
+    return out;
+}
+
 void note(std::uint32_t event, std::uint32_t detail) {
     std::lock_guard guard(lock);
     if (scene) scene->events.push_back({event, detail});
@@ -4120,7 +5559,13 @@ Status status() {
     result.triggers = scene->triggers;
     result.message = scene->message;
     result.flags = scene->flags;
-    for (const auto& p : scene->people) result.shown.push_back(p.cast.actor && poseShown(p.cast.actor));
+    for (const auto& p : scene->people) {
+        result.shown.push_back(p.cast.actor && poseShown(p.cast.actor));
+        if (!filled(p)) continue;
+        ++result.cast;
+        result.gearHidden += gearHiddenOf(*scene, p);
+    }
+    result.rate = t.outsideRate();
     return result;
 }
 
@@ -4239,7 +5684,7 @@ std::uint32_t holdFromOutside(int heldRole, const std::string& heldSpot, std::ui
                               float seconds, float strength, bool reach) {
     // Never a child, either side: the holder is the player, or an adult F.A.P.S would cast.
     if (!actor || !actorAlive(actor)) return 0;
-    if (actor != playerActor() && castable(actor) != 1) return 0;
+    if (std::string id; actor == playerActor() ? !playedGrown(actor) : castable(actor) != 1 || !characterId(actor, id) || !drawnGrown(actor, id)) return 0;
     std::lock_guard guard(lock);
     if (!scene) return 0;
     const int count = static_cast<int>(scene->people.size());
@@ -4265,7 +5710,7 @@ std::uint32_t holdFromOutside(int heldRole, const std::string& heldSpot, std::ui
     if (!scene->outsideBodies.count(actor)) {
         watchActor(actor, true);
         wantOwnPose(actor, true);
-        scene->outsideBodies[actor];
+        characterId(actor, scene->outsideBodies[actor].who);
     }
     scene->outside.push_back(h);
     LOG("[sim] hold %u added: a character outside the scene holds role %d's %s with their %s%s", h.id, heldRole + 1, heldSpot.c_str(),
@@ -4289,21 +5734,57 @@ int castable(std::uintptr_t actor) {
     auto& c = castChecks[actor];
     if (c.id != id) c = {id};  // another character there now
     c.askedAt = ticks();
-    if (c.answer >= 0) return c.answer;
-    if (!legsDecide(id)) return c.answer = 1;
-    // A human by their id: grown legs (0.70 m or more), measured once they're drawn.
+    if (c.answer > 0) return c.answer;
+    // A no came from their body as it was drawn. For their height it is asked for again after a while, for somebody made taller
+    // since; a child's body stays one.
+    if (!c.answer && (c.childs || c.askedAt - c.answeredAt < 30000)) return 0;
+    // One of the game's own grown people, by the lists or by its files as they are now: known by who they are, at once and
+    // wherever they are. (A scene measures everyone before it poses them all the same, and leaves out whoever is drawn
+    // with a child's body: ready.)
+    if (*grownsBuild(id)) {
+        c.answeredAt = c.askedAt;
+        return c.answer = 1;
+    }
+    c.answer = -1;
+    // Once they're drawn: no child's body, and for somebody nothing at all is known of grown legs (0.70 m or more).
     if (!c.watching) {
         watchActor(actor, true);
         c.watching = true;
+        c.watchedAt = c.askedAt;
     }
+    if (c.looks && c.askedAt - c.lookedAt < betweenLooks) return -1;
     std::shared_ptr<const Binding> binding;
     std::vector<Matrix> locals;
     if (!actorBuild(actor, binding, locals) || !binding) return -1;
     Fit fit(binding);
     if (!fit.measure(locals)) return -1;
-    c.answer = fit.leg() >= .70f ? 1 : 0;
-    if (!c.answer) LOG("A character asked about for a scene is too small to be an adult (legs %.2f m): never cast.", fit.leg());
+    const bool childs = saysChild(id, fit);
+    if (!childs && seenOftenFirst(id, fit.leg())) {
+        // Out of view their build stays the last one drawn: looked at again, that is the same moment once more.
+        if (actorBuiltAgo(actor) > 1000) return -1;
+        // The same person each time: a measure that is not the last one's begins it anew.
+        if (std::abs(fit.leg() - c.leg) > .1f * fit.leg()) c.looks = 0;
+        c.leg = fit.leg();
+        c.lookedAt = c.askedAt;
+        if (++c.looks < looksNeeded) return -1;
+    }
+    c.answer = childs ? 0 : 1;
+    c.measured = true;
+    c.childs = childs && childsBody(id, fit);
+    c.answeredAt = c.askedAt;
+    if (!c.answer) LOG("A character asked about for a scene can't be told to be an adult (%s, legs %.2f m): never cast.", whyChild(id, fit), fit.leg());
     return c.answer;
+}
+
+void getToKnow(std::uintptr_t actor) {
+    std::string id;
+    if (!characterId(actor, id) || !humanId(id) || childId(id) || *grownsBuild(id)) return;
+    {
+        std::lock_guard held(castLock);
+        const auto found = castChecks.find(actor);
+        if (found != castChecks.end() && found->second.id == id && found->second.answer >= 0) return;
+    }
+    castable(actor);
 }
 
 namespace {
@@ -4375,7 +5856,7 @@ bool stepCharacter(std::uintptr_t actor, const Vec3& place, float yaw) {
         std::lock_guard guard(lock);
         if (!scene || !scene->flags.walkAlong) return refuse("no walk-along scene");
         const auto found = std::find_if(scene->people.begin(), scene->people.end(), [&](const Performer& p) { return p.cast.actor == actor; });
-        if (found == scene->people.end() || found->child) return refuse("not cast in it");
+        if (found == scene->people.end() || found->grown != 1) return refuse("not cast in it, or not known to be grown yet");
         if (found->stepFrame == frame && found->stepped) return refuse("stepped already this frame");
     }
     if (actorSeenAgo(actor) > stepDrawnWithin) return refuse("not drawn a moment ago");
@@ -4684,7 +6165,7 @@ std::vector<HoldInfo> holds() {
         info.holderSpot = l.part;
         info.heldSpot = l.otherPart;
         info.label = l.label;
-        info.share = lockWeight(l, now);
+        info.share = letGoForExact(*scene, i) ? 0.f : lockWeight(l, now);
         info.gap = i < scene->lockGaps.size() ? scene->lockGaps[i] : std::numeric_limits<float>::quiet_NaN();
         out.push_back(info);
     }
@@ -4759,8 +6240,52 @@ std::vector<std::pair<std::uint32_t, std::uint32_t>> takeEndedEvents() {
 }
 
 void setPartnerContacts(bool on) { partnerContacts.store(on); }
+void setLooping(bool on) { loopOn.store(on); }
+void setPace(float pace) { paceOn.store(std::isfinite(pace) ? std::clamp(pace, .1f, 4.f) : 1.f); }
+void setMovesOn(int laps, float seconds) {
+    movesOnLaps.store((std::max)(0, laps));
+    movesOnSeconds.store(std::isfinite(seconds) ? (std::max)(0.f, seconds) : 0.f);
+}
+void setExactAlignment(bool on) { exactOn.store(on); }
+bool exactAlignment() { return exactOn.load(); }
 
 namespace {
+// Whether turning the player's own Loop on or off now changes nothing at this moment (Timeline::setLooping): everyone's
+// clips, holds, faces and what they carry weigh the same with it and without. A difference is somebody letting go for
+// the end of the lap, or not, and taken at once they would drop out of the scene, or be back in it, in one frame.
+bool loopSettled(Scene& s) {
+    if (std::none_of(s.people.begin(), s.people.end(), [](const Performer& p) { return p.everShown; })) return true;
+    const auto was = s.timeline.lap();
+    auto then = was;
+    then.loops = !was.loops;
+    then.finish = static_cast<float>(s.timeline.duration());
+    const float now = static_cast<float>(s.timeline.time());
+    const auto same = [](float a, float b) { return std::abs(a - b) < 2e-3f; };
+    const auto motion = [&](const std::string& name) { return motionOf(s, name); };
+    for (std::size_t i = 0; i < s.people.size(); ++i) {
+        const auto a = roleAt(*s.pack, static_cast<int>(i), now, motion, &was), b = roleAt(*s.pack, static_cast<int>(i), now, motion, &then);
+        // (One of no weight counts as not there.)
+        const auto weighs = [](const std::vector<RoleLayer>& layers, const Clip* clip) {
+            float all = 0.f;
+            for (const auto& layer : layers) if (layer.clip == clip) all += layer.weight;
+            return all;
+        };
+        for (const auto* layers : {&a, &b})
+            for (const auto& layer : *layers)
+                if (!same(weighs(a, layer.clip), weighs(b, layer.clip))) return false;
+    }
+    const auto& pack = *s.pack;
+    return std::all_of(pack.locks.begin(), pack.locks.end(), [&](const Lock& x) {
+               return same(lockWeight(carriedLock(s, x, was), now), lockWeight(carriedLock(s, x, then), now));
+           }) &&
+           std::all_of(pack.expressions.begin(), pack.expressions.end(), [&](const Expression& x) {
+               return same(carriedFace(s, x, was).weightAt(now), carriedFace(s, x, then).weightAt(now));
+           }) &&
+           std::all_of(pack.attachments.begin(), pack.attachments.end(), [&](const Attachment& x) {
+               return same(carriedAttachment(s, x, was).weightAt(now), carriedAttachment(s, x, then).weightAt(now));
+           });
+}
+
 // A scene playing takes its kind's settings on, as if its pack were edited.
 void retune() {
     std::shared_ptr<const Pack> original;
@@ -4835,11 +6360,14 @@ void tick() {
     tickHolds();
     actions::tick();
     std::vector<Due> run, immediate;
-    bool undo = false;
+    std::vector<std::uintptr_t> bare;  // whose gear the scene has hidden (hideGear)
+    bool undo = false, cameToEnd = false;
     {
         std::lock_guard guard(lock);
         if (!leaving.empty()) {
             sound::stopAll();
+            // Decoded sounds are let go with the scenes, but for the next scene's and any still in use.
+            sound::forget(scene ? soundFiles(*scene) : std::vector<std::filesystem::path>{}, askedLately);
             for (auto& old : leaving) leave(*old);
             leaving.clear();
             due.clear();
@@ -4847,6 +6375,8 @@ void tick() {
             // Whoever is in the next scene too is followed again.
             if (scene) {
                 scene->sounding.clear();
+                scene->resumeAt.clear();
+                scene->playedOut.clear();
                 for (auto& p : scene->people) {
                     watchActor(p.cast.actor, true);
                     p.measureIn = 0;
@@ -4864,6 +6394,7 @@ void tick() {
         }
         if (scene) {
             auto& s = *scene;
+            knowCast(s);
             const double now = clockSeconds();
             const double passed = (std::min)(now - s.last, .25);
             // Both of the game's frame calls can come in one frame: everyone must read the same moment in it.
@@ -4875,22 +6406,49 @@ void tick() {
                 const bool waiting = !s.begun && (!s.anchored || awaitingMarks(s));
                 if (!waiting) s.begun = true;
                 if (!waiting && s.timeline.playing()) s.liveClock += passed;
+                // What the player chose for scenes they play themselves; another mod's plays as it asked.
+                const bool players = s.flags.byPlayer && !s.flags.walkAlong;
+                const bool loops = loopOn.load() && players;
+                s.timeline.setLooping(loops, loops == s.timeline.carrying() || loopSettled(s));
+                s.timeline.setPace(players ? paceOn.load() : 1.);
+                s.timeline.setMovesOn(players ? movesOnLaps.load() : 0, players ? movesOnSeconds.load() : 0.f);
                 const auto step = s.timeline.advance(waiting ? 0. : passed);
+                // The clock went elsewhere at once: a stage gone round, moved on from, or the pack starting again.
+                if (step.jumped || (step.wrapped && !step.carried)) clockPut(s);
+                else if (step.wrapped) ++s.cuts;
                 if (!waiting) followSound(s);
                 if (step.jumped)
-                    for (auto& p : s.people)
-                        if (p.hasShown) {
-                            p.from = p.shown;
-                            p.blendFrom = now;
-                            p.blendFirst = {};
-                            p.blendSeconds = simSettings().jumpBlend;
-                            p.blendEase = simSettings().jumpEase;
-                        }
+                    for (auto& p : s.people) {
+                        blendFromShown(p, now, simSettings().jumpBlend, simSettings().jumpEase);
+                        p.carry.clear();
+                    }
+                s.seam = step.carried && !step.jumped;
+                s.played = was && !waiting ? static_cast<float>(passed) : 0.f;
+                // Exact alignment turned on or off: holds, reaches and the rest come or go in one frame, so everyone goes
+                // over from what they did to them. Moved on in that same frame, from the pose they were last seen in.
+                s.exactTurned = exactOn.load() != s.exact;
+                if (s.exactTurned) {
+                    s.exact = !s.exact;
+                    for (auto& p : s.people) {
+                        if (step.jumped) blendFromShown(p, now, exactBlend, 1.f);
+                        else noteTurned(p, now);
+                    }
+                }
                 fire(s, step.fired);
-                if (!waiting) updateSounds(s, step);
+                if (!waiting) {
+                    updateSounds(s, step);
+                    updateGrains(s, now);
+                }
                 pose(s, static_cast<float>(passed));
+                // These poses are of the clock as every cut so far left it; what is drawn from this frame on is too.
+                for (auto& p : s.people)
+                    if (p.viewPosed != p.viewCuts) {
+                        p.viewPosed = p.viewCuts;
+                        p.viewPosedFrame = drawnFrame();
+                    }
                 takeMarks(s);
                 keepMarks(s);
+                keepHeld(s);
                 logDrift(s);
                 if (was && s.timeline.finished()) {
                     LOG("The scene \"%s\" finished.", s.pack->name.c_str());
@@ -4898,12 +6456,27 @@ void tick() {
                     // What it changed is put back as it ends (the outfit back on, weapons back in place), not only once
                     // it is stopped: going back to its start or staying where it ended, the scene is over. Played again,
                     // its actions run again from the start.
-                    undo = true;
+                    undo = cameToEnd = true;
+                    s.gearHidden = false;
+                    s.gearOf.clear();
+                    for (auto& p : s.people) p.owed.clear();
                 }
             }
         }
+        if (scene)
+            for (const auto& p : scene->people)
+                if (gearHiddenOf(*scene, p) && seenGrown(p)) bare.push_back(p.cast.actor);
         run.swap(due);
-        immediate.swap(soon);
+        // Someone not known to be grown yet is undressed once they are, within ten seconds, and what is asked for them
+        // after that comes after it.
+        std::vector<Due> later;
+        for (auto& one : soon) {
+            const bool behind = std::any_of(later.begin(), later.end(), [&](const Due& o) { return o.actor == one.actor; });
+            const int may = undresses(one.action, one.value) ? mayUndress(one.actor) : 1;
+            if (may && (behind || may < 0) && ticks() - one.since < 10000) later.push_back(std::move(one));
+            else if (may > 0) immediate.push_back(std::move(one));
+        }
+        soon.swap(later);
         if (screenEffectsOn.load() || shownLookUsed) {
             auto look = scene && screenEffectsOn.load() ? lookOf(*scene) : ScreenLook{};
             shownLookUsed = look.any();
@@ -4911,8 +6484,17 @@ void tick() {
             shownLook = std::move(look);
         }
     }
+    // What the scene does in its very last moment goes back with the rest of it: done after that, it left someone undressed
+    // until the scene was stopped. What it is to leave as it is comes after.
+    if (cameToEnd) {
+        for (const auto& action : run)
+            if (action.restore) actions::run(action.action, action.actor, action.value, action.extra, true);
+        run.erase(std::remove_if(run.begin(), run.end(), [](const Due& one) { return one.restore; }), run.end());
+    }
     if (undo) actions::undoAll();
     for (const auto& action : run) actions::run(action.action, action.actor, action.value, action.extra, action.restore);
+    // Whoever is no longer in the scene has theirs back here too, whichever way they left it.
+    actions::hideGear(bare);
     for (const auto& action : immediate) actions::runNow(action.action, action.actor, action.value, action.extra);
     const auto ended = takeEndedEvents();
     const auto happened = takeEvents();
@@ -4960,7 +6542,7 @@ std::shared_ptr<const Motion> loadGameClip(const std::string& path, std::string&
         std::lock_guard guard(rigLock);
         const auto found = gameClips.find(path);
         if (found == gameClips.end()) {
-            error = "The clip is no longer in the game.";
+            error = TR_MARK("The clip is no longer in the game.");
             return {};
         }
         entry = found->second;
@@ -4982,8 +6564,9 @@ std::shared_ptr<const Motion> loadGameClip(const std::string& path, std::string&
                 auto name = path.substr(path.rfind('/') + 1);
                 return importGameClip(name.substr(0, name.size() - 4), bytes, *rig, error);
             }
-        error = rigPath.empty() ? "The clip says no skeleton, and its folder is not a character's."
-                                : "The clip is for " + rigPath + ", a skeleton that is not a character's.";
+        // Translators: {skeleton} is the skeleton's file in the game.
+        error = rigPath.empty() ? std::string(TR_MARK("The clip says no skeleton, and its folder is not a character's."))
+                                : TR_SAY("The clip is for {skeleton}, a skeleton that is not a character's.", {"skeleton", rigPath});
     } catch (const std::exception& problem) {
         error = problem.what();
     }

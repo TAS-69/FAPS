@@ -15,8 +15,7 @@ Nothing from any of these mods is included in F.A.P.S or copied into it. Install
 [AlexeySova](https://www.nexusmods.com/profile/AlexeySova) (`BodyPhysics.asi`), or its
 **[Remake](https://www.nexusmods.com/crimsondesert/mods/4679)** by
 [Kendoins](https://www.nexusmods.com/crimsondesert/users/134425253), a community continuation of the same open-source
-code. F.A.P.S was checked in game with the original (1.0.7); the remake should work the same way, although it has not
-been tested with F.A.P.S yet.
+code. F.A.P.S was checked in game with the original (1.0.7), and F.A.P.S 1.0.5 with the remake (1.0.3).
 
 F.A.P.S writes only the standard skeleton's joints, its root and the face, never a spring bone, and it poses each
 character before the step Two Reasons springs from. So breasts, buttocks and thighs keep moving with F.A.P.S's poses,
@@ -36,8 +35,8 @@ Settings > Advanced > Other mods says one of (as the game shows it):
 **[Remake](https://www.nexusmods.com/crimsondesert/mods/4678)** by
 [Kendoins](https://www.nexusmods.com/crimsondesert/users/134425253). Bodies it reshapes are measured from their drawn
 bones at the start of every scene, so hands closing round a thicker thigh open to fit it and hands on a fuller chest
-rest on its surface. See [Bodies](Bodies). Checked in game with the original (0.9.6); the remake continues the same
-open-source code and should work the same way, although it has not been tested with F.A.P.S yet.
+rest on its surface. See [Bodies](Bodies). Checked in game with the original (0.9.6), and F.A.P.S 1.0.6 with the remake
+(1.0.4).
 
 ## Hex Appeal
 
@@ -58,8 +57,8 @@ nearby.
 Two things to know:
 
 - Please do not dismiss a witch (Witching Hour's numpad keys) while she is in a playing scene. Stop the scene first.
-- Witching Hour uses numpad 0 to 9; F.A.P.S stays on numpad Enter, \*, -, + and /. If you change F.A.P.S's keys, keep them off
-  the digits.
+- Witching Hour uses numpad 0 to 9; F.A.P.S stays on the keys round them: numpad Enter, \*, -, +, / and **.** (the
+  Camera key). If you change F.A.P.S's keys, keep them off the digits.
 
 ## ReShade
 

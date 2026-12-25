@@ -86,7 +86,15 @@ bool hold(std::uintptr_t, const std::string& part, bool visible, bool* was) {
     return true;
 }
 void release(std::uintptr_t, const std::string& part) { held.erase(part); }
-void forget(std::uintptr_t, const std::string& part) { held.erase(part); }
+bool goesBackTo(std::uintptr_t, const std::string&, bool&) { return false; }
+void givesBack(std::uintptr_t, const std::string&, bool) {}
+bool show(std::uintptr_t, const std::string& part, bool* was) {
+    held.erase(part);
+    if (!shown.count(part)) return false;
+    if (was) *was = shown[part];
+    shown[part] = true;
+    return true;
+}
 void tick() {
     for (const auto& [part, visible] : held) shown[part] = visible;
 }

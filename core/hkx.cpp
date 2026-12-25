@@ -1,9 +1,11 @@
 #include "hkx.h"
+#include "lang.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
@@ -25,12 +27,12 @@ struct Ref {
 class Packfile {
 public:
     explicit Packfile(const Bytes& bytes) : d_(bytes) {
-        if (d_.size() < 64 || u32(0) != 0x57E0E057u || u32(4) != 0x10C0C010u) fail("This is not a Havok file.");
+        if (d_.size() < 64 || u32(0) != 0x57E0E057u || u32(4) != 0x10C0C010u) fail(TR_MARK("This is not a Havok file."));
         const int version = i32(12);
-        if (d_[16] != 8) fail("This Havok file has 32-bit pointers, as Skyrim LE's do. Convert it for Skyrim Special Edition first.");
-        if (d_[17] != 1) fail("This Havok file is big-endian (a console file).");
+        if (d_[16] != 8) fail(TR_MARK("This Havok file has 32-bit pointers, as Skyrim LE's do. Convert it for Skyrim Special Edition first."));
+        if (d_[17] != 1) fail(TR_MARK("This Havok file is big-endian (a console file)."));
         const int count = i32(20);
-        if (count < 1 || count > 16) fail("The Havok file has an invalid section count.");
+        if (count < 1 || count > 16) fail(TR_MARK("The Havok file has an invalid section count."));
         const std::size_t extra = version >= 11 ? 16 : 0;
         for (int i = 0; i < count; ++i) {
             const std::size_t at = 64 + extra + std::size_t(i) * (48 + extra);
@@ -47,11 +49,11 @@ public:
             s.end = u32(at + 44);
             if (std::uint64_t(s.start) + s.end > d_.size() || s.local > s.global || s.global > s.virt || s.virt > s.exports ||
                 s.exports > s.end || s.imports > s.end)
-                fail("The Havok file has an invalid section.");
+                fail(TR_MARK("The Havok file has an invalid section."));
             sections_.push_back(std::move(s));
         }
         const int names = section("__classnames__");
-        if (names < 0 || section("__data__") < 0) fail("The Havok file lacks its class names or its data.");
+        if (names < 0 || section("__data__") < 0) fail(TR_MARK("The Havok file lacks its class names or its data."));
         for (int i = 0; i < count; ++i) {
             const auto& s = sections_[std::size_t(i)];
             for (std::uint32_t at = s.local; at + 8 <= s.global; at += 8) {
@@ -62,15 +64,15 @@ public:
             for (std::uint32_t at = s.global; at + 12 <= s.virt; at += 12) {
                 const auto src = i32(s.start + at), sec = i32(s.start + at + 4), dst = i32(s.start + at + 8);
                 if (src < 0) continue;
-                if (sec < 0 || sec >= count) fail("The Havok file has a pointer into no section.");
+                if (sec < 0 || sec >= count) fail(TR_MARK("The Havok file has a pointer into no section."));
                 global_[key(i, std::uint32_t(src))] = {sec, std::uint32_t(dst)};
             }
             for (std::uint32_t at = s.virt; at + 12 <= s.exports; at += 12) {
                 const auto src = i32(s.start + at), sec = i32(s.start + at + 4), name = i32(s.start + at + 8);
                 if (src < 0) continue;
-                if (sec != names || name < 0) fail("The Havok file names an object's class wrongly.");
+                if (sec != names || name < 0) fail(TR_MARK("The Havok file names an object's class wrongly."));
                 const auto& n = sections_[std::size_t(names)];
-                if (std::uint32_t(name) >= n.local) fail("The Havok file names an object's class wrongly.");
+                if (std::uint32_t(name) >= n.local) fail(TR_MARK("The Havok file names an object's class wrongly."));
                 const auto* text = reinterpret_cast<const char*>(&d_[n.start + std::uint32_t(name)]);
                 objects_.push_back({{i, std::uint32_t(src)}, std::string(text, strnlen(text, n.local - std::uint32_t(name)))});
             }
@@ -90,16 +92,16 @@ public:
     // An hkArray (pointer, size, capacity): where its items are and how many.
     std::pair<Ref, std::uint32_t> array(Ref at) const {
         const auto size = get<std::int32_t>(at.at(8));
-        if (size < 0 || size > (1 << 26)) fail("The Havok file holds an invalid array.");
+        if (size < 0 || size > (1 << 26)) fail(TR_MARK("The Havok file holds an invalid array."));
         const auto items = pointer(at);
-        if (size && !items) fail("The Havok file holds an array without its items.");
+        if (size && !items) fail(TR_MARK("The Havok file holds an array without its items."));
         return {items, std::uint32_t(size)};
     }
     std::string text(Ref at) const {
         const auto where = pointer(at);
         if (!where) return {};
         const auto& s = sections_[std::size_t(where.section)];
-        if (where.offset >= s.local) fail("The Havok file holds a name outside its data.");
+        if (where.offset >= s.local) fail(TR_MARK("The Havok file holds a name outside its data."));
         const auto* chars = reinterpret_cast<const char*>(&d_[s.start + where.offset]);
         return std::string(chars, strnlen(chars, (std::min)(std::uint32_t(512), s.local - where.offset)));
     }
@@ -110,9 +112,9 @@ public:
     }
     // `count` bytes at `at`, inside its section's data.
     const unsigned char* span(Ref at, std::size_t count) const {
-        if (at.section < 0 || std::size_t(at.section) >= sections_.size()) fail("The Havok file points nowhere.");
+        if (at.section < 0 || std::size_t(at.section) >= sections_.size()) fail(TR_MARK("The Havok file points nowhere."));
         const auto& s = sections_[std::size_t(at.section)];
-        if (std::uint64_t(at.offset) + count > s.local) fail("The Havok file holds data past its section.");
+        if (std::uint64_t(at.offset) + count > s.local) fail(TR_MARK("The Havok file holds data past its section."));
         return &d_[s.start + at.offset];
     }
 
@@ -123,7 +125,7 @@ private:
     };
     static std::uint64_t key(int section, std::uint32_t offset) { return (std::uint64_t(std::uint32_t(section)) << 32) | offset; }
     void need(std::size_t at, std::size_t count) const {
-        if (at + count > d_.size()) fail("The Havok file is cut short.");
+        if (at + count > d_.size()) fail(TR_MARK("The Havok file is cut short."));
     }
     std::uint32_t u32(std::size_t at) const {
         need(at, 4);
@@ -148,7 +150,7 @@ struct Cursor {
     const unsigned char* data;
     std::size_t size, at, base;
     void need(std::size_t count) const {
-        if (at + count > size) fail("The animation's compressed data is cut short.");
+        if (at + count > size) fail(TR_MARK("The animation's compressed data is cut short."));
     }
     unsigned u8() {
         need(1);
@@ -183,7 +185,7 @@ std::array<float, 4> quaternion(unsigned kind, Cursor& c) {
     if (kind == 5) {
         std::array<float, 4> q;
         std::memcpy(q.data(), b, 16);
-        for (const float v : q) if (!std::isfinite(v)) fail("The animation holds an invalid turn.");
+        for (const float v : q) if (!std::isfinite(v)) fail(TR_MARK("The animation holds an invalid turn."));
         return q;
     }
     if (kind == 1) {  // three components of 12 bits, which one was left out, and its sign: 40 bits
@@ -202,7 +204,7 @@ std::array<float, 4> quaternion(unsigned kind, Cursor& c) {
         dropped = ((y >> 14) & 2) | ((x >> 15) & 1);
         negative = (z >> 15) != 0;
     } else {
-        fail("The animation turns its bones in a compressed form F.A.P.S does not read yet (polar, 24-bit or 16-bit).");
+        fail(TR_MARK("The animation turns its bones in a compressed form F.A.P.S does not read yet (polar, 24-bit or 16-bit)."));
     }
     float sum = 0.f;
     for (const float v : values) sum += v * v;
@@ -215,7 +217,7 @@ std::array<float, 4> quaternion(unsigned kind, Cursor& c) {
 
 void check(const Curve& curve) {
     for (const auto& point : curve.points)
-        for (const float v : point) if (!std::isfinite(v)) fail("The animation holds an invalid number.");
+        for (const float v : point) if (!std::isfinite(v)) fail(TR_MARK("The animation holds an invalid number."));
 }
 
 // A place (or a scale, read past): splined, held or left at its default, per axis.
@@ -226,7 +228,7 @@ Curve readVector(Cursor& c, unsigned types, unsigned quantization, float fallbac
     if (spline[0] || spline[1] || spline[2]) {
         const unsigned items = c.u16();
         curve.degree = int(c.u8());
-        if (curve.degree > 8) fail("The animation has a curve of too high a degree.");
+        if (curve.degree > 8) fail(TR_MARK("The animation has a curve of too high a degree."));
         for (unsigned i = 0; i < items + unsigned(curve.degree) + 2; ++i) curve.knots.push_back(float(c.u8()));
         c.align(4);
         float low[3]{}, high[3]{};
@@ -261,12 +263,12 @@ Curve readVector(Cursor& c, unsigned types, unsigned quantization, float fallbac
 }
 
 Curve readTurn(Cursor& c, unsigned types, unsigned quantization) {
-    if (quantization > 5) fail("The animation names an unknown turn compression.");
+    if (quantization > 5) fail(TR_MARK("The animation names an unknown turn compression."));
     Curve curve;
     if (types & 0xf0) {
         const unsigned items = c.u16();
         curve.degree = int(c.u8());
-        if (curve.degree > 8) fail("The animation has a curve of too high a degree.");
+        if (curve.degree > 8) fail(TR_MARK("The animation has a curve of too high a degree."));
         for (unsigned i = 0; i < items + unsigned(curve.degree) + 2; ++i) curve.knots.push_back(float(c.u8()));
         c.align(rotationAlign[quantization]);
         for (unsigned i = 0; i <= items; ++i) curve.points.push_back(quaternion(quantization, c));
@@ -329,7 +331,7 @@ Quat normalised(const std::array<float, 4>& q) {
 Transform qsTransform(const Packfile& file, Ref at) {
     float v[12];
     std::memcpy(v, file.span(at, 48), 48);
-    for (const float x : v) if (!std::isfinite(x)) fail("The file holds an invalid transform.");
+    for (const float x : v) if (!std::isfinite(x)) fail(TR_MARK("The file holds an invalid transform."));
     return {{v[0], v[1], v[2]}, normalised({v[4], v[5], v[6], v[7]})};
 }
 
@@ -337,7 +339,7 @@ Transform qsTransform(const Packfile& file, Ref at) {
 void decodeBlocks(Clip& clip, int tracks, int maskSize, const unsigned char* start, std::size_t dataSize,
                   const std::vector<std::uint32_t>& offsets) {
     for (const auto offset : offsets) {
-        if (std::uint64_t(offset) + std::uint32_t(maskSize) > dataSize) fail("An animation block lies outside its data.");
+        if (std::uint64_t(offset) + std::uint32_t(maskSize) > dataSize) fail(TR_MARK("An animation block lies outside its data."));
         Cursor c{start, dataSize, offset + std::size_t(maskSize), offset};
         std::vector<Clip::Track> block;
         for (int t = 0; t < tracks; ++t) {
@@ -355,13 +357,13 @@ void decodeBlocks(Clip& clip, int tracks, int maskSize, const unsigned char* sta
 
 void checkHeader(const Clip& clip, int tracks) {
     if (tracks < 1 || tracks > 1024 || !std::isfinite(clip.duration) || clip.duration < 0.f || clip.duration > 7200.f)
-        fail("The animation's length or track count is invalid.");
+        fail(TR_MARK("The animation's length or track count is invalid."));
 }
 
 void checkFrames(int frames, int blocks, int perBlock, int maskSize, int tracks, float frameTime) {
     if (frames < 1 || frames > 400000 || blocks < 1 || blocks > 20000 || perBlock < 2 || perBlock > 4096 || maskSize < 4 * tracks ||
         !std::isfinite(frameTime) || !(frameTime > 0.f) || frameTime > 10.f)
-        fail("The animation's frames or blocks are invalid.");
+        fail(TR_MARK("The animation's frames or blocks are invalid."));
 }
 
 // ---- Havok's XML forms -------------------------------------------------------------------
@@ -382,7 +384,7 @@ std::string_view xmlObject(std::string_view text, std::string_view type) {
             const auto tag = text.substr(open, at - open);
             if (tag.rfind("<object", 0) != 0 && tag.rfind("<hkobject", 0) != 0) continue;
             const auto start = text.find('>', at);
-            if (start == text.npos) fail("The Havok XML is cut short.");
+            if (start == text.npos) fail(TR_MARK("The Havok XML is cut short."));
             auto end = (std::min)(text.find("<object ", start), text.find("<hkobject name=", start));
             if (end == text.npos) end = text.size();
             return text.substr(start + 1, end - start - 1);
@@ -416,7 +418,7 @@ std::string trimmed(std::string_view text) {
 
 float xmlReal(std::string_view body, std::string_view name) {
     std::string_view text;
-    if (!xmlField(body, name, text)) fail("The Havok XML lacks a field F.A.P.S needs.");
+    if (!xmlField(body, name, text)) fail(TR_MARK("The Havok XML lacks a field F.A.P.S needs."));
     const auto value = trimmed(text);
     if (!value.empty() && value[0] == 'x') {
         const auto bits = std::uint32_t(std::strtoul(value.c_str() + 1, nullptr, 16));
@@ -429,7 +431,7 @@ float xmlReal(std::string_view body, std::string_view name) {
 
 long xmlInt(std::string_view body, std::string_view name) {
     std::string_view text;
-    if (!xmlField(body, name, text)) fail("The Havok XML lacks a field F.A.P.S needs.");
+    if (!xmlField(body, name, text)) fail(TR_MARK("The Havok XML lacks a field F.A.P.S needs."));
     return std::strtol(trimmed(text).c_str(), nullptr, 10);
 }
 
@@ -444,9 +446,9 @@ std::vector<long> xmlNumbers(std::string_view body, std::string_view name, std::
         char* end = nullptr;
         const std::string piece(text.substr(i, (std::min)(std::size_t(24), text.size() - i)));
         const long v = std::strtol(piece.c_str(), &end, 10);
-        if (end == piece.c_str()) fail("The Havok XML holds an invalid number list.");
+        if (end == piece.c_str()) fail(TR_MARK("The Havok XML holds an invalid number list."));
         out.push_back(v);
-        if (out.size() > limit) fail("The Havok XML holds too long a list.");
+        if (out.size() > limit) fail(TR_MARK("The Havok XML holds too long a list."));
         i += std::size_t(end - piece.c_str());
     }
     return out;
@@ -464,18 +466,18 @@ Clip readXmlClip(const Bytes& bytes) {
     const auto body = xmlObject(text, "hkaSplineCompressedAnimation");
     if (body.empty()) {
         if (!xmlObject(text, "hkaInterleavedUncompressedAnimation").empty())
-            fail("This uncompressed animation is in Havok's XML form, which F.A.P.S does not read yet. Convert it to the binary form.");
-        if (!xmlObject(text, "hkaSkeleton").empty()) fail("This is a skeleton, not an animation.");
+            fail(TR_MARK("This uncompressed animation is in Havok's XML form, which F.A.P.S does not read yet. Convert it to the binary form."));
+        if (!xmlObject(text, "hkaSkeleton").empty()) fail(TR_MARK("This is a skeleton, not an animation."));
         if (!xmlObject(text, "hkbBehaviorGraph").empty() || !xmlObject(text, "hkbCharacterData").empty())
-            fail("This is a behaviour file, not an animation.");
-        fail("The file holds no animation F.A.P.S reads (spline-compressed or uncompressed).");
+            fail(TR_MARK("This is a behaviour file, not an animation."));
+        fail(TR_MARK("The file holds no animation F.A.P.S reads (spline-compressed or uncompressed)."));
     }
     clip.duration = xmlReal(body, "duration");
     const int tracks = int(xmlInt(body, "numberOfTransformTracks"));
     checkHeader(clip, tracks);
     if (bound.empty())
         for (int i = 0; i < tracks; ++i) bound.push_back(i);
-    if (int(bound.size()) != tracks) fail("The animation's binding does not match its tracks.");
+    if (int(bound.size()) != tracks) fail(TR_MARK("The animation's binding does not match its tracks."));
     clip.trackBones = std::move(bound);
     const int frames = int(xmlInt(body, "numFrames")), blocks = int(xmlInt(body, "numBlocks"));
     const int perBlock = int(xmlInt(body, "maxFramesPerBlock")), maskSize = int(xmlInt(body, "maskAndQuantizationSize"));
@@ -485,15 +487,15 @@ Clip readXmlClip(const Bytes& bytes) {
     clip.framesPerBlock = unsigned(perBlock);
     std::vector<std::uint32_t> starts;
     for (const auto v : xmlNumbers(body, "blockOffsets", 20000)) {
-        if (v < 0) fail("The animation's blocks do not match its data.");
+        if (v < 0) fail(TR_MARK("The animation's blocks do not match its data."));
         starts.push_back(std::uint32_t(v));
     }
     Bytes data;
     for (const auto v : xmlNumbers(body, "data", 64u << 20)) {
-        if (v < 0 || v > 255) fail("The animation's compressed data holds an invalid byte.");
+        if (v < 0 || v > 255) fail(TR_MARK("The animation's compressed data holds an invalid byte."));
         data.push_back(static_cast<unsigned char>(v));
     }
-    if (starts.size() != std::size_t(blocks) || data.empty()) fail("The animation's blocks do not match its data.");
+    if (starts.size() != std::size_t(blocks) || data.empty()) fail(TR_MARK("The animation's blocks do not match its data."));
     decodeBlocks(clip, tracks, maskSize, data.data(), data.size(), starts);
     return clip;
 }
@@ -518,17 +520,17 @@ std::vector<Skeleton> readSkeletons(const Bytes& bytes) {
         const auto [bones, boneCount] = file.array(at.at(40));
         const auto [rest, restCount] = file.array(at.at(56));
         if (!boneCount || boneCount > 4096 || parentCount != boneCount || restCount != boneCount)
-            fail("The skeleton's bones, parents and rest pose do not agree.");
+            fail(TR_MARK("The skeleton's bones, parents and rest pose do not agree."));
         for (std::uint32_t i = 0; i < boneCount; ++i) {
             const int parent = file.get<std::int16_t>(parents.at(2 * i));
-            if (parent < -1 || parent >= int(i)) fail("The skeleton's hierarchy is invalid.");
+            if (parent < -1 || parent >= int(i)) fail(TR_MARK("The skeleton's hierarchy is invalid."));
             s.parents.push_back(parent);
             s.bones.push_back(file.text(bones.at(16 * i)));
             s.rest.push_back(qsTransform(file, rest.at(48 * i)));
         }
         found.push_back(std::move(s));
     }
-    if (found.empty()) fail("The file holds no skeleton.");
+    if (found.empty()) fail(TR_MARK("The file holds no skeleton."));
     // The body's skeleton first; a ragdoll's after it.
     std::stable_sort(found.begin(), found.end(), [](const Skeleton& a, const Skeleton& b) {
         const bool ragA = a.name.rfind("Ragdoll", 0) == 0, ragB = b.name.rfind("Ragdoll", 0) == 0;
@@ -552,10 +554,10 @@ Clip readClip(const Bytes& bytes) {
     const auto splines = file.objects("hkaSplineCompressedAnimation");
     const auto plain = file.objects("hkaInterleavedUncompressedAnimation");
     if (splines.empty() && plain.empty()) {
-        if (!file.objects("hkaSkeleton").empty()) fail("This is a skeleton, not an animation.");
+        if (!file.objects("hkaSkeleton").empty()) fail(TR_MARK("This is a skeleton, not an animation."));
         if (!file.objects("hkbBehaviorGraph").empty() || !file.objects("hkbCharacterData").empty())
-            fail("This is a behaviour file, not an animation.");
-        fail("The file holds no animation F.A.P.S reads (spline-compressed or uncompressed).");
+            fail(TR_MARK("This is a behaviour file, not an animation."));
+        fail(TR_MARK("The file holds no animation F.A.P.S reads (spline-compressed or uncompressed)."));
     }
     const auto at = splines.empty() ? plain.front() : splines.front();
     clip.duration = file.get<float>(at.at(20));
@@ -563,7 +565,7 @@ Clip readClip(const Bytes& bytes) {
     checkHeader(clip, tracks);
     if (bound.empty())
         for (int i = 0; i < tracks; ++i) bound.push_back(i);
-    if (int(bound.size()) != tracks) fail("The animation's binding does not match its tracks.");
+    if (int(bound.size()) != tracks) fail(TR_MARK("The animation's binding does not match its tracks."));
     clip.trackBones = std::move(bound);
     if (!splines.empty()) {
         const auto frames = file.get<std::int32_t>(at.at(56)), blocks = file.get<std::int32_t>(at.at(60));
@@ -574,13 +576,13 @@ Clip readClip(const Bytes& bytes) {
         clip.framesPerBlock = unsigned(perBlock);
         const auto [offsets, offsetCount] = file.array(at.at(88));
         const auto [data, dataSize] = file.array(at.at(152));
-        if (offsetCount != unsigned(blocks) || !dataSize) fail("The animation's blocks do not match its data.");
+        if (offsetCount != unsigned(blocks) || !dataSize) fail(TR_MARK("The animation's blocks do not match its data."));
         std::vector<std::uint32_t> starts;
         for (std::uint32_t b = 0; b < offsetCount; ++b) starts.push_back(file.get<std::uint32_t>(offsets.at(4 * b)));
         decodeBlocks(clip, tracks, maskSize, file.span(data, dataSize), dataSize, starts);
     } else {
         const auto [items, count] = file.array(at.at(56));
-        if (!count || count % std::uint32_t(tracks)) fail("The animation's frames do not match its tracks.");
+        if (!count || count % std::uint32_t(tracks)) fail(TR_MARK("The animation's frames do not match its tracks."));
         clip.sampled = true;
         clip.frames = count / std::uint32_t(tracks);
         clip.frameTime = clip.frames > 1 ? clip.duration / float(clip.frames - 1) : 1.f / 30.f;
@@ -606,6 +608,30 @@ Clip readClip(const Bytes& bytes) {
             if (sane && moves) clip.travel = std::move(travel);
         }
     }
+    // Also used by sound descriptors in Skyrim. Read optional events separately from the skeletal tracks.
+    try {
+        const auto [tracksAt, trackCount] = file.array(at.at(40));
+        constexpr std::uint32_t maxKeys = 16384;
+        std::set<std::pair<float, std::string>> seen;
+        std::uint32_t total = 0;
+        for (std::uint32_t track = 0; track < trackCount && track < 4096 && total < maxKeys; ++track) {
+            const auto [keys, count] = file.array(tracksAt.at(track * 24 + 8));
+            const auto take = (std::min)(count, maxKeys - total);
+            total += take;
+            for (std::uint32_t i = 0; i < take; ++i) {
+                const auto key = keys.at(i * 16);
+                const auto start = file.get<float>(key);
+                if (!std::isfinite(start) || start < 0.f || start > clip.duration) continue;
+                const auto event = file.text(key.at(8));
+                constexpr std::string_view prefix = "soundplay.";
+                if (event.size() <= prefix.size() || !std::equal(prefix.begin(), prefix.end(), event.begin(), [](char a, char b) {
+                    return a == (b >= 'A' && b <= 'Z' ? char(b - 'A' + 'a') : b);
+                })) continue;
+                seen.emplace(start, event.substr(prefix.size()));
+            }
+        }
+        for (const auto& [start, id] : seen) clip.sounds.push_back({start, id});
+    } catch (const std::runtime_error&) { }
     return clip;
 }
 

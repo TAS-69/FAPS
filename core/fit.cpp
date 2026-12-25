@@ -152,6 +152,16 @@ std::shared_ptr<const Binding> bindRig(std::shared_ptr<const Rig> rig, std::stri
     return binding;
 }
 
+bool standsAsPerson(const Binding& binding) {
+    const auto upright = [&](int top, int bottom) {
+        const auto along = load(binding.rest[top]) - load(binding.rest[bottom]);
+        const float far = XMVectorGetX(XMVector3Length(XMVectorSetW(along, 0.f)));
+        return far > 1e-3f && XMVectorGetY(along) > .9f * far;
+    };
+    return upright(sNeck, sPelvis) && upright(sLThigh, sLFoot) && upright(sRThigh, sRFoot) &&
+           std::count(binding.has.begin() + sFingers, binding.has.end(), true) >= 18;
+}
+
 Fit::Fit(std::shared_ptr<const Binding> binding) : binding_(std::move(binding)) {
     const auto n = binding_->core.size();
     scale3_.assign(n, {1, 1, 1});
@@ -349,7 +359,11 @@ bool Fit::measure(const std::vector<Matrix>& locals) {
     const auto span = [&](int a, int b) { return length(at(a) - at(b)); };
     const float leg = .5f * (span(sLThigh, sLCalf) + span(sLCalf, sLFoot) + span(sRThigh, sRCalf) + span(sRCalf, sRFoot));
     const float arm = span(sLUpperArm, sLForearm) + span(sLForearm, sLHand);
-    if (!(leg > .2f && leg < 4.f) || !(arm > .1f && arm < 4.f)) {
+    // The tallest of the game's people is drawn at some forty times a man's size. Past four metres both legs have to say the
+    // same, for a leg misread is as long as it likes.
+    const float left = span(sLThigh, sLCalf) + span(sLCalf, sLFoot);
+    const bool even = std::abs(left - leg) < .1f * leg;
+    if (!(leg > .2f && leg < 60.f) || !(arm > .1f && arm < 60.f) || (leg > 4.f && !even)) {
         scale3_ = oldScale;
         offset_ = oldOffset;
         problem_ = "its legs measure " + std::to_string(leg) + " m and its arm " + std::to_string(arm) + " m";
@@ -359,11 +373,25 @@ bool Fit::measure(const std::vector<Matrix>& locals) {
     const float restLeg = restSpan(sLThigh, sLCalf) + restSpan(sLCalf, sLFoot);
     const float size = leg / (std::max)(.2f, restLeg);
     leg_ = leg;
+    // The game's child body (2.07.03) has bone lengths of its own, in proportions no grown body of the game's has: thigh,
+    // shin, upper arm and forearm to within 1.5 % of one size (a woman's thigh and shin alone differ by 2.3 % from it, so
+    // shorter legs never make her one), and the neck with them. The neck has more room: a child's own animations move the
+    // head by some 3 mm (up to 2.9 % of it), and a woman's with legs that short would be 4.6 % below.
+    const float limbs[]{.5f * (span(sLThigh, sLCalf) + span(sRThigh, sRCalf)) / .3982f, .5f * (span(sLCalf, sLFoot) + span(sRCalf, sRFoot)) / .4285f,
+                        .5f * (span(sLUpperArm, sLForearm) + span(sRUpperArm, sRForearm)) / .3279f,
+                        .5f * (span(sLForearm, sLHand) + span(sRForearm, sRHand)) / .2656f};
+    const auto [least, most] = std::minmax_element(std::begin(limbs), std::end(limbs));
+    const float neck = span(sNeck, sHead) / .1344f / (.25f * (limbs[0] + limbs[1] + limbs[2] + limbs[3]));
+    childsLimbs_ = *most <= *least * 1.015f;
+    childs_ = childsLimbs_ && neck > .98f && neck < 1.045f;
     for (int side = 0; side < 2; ++side) {
         const int limb = side ? sRThigh : sLThigh;
         const float ankle = binding_->rest[limb + 2][1], toe = binding_->rest[limb + 3][1];
         ankle_[side] = ankle > .02f && ankle < .3f ? ankle * size : .1f * leg;
-        toe_[side] = binding_->has[limb + 3] && toe > 0.f && toe < .15f ? toe * size : .025f * leg;
+        // A toe that rests on the floor is still one that was read: the woman's skeleton has it a tenth of a millimetre
+        // under. Taken for unread, it was given a sole 2 cm below it, and every standing leg bent at the knee to lift
+        // that sole out of the floor.
+        toe_[side] = binding_->has[limb + 3] && toe > -.005f && toe < .15f ? toe * size : .025f * leg;
     }
     pelvisRest_ = ankle_[0] + leg + (XMVectorGetY(at(sPelvis)) - XMVectorGetY(at(sLThigh)));
     rest_ = turns;

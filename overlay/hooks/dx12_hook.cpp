@@ -154,11 +154,20 @@ namespace ml::hooks
 
 
         if (HANDLE watch = CreateThread(nullptr, 0, [](LPVOID) -> DWORD {
+                // A minute, and up to ten while the game has not even asked for its window's swapchain: it is still
+                // starting then (or hangs in somebody's start), and nothing is wrong with the menu.
                 for (int i = 0; i < 300 && g_presentSeen.load(std::memory_order_relaxed) == 0; ++i)
                     Sleep(200);
+                if (g_presentSeen.load(std::memory_order_relaxed) == 0 && g_factoryCalls.load(std::memory_order_relaxed) == 0) {
+                    LOG("[overlay] a minute after start the game has not made its window's picture yet: it is still starting.");
+                    for (int i = 0; i < 2700 && g_factoryCalls.load(std::memory_order_relaxed) == 0 && g_presentSeen.load(std::memory_order_relaxed) == 0; ++i)
+                        Sleep(200);
+                    for (int i = 0; i < 300 && g_presentSeen.load(std::memory_order_relaxed) == 0; ++i)
+                        Sleep(200);
+                }
                 if (g_presentSeen.load(std::memory_order_relaxed) != 0)
                     return 0;
-                LOG_ERR("[overlay] a minute after start no frame has reached this mod (creation detour ran %ld time(s)), so the menu cannot open. "
+                LOG_ERR("[overlay] no frame has reached this mod (creation detour ran %ld time(s)), so the menu cannot open. "
                         "The [creation] lines below show where the game's swapchain creation goes instead.",
                         g_factoryCalls.load(std::memory_order_relaxed));
                 LogSwapChainCreationPath();

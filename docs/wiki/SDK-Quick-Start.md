@@ -8,8 +8,8 @@ own way, and listen to what happens.
 
 ![For mod authors](images/11-sdk.jpg)
 
-Everything is in **`faps.h`**, in the separate SDK download (`FAPS-SDK-1.0.5.zip`, under Optional files on Nexus), in
-the main download's `SDK` folder, and [in the repository](https://github.com/TAS-69/FAPS/blob/main/sdk/include/faps.h)).
+Everything is in **`faps.h`**, in the separate SDK download (`FAPS-SDK-1.0.6.zip`, under Optional files on Nexus), in
+the main download's `SDK` folder, and [in the repository](https://github.com/TAS-69/FAPS/blob/main/sdk/include/faps.h).
 It is plain C, works from C and C++ (and anything that can call C), and there is **nothing to link**: you find F.A.P.S's
 function table at runtime. The SDK is Zero-Clause BSD like the rest of my code, so copy what you need.
 
@@ -94,6 +94,8 @@ For scripts and other languages, `FAPS.asi` also exports three functions you can
 | --- | --- | --- |
 | 1 | test builds | Actions, playing packs, triggers, state, listeners, the library, packs as JSON, playback, windows, characters, bodies, outfits, handlers, volume and audio offset |
 | 2 | 1.0 | Settings by name, live holds, live expressions, sections, simulated body state, body spots and faces by name, event listeners with details, compatibility; calves in `FapsBody` |
+| 3 | 1.0.2 | The camera: who has it, your own rigs, cuts to placed shots, events 11 to 13; carried objects; screen effects |
+| 4 | 1.0.4 | Scenes that leave the player free and walk along with their cast, holds from outside the scene, the scene's speed, `castable`, where a character stands, short steps, frame listeners |
 
 ## Next
 

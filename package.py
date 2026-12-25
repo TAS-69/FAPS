@@ -21,6 +21,19 @@ def version_text(name: str) -> str:
     return re.search(rf'#define {name} "([^"]+)"', (ROOT / "version.h").read_text(encoding="utf-8"))[1]
 
 
+def path_inside(binary: bytes) -> str:
+    """The first path in the ASI that says where it was built or who by, in plain or wide text; empty when there is none."""
+    small = binary.lower()  # bytes.lower() leaves everything but A to Z alone, wide text's zeros included
+    for told in (str(ROOT) + "\\", ROOT.as_posix() + "/", "\\Users\\", "/Users/"):
+        for coding, width in (("utf-8", 1), ("utf-16-le", 2)):
+            at = small.find(told.encode(coding).lower())
+            if at < 0:
+                continue
+            text = binary[max(0, at - 2 * width):at + 160 * width].decode(coding, "replace")
+            return text.split("\0")[-1 if at < 2 * width else 0].strip() or told
+    return ""
+
+
 def main() -> None:
     release = "--release" in sys.argv[1:]
     if any(a != "--release" for a in sys.argv[1:]):
@@ -34,6 +47,10 @@ def main() -> None:
     if b"\0" + carried.encode() + b"\0" not in binary or (release and f"{dev} dev".encode() in binary):
         kind = "build.cmd release" if release else "build.cmd"
         raise SystemExit(f"build\\FAPS.asi does not carry {carried}. Build it with {kind} first.")
+    folder = path_inside(binary)
+    if folder:
+        raise SystemExit(f"build\\FAPS.asi carries {folder!r}, a folder of the computer it was built on, and so would every "
+                         "download. build.cmd's /d1trimfile keeps them out: is there a source it is not given for?")
 
     info = {"modinfo": {"title": "FAPS", "version": version, "author": "TASx69",
                         "description": "Framework for Animation and Posing Systems: poses, animations and "

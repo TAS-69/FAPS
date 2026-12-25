@@ -6,6 +6,7 @@
 
 #include "addresses.h"
 #include "outsiders.h"
+#include "../core/lang.h"
 #include "routes.h"
 #include "../overlay/core/log.h"
 
@@ -40,7 +41,8 @@ void install() {
     const auto* a = addresses();
     if (!a) return;  // not known yet: asked again next time
     if (!a->renderHud || !a->hudSite) {
-        giveUp("this game version's HUD pass wasn't found");
+        // Translators: after "unavailable:". The HUD pass is the game's code that draws its HUD.
+        giveUp(TR_MARK("this game version's HUD pass wasn't found"));
         return;
     }
     Route r{a->base + a->hudSite, reinterpret_cast<void*>(&FapsHudEntry), &FapsHudNext};
@@ -75,9 +77,15 @@ bool hidden() { return FapsHideHud != 0; }
 std::string status() {
     std::lock_guard held(lock);
     switch (state.load()) {
-    case State::installed: return std::string(FapsHideHud ? "hidden now" : "ready") + (chained ? ", after another mod's HUD route" : "");
-    case State::unavailable: return "unavailable: " + why;
-    default: return "starts with the first scene you film";
+    case State::installed:
+        // Translators: how hiding the game's HUD stands, after "Game HUD:"; the HUD is hidden.
+        if (FapsHideHud) return chained ? TR_MARK("hidden now, after another mod's HUD route") : TR_MARK("hidden now");
+        // Translators: how hiding the game's HUD stands, after "Game HUD:"; it can be hidden.
+        return chained ? TR_MARK("ready, after another mod's HUD route") : TR_MARK("ready");
+    // Translators: how something stands, after "Game HUD:" or "Close characters:", and why.
+    case State::unavailable: return TR_SAY("unavailable: {why}", lang::inner("why", why));
+    // Translators: after "Game HUD:". Hiding it does.
+    default: return TR_MARK("starts with the first scene you film");
     }
 }
 

@@ -2,12 +2,15 @@
 // the HUD pass with (renderer, pass, first, last). F.A.P.S routes that call and, while hiding, hands the pass an empty
 // range, which the game's pass draws nothing for. Another mod may route the same call (Kliffhanger does, to hide the HUD
 // in dialogue): whichever routed it first, both must still work, each passing on to what was there before it.
+// And when it hides (camera::hidesHud, the gate ui/menu.cpp asks every frame): while a scene is filmed and the free
+// camera has the view, whoever moves that view - a character's own eyes (first person) as much as the player flying.
 // hud_tests.exe alone | faps-first | other-first | missing - each a fresh start, since a route stays for good.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 
 #include "../game/addresses.h"
+#include "../game/camera.h"
 #include "../game/hud.h"
 #include "../game/routes.h"
 
@@ -145,6 +148,43 @@ int main(int argc, char** argv) {
         check(hud::status().find("ready") == 0, "Settings says ready");
         hud::hide(true);
         check(drawsNothing(), "hidden again with no second route");
+        hud::hide(false);
+        // The gate, frame by frame as ui/menu.cpp has it: (the setting, a scene filmed, the free camera wanted, the free
+        // camera has the view). Nothing in it asks who moves the view, so a frame of first person is a frame of the
+        // free camera's like any other: the HUD is hidden through it, and back the frame the view is the game's again.
+        static_assert(camera::hidesHud(true, true, true, true), "filmed with the free camera, the HUD hides - first person included");
+        static_assert(!camera::hidesHud(false, true, true, true) && !camera::hidesHud(true, false, true, true) &&
+                          !camera::hidesHud(true, true, false, true) && !camera::hidesHud(true, true, true, false),
+                      "switched off, no scene, the free camera off, or the game's own camera showing: the HUD stays");
+        // Beside it, what asks the game to keep close characters drawn (camera::asksKeepClose, as ui/menu.cpp passes it
+        // to camera::keepCloseCharacters each frame): (Settings' switch, a scene filmed, the free camera wanted, first
+        // person has the view). The switch alone asks; so does first person whatever the switch says, but only as a
+        // view of a scene filmed with the free camera.
+        static_assert(camera::asksKeepClose(true, false, false, false) && camera::asksKeepClose(true, true, true, false),
+                      "Settings' switch asks, scene or no scene");
+        static_assert(camera::asksKeepClose(false, true, true, true), "first person asks by itself, with the switch off");
+        static_assert(!camera::asksKeepClose(false, true, true, false) && !camera::asksKeepClose(false, false, true, true) &&
+                          !camera::asksKeepClose(false, true, false, true) && !camera::asksKeepClose(false, false, false, false),
+                      "with the switch off, nothing asks without first person, a scene and the free camera together");
+        struct Frame {
+            bool setting, performing, freeCamera, hasView;
+            const char* what;
+        };
+        const Frame frames[]{{true, false, true, false, "no scene yet: the HUD is the game's"},
+                             {true, true, true, false, "the scene has begun, the free camera not yet taken the view: still the game's"},
+                             {true, true, true, true, "the player flies the free camera: hidden"},
+                             {true, true, true, true, "first person takes that view: hidden, as before"},
+                             {true, true, true, true, "first person through another role's eyes: hidden still"},
+                             {true, true, true, true, "back to flying: hidden"},
+                             {true, true, false, false, "the free camera switched off mid-scene: the HUD is back"},
+                             {true, true, true, true, "and on again: hidden"},
+                             {false, true, true, true, "the setting switched off: the HUD is back"},
+                             {true, false, true, false, "the scene over: the HUD is the game's"}};
+        for (const auto& frame : frames) {
+            const bool hides = camera::hidesHud(frame.setting, frame.performing, frame.freeCamera, frame.hasView);
+            hud::hide(hides);
+            check(hud::hidden() == hides && (hides ? drawsNothing() : drawsAll()), frame.what);
+        }
         hud::hide(false);
     }
     if (mode == "faps-first") {

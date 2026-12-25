@@ -65,8 +65,11 @@ std::string bodyOf(std::uintptr_t actor);
 int drawnLately(std::uintptr_t actor);
 void forgetActors();
 // What is known of a watched character: their skeleton and the game's local pose, in the skeleton's bone order.
-// False until they have been drawn.
+// False until they have been drawn, and again from the moment another character stands where they did.
 bool actorBuild(std::uintptr_t actor, std::shared_ptr<const Binding>& binding, std::vector<Matrix>& locals);
+// How long ago that was read from what the game drew, in ms: of somebody out of view it stays what was last seen. ~0 when
+// it never was.
+std::uint64_t actorBuiltAgo(std::uintptr_t actor);
 // For a watched character asked for (wantOwnPose): the game's own local pose as it last posed them - this frame's or
 // the last, before any pose of F.A.P.S's goes on - in the rig's bone order, and where the character stood then. False
 // when they haven't been posed in the last quarter of a second. For someone holding a role's hand from outside a
@@ -82,11 +85,14 @@ std::uint64_t actorSeenAgo(std::uintptr_t actor);
 void setPose(std::uintptr_t actor, std::shared_ptr<const BodyPose> pose);
 bool poseShown(std::uintptr_t actor);
 
-// Diagnostics: where a joint (rig bone) of a watched character was last drawn, in the world, and in which frame.
+// Where a joint (rig bone) of a watched character was last drawn, in the world, and in which frame: for diagnostics,
+// for carried objects, and for the first-person view, which rides the head as drawn. Taken at each upload of a
+// character F.A.P.S poses, with where the game draws them then (their place, turn and size).
 void probeJoint(std::uintptr_t actor, int rigBone);
 void clearProbes();
 bool drawnJoint(std::uintptr_t actor, int rigBone, Vec3& world, unsigned& frame);
-// The same, with how the joint was turned in the world (x y z w).
+// The same, with how the joint was turned in the world (x y z w). False too when the joint had no turn to tell in that
+// frame (mirrored, or of no size): never an earlier frame's turn.
 bool drawnBone(std::uintptr_t actor, int rigBone, Vec3& world, Quat& turn, unsigned& frame);
 unsigned drawnFrame();
 // When the game last drew any character (GetTickCount64). A loading world uploads models too, so this alone doesn't

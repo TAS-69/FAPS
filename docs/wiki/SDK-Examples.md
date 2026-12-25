@@ -1,6 +1,6 @@
 # SDK examples
 
-*For mod authors.* Five complete examples come in the separate SDK download (`FAPS-SDK-1.0.5.zip`) and the main download's `SDK` folder (and
+*For mod authors.* Five complete examples come in the separate SDK download (`FAPS-SDK-1.0.6.zip`) and the main download's `SDK` folder (and
 [in the repository](https://github.com/TAS-69/FAPS/tree/main/sdk/examples)). Build them into your own ASI. All are
 Zero-Clause BSD: copy them freely.
 
@@ -112,7 +112,11 @@ faps->release_hold(hand, .3f);
 faps->stop();
 ```
 
-`castable` never says yes to a child, and says -1 until F.A.P.S has drawn and measured someone: ask again a moment later.
+`castable` never says yes to a child. It knows everybody in the game's own files at once, and says -1 of anyone else (a
+character another mod makes up as the game runs) until F.A.P.S has seen and measured them: ask again a moment later. For
+somebody very small it can take some ten seconds.
+Asking keeps a scene from starting without its partner. It isn't what keeps children out: F.A.P.S leaves them out of
+every scene itself, whether your mod asked or not.
 A step is refused (0) for someone the game didn't draw just now, so a partner flickering out of sight simply waits a
 frame. My Hold Hands example mod is the whole thing, with a prompt on the game's interaction wheel.
 

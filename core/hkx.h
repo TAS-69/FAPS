@@ -32,6 +32,11 @@ struct Curve {
     std::vector<std::array<float, 4>> points;  // control points; one for a value that holds
 };
 
+struct SoundEvent {
+    float start = 0.f;
+    std::string id;
+};
+
 struct Clip {
     float duration = 0.f, frameTime = 1.f / 30.f;
     unsigned frames = 0;
@@ -46,6 +51,7 @@ struct Clip {
     std::vector<std::vector<Track>> blocks;
     bool sampled = false;            // uncompressed: points are frames, played straight through
     std::vector<Transform> raw;      // uncompressed: frames x tracks
+    std::vector<SoundEvent> sounds;  // timed SoundPlay annotations in a binary clip
 
     // Where a track's bone is `seconds` into the clip, against its parent, in the file's own space.
     Transform at(std::size_t track, double seconds) const;

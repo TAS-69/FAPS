@@ -1,6 +1,9 @@
 #pragma once
 
+#include "motion.h"
+
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -12,6 +15,21 @@ namespace faps::skyrim {
 
 // Skyrim's unit in metres: 1.42875 cm.
 constexpr float unit = .0142875f;
+
+struct ClipSound {
+    std::string file;
+    float start = 0.f, length = 0.f, volume = 1.f;
+};
+
+struct ClipMedia {
+    std::vector<FaceCue> faces;
+    std::optional<std::vector<ClipSound>> sounds;  // explicit audio cues, including an empty array
+};
+
+bool parseClipMedia(std::string_view source, ClipMedia& out, std::string& error);
+bool isClipMediaPath(const std::filesystem::path& path);
+// An absent companion is normal. A present companion with invalid data is reported independently of its clip.
+bool readClipMedia(const std::filesystem::path& clip, ClipMedia& out, std::string& error);
 
 struct Stage {
     std::string event;  // <id>_A<actor>_S<stage>, the FNIS event naming the clip
@@ -85,6 +103,7 @@ struct OStimActor {
 struct OStimAction {
     std::string type;  // vaginalsex, kissing, holdinghand...
     int actor = 0, target = -1, performer = -1;
+    bool muted = false;  // the scene keeps the action's sounds quiet
 };
 struct OStimSpeed {
     std::string animation;
@@ -119,6 +138,7 @@ struct SlsbStagePosition {
     Offset offset;
     bool climax = false;
     bool stripEverything = false, stripNothing = false;
+    std::vector<std::string> tags;  // what this position does this stage: pVaginal, aOral... (its sounds go by them)
 };
 struct SlsbStage {
     std::string id, name;

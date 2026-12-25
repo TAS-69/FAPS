@@ -29,13 +29,17 @@ struct Result {
     Pack pack;
     std::string error;
     std::string note;
-    // The face blocks and cameras an add put in the pack, for an editor whose own copy of the pack moved on meanwhile
-    // and takes them into it (its new characters, clips and sounds it finds by name).
+    // The exact companion cues from this job, so the editor can merge them into its current draft.
     std::vector<Expression> addedExpressions;
     std::vector<Camera> addedCameras;
+    std::vector<Sound> addedSounds;
     // The pack was put in whole (installed from a .fapspack): an editor showing it reads it again, rather than taking
     // what it gained into its own copy (which kept that copy's clips and sounds and added the installed ones).
     bool whole = false;
+    // Nothing was made of the pack or changed in it (an export): there is only the note to tell.
+    bool only = false;
+    // The other packs the same job made (files imported "Separately", a scene list's scenes): this one is the last.
+    std::vector<Item> others;
 };
 // New packs from animation files. Together: one pack with a character for each file or skeleton. Otherwise one pack
 // for each file. An MMD dance takes its camera, face and music files - those chosen with it, or else the only ones

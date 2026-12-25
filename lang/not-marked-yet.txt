@@ -1,0 +1,3 @@
+# Files whose strings nobody has gone through yet, for tools\strings.py: it counts what is not marked in them and lets it be.
+# When python tools\strings.py check <file> has nothing left to say about one, take its line out: from then on every new
+# string in it has to be marked, or stand in not-translated.txt.

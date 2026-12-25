@@ -16,7 +16,7 @@ This wiki has two kinds of page:
 - **Advanced guides** explain every switch, every number and every call, for when you want to know exactly what is going
   on, tune it, or build something on top of it.
 
-Version covered: **F.A.P.S 1.0.0** on Crimson Desert 2.06.01 (Steam).
+Version covered: **F.A.P.S 1.0.6** on Crimson Desert 2.07.03 (Steam).
 
 ## Simple guides
 
@@ -28,6 +28,7 @@ Version covered: **F.A.P.S 1.0.0** on Crimson Desert 2.06.01 (Steam).
 | [The Play window](Play-Window) | Library, importing, casting, playing, what happens at the end |
 | [Outfits](Outfits) | Hiding and showing what characters wear and carry |
 | [Bodies](Bodies) | Fitting fuller replacement bodies, and shaping mods |
+| [Languages](Languages) | German, French and Chinese windows, and adding your own language |
 | [Your first pack in the Studio](Studio-Basics) | Making a scene of your own, step by step |
 | [Troubleshooting and FAQ](Troubleshooting-and-FAQ) | When something does not do what you expected |
 
@@ -41,6 +42,9 @@ Version covered: **F.A.P.S 1.0.0** on Crimson Desert 2.06.01 (Steam).
 | [Expressions](Expressions) | The 18 faces, strength, fades and easing |
 | [MMD motions and cameras](MMD-Motions-and-Cameras) | VMD and VPD files, their faces, and MMD cameras directing the free camera |
 | [Skyrim animations](Skyrim-Animations) | Step by step: XP32's skeleton, where it goes, and importing SexLab, OStim and P+ packs |
+| [Cameras and shots](Cameras-and-Shots) | The free camera, first person, hiding the HUD, and placed shots |
+| [Carried objects](Carried-Objects) | Swords, shields and what hands hold, moved to a hand or handed over |
+| [Screen effects](Screen-Effects) | Fades, flashes, colour, blur and focus over the picture |
 | [Actions](Actions) | Outfit and part changes on the timeline, and other mods' actions |
 | [The simulated skeleton](Simulated-Skeleton) | How holds, joint limits, gravity and the floor are solved |
 | [Settings](Settings) | The Settings window and Holds and bodies, every setting explained |

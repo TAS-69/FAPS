@@ -9,6 +9,7 @@
 #include "game/host.h"
 #include "game/library.h"
 #include "game/outsiders.h"
+#include "game/people.h"
 #include "game/routes.h"
 #include "game/stage.h"
 #include "game/world.h"
@@ -86,6 +87,7 @@ DWORD WINAPI start(LPVOID instance) {
     openLog(bin);
     LOG("FAPS %s.", FAPS_VERSION_TEXT);
     outsiders::start(bin);
+    people::start(bin.parent_path());
     ml::hooks::g_hookPlaced = &outsiders::watchHook;
     reserveRoutes();
     startAddresses();

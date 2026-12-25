@@ -54,7 +54,8 @@ someone, chromatic aberration, a vignette and film bars.
 - They change the game's picture, the game's own HUD with it; F.A.P.S's windows stay as they are.
 - The focus follows that part as the free camera sees it. F.A.P.S cannot see the game's depth, so the focus blurs by
   distance on the screen: something beside the part blurs as much as something far behind it. It finds where the part
-  shows with **Settings > Game's field of view**: if the sharp circle sits off the part, set that to the game's own.
+  shows by the game's own field of view, which F.A.P.S reads from the game. Only where it can't (after a game update, say)
+  is **Settings > Game's field of view** used: if the sharp circle sits off the part then, set that to the game's own.
   With the game's own camera (the free camera off), the focus is the middle of the screen.
 - Blur and focus cost the most to draw; the rest cost next to nothing.
 - **Settings > Screen effects** off leaves the picture as the game draws it, whatever a pack or another mod asks.

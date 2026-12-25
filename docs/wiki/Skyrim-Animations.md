@@ -3,7 +3,8 @@
 *Simple at the top, every detail below.*
 
 F.A.P.S plays Skyrim Special Edition animations straight from the packs you already have: single clips (`.hkx`) and
-whole SexLab, OStim NG and SexLab P+ scenes, each actor a character and each stage looping until **Next stage**. Skyrim
+whole SexLab, OStim NG and SexLab P+ scenes, each actor a character and each stage looping until **Next stage**, with
+the scene's own sounds when their files are around (see [A scene's own sounds](#a-scenes-own-sounds)). Skyrim
 itself does not have to be installed. What F.A.P.S does need is Skyrim's **skeleton file**, and that is the step most
 people trip over, so this page goes through it.
 
@@ -54,8 +55,8 @@ SexLab and OStim packs are made for **XP32 Maximum Skeleton**. XP32 keeps all of
 order, and adds its extra bones after them (weapon and shield positions, breasts, buttocks, genitals and the like).
 F.A.P.S uses the body's bones and leaves the extra ones still, so a pack made for a newer XP32 than yours still plays.
 
-Plain Skyrim does have a skeleton, but it keeps it packed inside its archives (`Skyrim - *.bsa`), and F.A.P.S does not
-read those archives. So it needs the skeleton as a loose file, and XPMSSE is the usual place to get one.
+Plain Skyrim does have a skeleton, but it keeps it packed inside its archives (`Skyrim - *.bsa`), and F.A.P.S reads
+those for sounds only, not for the skeleton. So it needs the skeleton as a loose file, and XPMSSE is the usual place to get one.
 
 ## Where F.A.P.S looks for the skeleton
 
@@ -148,6 +149,104 @@ without the skeleton from then on, so you can tidy those away.
 Please don't drop whole Skyrim packs into `bin64\FAPS\Drop animations here`. That folder imports every clip on its own
 (hundreds of them, for a big pack), and it cannot read SexLab or OStim scene files. Use **Import animation** for packs.
 
+## Faces and sounds
+
+Import an HKX from Play or add it to a character in Studio. F.A.P.S looks beside that clip. The same lookup runs for
+each actor's clip when you import a SexLab, OStim or SexLab P+ scene.
+
+- A single sound with the clip's base name, such as `Greeting.wav` beside `Greeting.hkx`, starts with the clip.
+  Supported sound formats are WAV, MP3, M4A, AAC, WMA and FLAC, and Skyrim's own XWM and FUZ, which go into the pack
+  as WAVs. A song longer than its clip, in a stage that loops, plays once from the stage's start and carries on over
+  the loops instead of starting again each time round, and on over **Next stage** when the next stage plays the same
+  clip. With a clip on its own, the song keeps the time, as a dance's music does.
+- A binary HKX can mark a sound with `SoundPlay.<ID>`. A sound with that exact base name beside the HKX plays at the
+  marker. Otherwise F.A.P.S looks the ID up in the sound records of the plugins it finds (the same places as a scene's
+  own sounds, [below](#where-faps-looks-for-them)) and plays one of that record's files, loose or from a `.bsa`
+  archive, at the record's own volume. The import note lists IDs it couldn't find.
+- A SexLab stage's `open_mouth` flag adds **Mouth open**. To bring in more expressions or time audio yourself, add a
+  companion JSON with the same base name. Pick the HKX or scene list when importing. F.A.P.S finds the JSON automatically.
+
+For `Greeting.hkx`, save `Greeting.faps.json` beside it. The example needs `Greeting line.wav` in the same folder.
+
+```json
+{
+  "faces": [
+    {"face": "happy", "start": 0.20, "length": 0.80, "strength": 0.65, "fadeIn": 0.10, "fadeOut": 0.15},
+    {"face": "blink", "part": "eyes", "start": 1.15, "length": 0.15}
+  ],
+  "sounds": [
+    {"file": "Greeting line.wav", "start": 0.35, "volume": 0.8}
+  ]
+}
+```
+
+Times are in seconds from the start of the source clip. Use an expression from Studio's Face list and optionally set
+`part` to `brows`, `eyes` or `mouth`. Sound filenames point to loose files beside the HKX (Skyrim's `.xwm` and `.fuz`
+too). Audio with no `length` plays through its file or to the end of the clip, whichever comes first. An explicit
+`sounds` array takes the place of the same-name sound lookup. `SoundPlay` markers can still add their own timed sounds.
+The imported blocks are editable on the character's **Face** lane and the **Sound** lanes in Studio.
+
+Framework-driven expressions depend on Skyrim and its plugins when the scene plays. A body-only HKX gives F.A.P.S body
+animation. The companion cues let you supply any expressions and audio you want to bring along.
+
+## A scene's own sounds
+
+When you import a SexLab, SexLab P+ or OStim scene, F.A.P.S brings along the sounds its framework would play in Skyrim,
+timed to the animation:
+
+- **SexLab scenes** get SexLab's effects (squishing, sucking or both, as the scene says, or for P+ by what each position
+  is doing) and moans. Each character gets one of SexLab's voices to suit them, and the same scene gets the same voices
+  every time you import it. They moan at SexLab's pace, a little quicker each stage, milder early on and hotter near
+  the end. An actor the scene keeps quiet in a stage stays quiet; a busy mouth moans muffled where the voice has
+  muffled sounds (P+'s voices do, SexLab's older ones don't). The last stage of a scene with two or more (or a P+ stage
+  marked as the climax) starts with the climax.
+- **OStim scenes** get OStim's own sounds for their actions (the thrusts for sex, the handjob sound...) and OStim's
+  voices. A footjob's sound comes on the strokes of the feet. Without OStim's files, SexLab's stand in when those are
+  around.
+- **Ballroom Dancing**, and any scene with an OSoundtracks song: the `OSoundtracks_*.ini` beside the pack names a song
+  in its `Sound\OSoundtracks` folder, which plays once from the start of the dance, as OSoundtracks plays it.
+
+The effects start on the animation's **beats**: the moments the bodies meet, worked out from the motion itself. Moans
+land on a beat when one is close. Each stage plays a pattern about 20 seconds long, so a short loop doesn't hit the same
+sound at the same moment every time round. A stage that plays once (a P+ stage with a fixed length, an OStim
+transition) gets every sound of its one time through.
+
+A character still moaning as the stage changes finishes that moan, and takes a breath, before moaning again. In a stage
+that loops, its moans that would come too soon sit out the stage's first time round (or the first few, after a long
+moan), so its pace stays the same from then on; in a stage that plays once, its first moan simply comes later.
+
+### Where F.A.P.S looks for them
+
+Nothing from SexLab, OStim or Skyrim comes with F.A.P.S. It reads the files you already have, in this order:
+
+1. the pack's own folder (the one holding its `meshes`);
+2. the folders around the scene file: its own folder and up to seven above it, plus the folders directly inside each,
+   wherever one looks like Skyrim's `Data` folder (it has a `Sound`, `SKSE` or `meshes` folder, or a `.bsa`, `.esp`,
+   `.esm` or `.esl` file). So a **`SexLab Framework`** folder kept beside your packs is found;
+3. Skyrim Special Edition's own `Data` folder;
+4. Mod Organizer 2's mods.
+
+Each framework's sounds come whole from the first place that has them. Sounds inside `.bsa` archives are read too, and
+Skyrim's `.xwm` and `.fuz` audio is made into WAVs as it goes into the pack.
+
+No Skyrim on this computer? Unpack the SexLab Framework download and copy its `Sound` folder (and `SexLab.esm`) into a
+folder called `SexLab Framework` beside your packs. For OStim's sounds, unpack OStim Standalone and put its `OStim.esp`,
+`Sound` and `SKSE` folders into a folder of their own beside your packs.
+
+The import's note says whose sounds were used and from where, which voice each character got (the pack's **About**
+says so too), and when nothing was found, where to put the files.
+
+### Changing them
+
+They are ordinary blocks on the Studio's **Sound** lanes: move them, delete them or swap them as you like. Most repeat
+over a few laps of their stage (**Every** and **Lap** in the sound's settings, and **From lap** for a moan that sits out
+the first) and play on through the loop rather than being cut off. A pack whose sounds use these needs F.A.P.S
+1.0.6 or newer: 1.0.5 won't open it.
+
+A sound found in more than one pack is one file on the disk, shared by those packs. To change one pack's sound, add the
+new one under a new name with **+ Sound** in the Studio rather than overwriting the file in the pack's `sounds` folder,
+which would change it in every pack sharing it.
+
 ## Lots of packs
 
 A big collection is quicker than it looks, because you import **scene files, not clips**: one SexLab pack's
@@ -171,7 +270,9 @@ Finding them again in Play:
 ## What is not carried over yet
 
 - **Creatures**: clips under `meshes\actors\<creature>` are refused, because F.A.P.S plays animations made for people.
-- **Props** (animated objects), **strap-ons**, the schlong's bend (**SOS**) and SexLab's **sound sets**.
+- **Props** (animated objects), **strap-ons** and the schlong's bend (**SOS**).
+- **Lip movement** while a character moans, and sounds that come from where each character stands: they all play
+  from the scene.
 - **OStim's actions** (kissing, holding hands...) and **furniture**: the import's note names them.
 
 ## When an import fails
@@ -194,7 +295,8 @@ tab on Nexus.
 
 Skyrim animations belong to the people who made them. A scene exported from the Studio as a `.fapspack` plays on anyone's
 game, with no Skyrim or skeleton needed on their side. But please share one only with the animator's permission, since
-many SexLab and OStim authors don't allow re-uploads.
+many SexLab and OStim authors don't allow re-uploads. The same goes for its sounds: an exported pack carries the copies
+of SexLab's, OStim's or a song's files it took in, and those belong to their authors too.
 
 See also [Importing animations](Importing-Animations) for every other format, and [Packs and the library](Packs) for
 exporting and installing packs.

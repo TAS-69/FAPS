@@ -31,6 +31,7 @@ trim or delete them. See [MMD motions and cameras](MMD-Motions-and-Cameras).
 | --- | --- | --- |
 | **Who** | role | Whose face |
 | Face | 18 faces | Which expression |
+| **moving** | whole face, brows, eyes or mouth | Which part of the face it moves; the rest stays as the game has it. Not there for **mouth open**, which is always the mouth |
 | **Strength** | 0 to 1 | How much of it shows at its fullest. 0 none, 1 all of it (default 1) |
 | **Play its motion** | on/off | Plays the expression's own movement, its blinks and twitches, over and over. Off (default): the face holds the expression at its strongest |
 | **Starts** / **Lasts** | seconds | When it is on (default 2 s long) |
@@ -62,6 +63,20 @@ and in between it is that far along the way.
 
 **mouth open** has the mouth to itself as far as it is open: a smile with the mouth open keeps its eyes and cheeks, while
 the jaw and lips open as the open mouth opens them. So a smile sung over a vowel never leaves a lip stuck halfway.
+
+## Your choice of faces
+
+**Faces**, in the Play window and in Settings, is for whoever watches. It changes no pack.
+
+| Choice | What you see |
+| --- | --- |
+| **As the scene says** | The expressions exactly as the pack has them. As made |
+| **Softer** | The same ones, less strong |
+| **Gentle** | The same, and a mild face for whoever the pack gives none: a calm mouth. Their eyes and brows stay the game's, so they blink and look about as ever |
+
+The slider beside it says how strong **Softer** and **Gentle** are (50% as made). **mouth open**, **eyes closed** and
+**blink** stay as strong as the pack has them: a song stays sung, and eyes shut stay shut. Changed while a scene plays,
+faces go over to it in half a second.
 
 ## Settings
 

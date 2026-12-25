@@ -3945,6 +3945,9 @@ const char* ImFont::CalcWordWrapPositionA(float scale, const char* text, const c
 
             // Allow wrapping after punctuation.
             inside_word = (c != '.' && c != ',' && c != ';' && c != '!' && c != '?' && c != '\"');
+            // [F.A.P.S] Not after a full stop inside a name: "F.A.P.S", "Library.json", "1.0.5".
+            if (c == '.' && next_s < text_end && ((*next_s >= '0' && *next_s <= '9') || (*next_s >= 'A' && *next_s <= 'Z') || (*next_s >= 'a' && *next_s <= 'z')))
+                inside_word = true;
         }
 
         // We ignore blank width at the end of the line (they can be skipped)

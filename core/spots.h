@@ -16,7 +16,7 @@ enum Spot : int {
 
 struct SpotInfo {
     const char* id;     // stored in packs; never changes
-    const char* label;  // shown
+    const char* label;  // in English: lang::trc("body part", ...) draws it
 };
 const SpotInfo& spotInfo(int spot);
 int spotIndex(std::string_view id);  // -1 when unknown
@@ -28,7 +28,7 @@ int mirrorSpot(int spot);
 // names, on the game's people: what a character has on each depends on what they carry.
 struct CarryInfo {
     const char* id;     // stored in packs; never changes
-    const char* label;  // shown
+    const char* label;  // in English: lang::tr draws it
     const char* bone;   // the game's bone
 };
 int carryCount();

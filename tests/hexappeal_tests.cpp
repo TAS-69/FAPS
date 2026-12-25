@@ -91,7 +91,9 @@ namespace wardrobe {
 std::vector<Part> parts(std::uintptr_t) { return {}; }
 bool hold(std::uintptr_t, const std::string&, bool, bool*) { return false; }
 void release(std::uintptr_t, const std::string&) {}
-void forget(std::uintptr_t, const std::string&) {}
+bool goesBackTo(std::uintptr_t, const std::string&, bool&) { return false; }
+void givesBack(std::uintptr_t, const std::string&, bool) {}
+bool show(std::uintptr_t, const std::string&, bool*) { return false; }
 void tick() {}
 }
 }
@@ -147,6 +149,25 @@ int wmain() {
           "the end of the scene puts all four back through Hex Appeal, last first");
     check(journalLines(journalText()) == 0, "and Put back.txt is empty again");
 
+    // The same scene going round three times: every round's changes reach Hex Appeal, and what is kept to put back is what
+    // there was before the first of them - never the scene's own change from the round before.
+    set(0, 0, 0, "author/dress", 3);
+    std::string rounds;
+    for (int round = 0; round < 3; ++round) {
+        faps::actions::run("hexappeal.hide_outfit", 1, "1", "0", true);
+        faps::actions::run("hexappeal.hide_underwear", 1, "1", "0", true);
+        faps::actions::run("hexappeal.outfit", 1, "other/gown", "0", true);
+        faps::actions::run("hexappeal.option", 1, "length=2", "0", true);
+        rounds += calls(4);
+        const auto now = journalText();
+        check(journalLines(now) == 4 && now.find("hexhidden\toutfit\t0\t0") != std::string::npos && now.find("hexhidden\tunderwear\t0\t0") != std::string::npos &&
+                  now.find("hexoutfit\t0\tauthor/dress") != std::string::npos && now.find("hexcontrol\t0\tother/gown\tlength\t3") != std::string::npos,
+              "round after round Put back.txt holds the four lines of the first");
+    }
+    check(rounds == done + done + done, "each round's changes reach Hex Appeal");
+    faps::actions::undoAll();
+    check(calls(4) == undone && calls(1, .3).empty() && journalLines(journalText()) == 0, "the end of the scene puts each back once, as after one round");
+
     // Show outfit (0) on a witch whose outfit is hidden by the player: shown, and hidden again at the end.
     set(1, 1, 0, "author/dress", 0);
     faps::actions::run("hexappeal.hide_outfit", 1, "0", "1", true);
@@ -154,6 +175,16 @@ int wmain() {
     faps::actions::undoAll();
     const auto hiddenAgain = calls(1);
     check(shown == "outfit hidden 1 0\n" && hiddenAgain == "outfit hidden 1 1\n", "Show outfit shows a hidden outfit, and the end of the scene hides it again");
+
+    // An option that is the same for all of them, set for all of them: one thing, put back once to what it was.
+    faps::actions::run("hexappeal.option", 1, "author/dress|shared=1", "0", false);
+    calls(1);
+    faps::actions::run("hexappeal.option", 1, "author/dress|shared=2", "6", true);
+    calls(6);
+    const auto one = journalText();
+    faps::actions::undoAll();
+    check(journalLines(one) == 1 && one.find("hexcontrol\t0\tauthor/dress\tshared\t1") != std::string::npos && calls(1) == "option 0 author/dress shared 1\n",
+          "an option all witches share is noted once, as it was before the first of them");
 
     std::filesystem::remove(folder / L"FAPS" / L"Put back.txt", ignored);
     std::printf(failures ? "%d checks failed\n" : "Hex Appeal checks passed\n", failures);

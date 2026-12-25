@@ -1,21 +1,60 @@
 #pragma once
 
 #include <array>
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // A pack: everything one animation scene needs, in one folder or one .fapspack file. Characters (roles) each have a
 // lane of animation clips; sounds, actions and sections share the same timeline.
 namespace faps {
 
+namespace json { struct Value; }
+
+// Who may take a part, as a rule rather than a preference (Role::sex below): someone it does not allow is not cast in it,
+// neither by hand nor unasked. Its author sets it in the pack, and may lock it for whoever they share the pack with. It
+// can only ever narrow who is cast: whether someone may be cast at all is decided before it and apart from it
+// (core/cast.h), so no rule can bring in a child.
+struct RoleRule {
+    enum class Who { anyone, player, notPlayer, named };
+    // One of the game's characters: its key and its own name for them, and how they were called when they were chosen,
+    // to show while they are not near.
+    struct Person {
+        std::uint32_t key = 0;
+        std::string id, name;
+    };
+    Who who = Who::anyone;
+    std::vector<Person> people;       // with Who::named: any one of these
+    std::string sex;                  // "male" or "female": only a man, only a woman
+    std::vector<std::string> bodies;  // only someone drawn with one of these skeletons (core/cast.h: "phw")
+    bool locked = false;              // the author's: whoever installs the pack cannot change it
+    // Whether it asks anything at all. One that does not is not written, locked or not.
+    bool asks() const { return who == Who::player || who == Who::notPlayer || (who == Who::named && !people.empty()) || !sex.empty() || !bodies.empty(); }
+};
+// A rule as a pack keeps it, one JSON object, and back from it. What makes no sense in it is left out.
+std::string ruleText(const RoleRule& rule);
+RoleRule readRule(const json::Value& object);
+// Whose part a rule makes it: "male" or "female" when it asks for that, or when every body it names is of that one; empty
+// while it leaves that open, and then the part's own preference still says it.
+std::string ruleSex(const RoleRule& rule);
+// "male" or "female" for a skeleton the game draws people with ("phw", "ppdm"), by the last letter of its name; empty when
+// that does not say. As bodySex (core/rig.h) says of that skeleton's file.
+const char* skeletonSex(const std::string& body);
+
 struct Role {
     std::string name;
     // Where this character stands in the scene, relative to the first: metres to the left and back, degrees of turn.
     float x = 0.f, z = 0.f, yaw = 0.f;
-    // Whose part it is: "male", "female", or empty for anyone. Default casting puts people in parts made for them.
+    // Whose part it is: "male", "female", or empty for anyone. Default casting puts people in parts made for them. The
+    // part's own, whatever its rule says: a rule set and taken off again leaves it as it was (see packText).
     std::string sex;
+    // Who may take it at all. As made, anyone: only a rule that asks something is written to the pack.
+    RoleRule rule;
 };
 
 struct Clip {
@@ -35,6 +74,8 @@ struct Clip {
     // Set as it plays from its kind's settings (core/tuning.h), never saved: how far the hips carry the body across the
     // floor, and how far apart characters animated together stand, as multiples of the animation's own.
     float travel = 1.f, spacing = 1.f;
+    float loopBlend = 0.f; // Timeline seconds to ease from the last pose after a wrap.
+    bool holdLast = false; // Keep the last pose under the next clip's blend.
 };
 
 struct Sound {
@@ -45,6 +86,15 @@ struct Sound {
     bool loop = false;
     bool through = false;  // Plays on across a looping section instead of starting again with it.
     bool clock = false;    // Leads the timeline, so the animation keeps exact time with the music.
+    // Which times round its looping section it plays, so a pattern can be longer than one lap: 1 every time round, 0 only
+    // the first, N the laps where lap % N is `phase` (0 to N-1). Laps count from 0 as the section is entered.
+    int every = 1, phase = 0;
+    // Laps of its section it sits out before its pattern starts (0 to 64). The pattern still counts from the section's
+    // first lap, so a sound that would start over the end of the stage before can sit out that stage's first lap alone
+    // rather than one lap in every round of its pattern. Always 0 with `every` 0 (tidy): the first lap is its only one.
+    int after = 0;
+    // Whether it plays on this time round (0 the first; outside any section it is always 0).
+    bool playsOnLap(int lap) const;
 };
 
 // An MMD camera on the timeline. While the user lets it, the free camera follows it: its MMD space is laid over the
@@ -180,7 +230,8 @@ struct Effect {
 };
 
 // The kinds of screen effect: its id, what it is called, what its amount is called, the amount's range, what it starts
-// at and how it is shown, and whether it has a colour.
+// at and how it is shown, and whether it has a colour. In English: lang::tr draws what it is called and how its amount is
+// shown, lang::trc("effect", ...) what the amount is called.
 struct EffectInfo {
     const char* id;
     const char* label;
@@ -192,7 +243,7 @@ struct EffectInfo {
 int effectCount();
 const EffectInfo& effectInfo(int index);
 int effectIndex(const std::string& id);  // -1 for no such kind
-// What the Studio calls one: its kind's name, a fade by its colour ("Fade to black", "Flash white").
+// What the Studio calls one, in the player's language: its kind's name, a fade by its colour ("Fade to black", "Flash white").
 std::string effectName(const Effect& effect);
 // Ready-made effects, for the Studio's + Effect: what each is called and the effect it starts as.
 struct EffectPreset {
@@ -245,7 +296,7 @@ struct Expression {
 const std::vector<std::string>& faceNames();
 // The parts of the face an expression can keep to, after the whole face (""): "brows", "eyes", "mouth".
 const std::vector<std::string>& faceParts();
-const char* easeName(Expression::Ease ease);
+const char* easeName(Expression::Ease ease);  // in English: lang::trc("easing", ...) draws it
 // A share 0 to 1 along a fade, eased.
 float ease(Expression::Ease how, float share);
 
@@ -254,6 +305,7 @@ struct Pack {
     // What it was made from, for the Play window's lists: FBX, GLB, glTF, MMD, Skyrim HKX, SexLab, Studio. Empty for packs
     // made before F.A.P.S kept it.
     std::string source;
+    std::vector<std::string> tags;
     std::vector<Role> roles;
     std::vector<Clip> clips;
     std::vector<Sound> sounds;
@@ -290,11 +342,13 @@ struct Pack {
 
 std::string packText(const Pack& pack);
 bool readPackText(const std::string& text, Pack& pack, std::string& error);
+bool addPackTag(std::vector<std::string>& tags, std::string_view text);
+std::vector<std::string> parsePackTags(std::string_view text);
 
 // "male" or "female" when a name says so in a word of its own (Male 1, him, Woman, girl), else empty.
 std::string sexInName(const std::string& text);
-// Whose part a role is: as the pack says, else as its name says, else as its clips' names agree ("Kiss - her"). Empty
-// for anyone.
+// Whose part a role is: as the pack says (its rule first), else as its name says, else as its clips' names agree
+// ("Kiss - her"). Empty for anyone.
 std::string roleSex(const Pack& pack, std::size_t role);
 
 // Someone who could be cast: their sex as far as it is known ("male", "female" or empty), and whether they may be
@@ -309,19 +363,26 @@ struct Candidate {
 // any. Someone who suits no open part waits while someone after them, close by, suits one (the player never waits),
 // and then takes what is left. Then the parts it filled itself swap people when that suits both better, as when a body
 // turns out to be a woman's after all. Nobody is left out of a part for their sex alone.
-void fillParts(const Pack& pack, const std::vector<Candidate>& people, std::vector<int>& cast, const std::vector<bool>& fixed);
+// `suits`, when given, has the last word on how well someone suits a part: told the part, the person and what their sex
+// alone makes it (0 made for the other, 1 nothing says, 2 made for them), it answers with that or its own, below 0 for
+// someone who may not take the part. That is how the parts' rules are kept (core/cast.h).
+using PartSuits = std::function<int(std::size_t part, std::size_t person, int bySex)>;
+void fillParts(const Pack& pack, const std::vector<Candidate>& people, std::vector<int>& cast, const std::vector<bool>& fixed,
+               const PartSuits& suits = {});
 
 // A pack folder holds pack.json, motions/, sounds/ and, when it has cameras, cameras/.
 // Told after this library reads or writes a pack's file (`wrote` true for a write): the mod keeps a fingerprint of each
 // file as it last saw it, so it can tell when someone else changed one. None by default; any thread.
 using FileObserver = void (*)(const std::filesystem::path& file, bool wrote);
 void observeFiles(FileObserver observer);
-bool savePack(const std::filesystem::path& folder, const Pack& pack, std::string& error);
+// `patience`: how long to try while something else has its pack.json open (core/replace.h).
+bool savePack(const std::filesystem::path& folder, const Pack& pack, std::string& error, std::chrono::milliseconds patience = std::chrono::milliseconds(200));
 bool loadPack(const std::filesystem::path& folder, Pack& pack, std::string& error);
 // Writes a folder's pack to one file for sharing. Only files the pack uses are included.
 bool exportPack(const std::filesystem::path& folder, const Pack& pack, const std::filesystem::path& file, std::string& error);
 // Unpacks a shared file into a folder of its own under `library`; returns that folder, or empty with a reason.
-std::filesystem::path installPack(const std::filesystem::path& file, const std::filesystem::path& library, std::string& error);
+// `installed`: the pack as it came, whatever has been written over its pack.json since.
+std::filesystem::path installPack(const std::filesystem::path& file, const std::filesystem::path& library, std::string& error, Pack* installed = nullptr);
 
 // A short folder-safe name.
 std::string safeName(std::string text);

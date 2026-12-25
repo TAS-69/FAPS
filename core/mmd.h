@@ -118,6 +118,53 @@ bool mmdShotOnBody(const MmdCameraKey& key, const std::vector<MmdMark>& marks, f
 constexpr float mmdNearestShot = 1.05f;
 // How far the camera keeps from the head of anyone else in the scene, so they are not faded out of the shot.
 constexpr float mmdClearOthers = .9f;
+// Through its own lens a shot comes as close as it was made to, but never into a head: the game's lens cuts off what is
+// nearer than 0.2 m, and the back of a head is about 0.15 m from its joint.
+constexpr float mmdOutsideHead = .35f;
+// The same shot with the nearest it may come to what it looks at given, metres: mmdNearestShot as made, less where the
+// game is kept from hiding characters the camera comes close to. Anything that is not a distance is mmdNearestShot.
+bool mmdShotOnBody(const MmdCameraKey& key, const std::vector<MmdMark>& marks, float gameFieldOfView, float distance,
+                   MmdView& view, float nearest);
+// How much a shot is of a dancer, by the landmarks of the body they dance in (the source side of mmdBodyMarks): most for
+// one in the middle of the picture, next to nothing for one outside it, and changing smoothly as the camera or the
+// dancer moves. A camera made for several dancers is laid over each by as much.
+float mmdShotShare(const MmdCameraKey& key, const std::vector<MmdMark>& marks);
+// The lens a shot is filmed through when the game's own can be set, vertical degrees: the shot's. Only where the camera
+// would stand farther than `farthest` metres off (the game draws the world round the player) a wider one, from nearer,
+// that has the same picture of whoever is filmed; and for a camera without perspective, a longer one from farther off,
+// up to four times. `metres`: how far the camera stands from what it looks at as made.
+float mmdOwnLens(const MmdCameraKey& key, float metres, float farthest = 40.f);
+constexpr float mmdLensLeast = 3.f, mmdLensMost = 120.f;
+
+// ---- Correcting an MMD camera (the player's switch; game/stage.h, CameraCorrection) ---------------------------------
+// For a motion F.A.P.S made from an MMD file, MMD's own ground against the floor the importer really gave that motion,
+// metres, used as mmdGroundOffset is. mmdGroundOffset is the rest stance's floor, the same for every MMD motion; but
+// the importer moves each motion's floor to where its body rests, so a dance whose toes dip under MMD's ground has its
+// heights counted from lower down, and a camera laid by the constant films that much too low. Found from the motion
+// itself: a planted MMD foot holds its ankle at the reference's rest height above MMD's ground, so the most common
+// ankle height says where that ground is. An estimate, with limits: mmdGroundOffset where no height is common enough
+// (a fifth of both feet's samples within 7.5 mm of it: a dancer carried, or lying down) or the answer is out of
+// bounds; and a dance whose whole model was moved up or down, feet and all, reads as one on MMD's ground. 0 for a
+// motion from anything else. It reads through the whole motion (some 8,000 of its frames at the most, spread evenly
+// through a longer one): work it out once for each and keep it.
+float mmdGroundOf(const Motion& motion);
+// The landmarks a camera is laid over a character by, for mmdShotOnBody: the ground under the hips, the hips, the chest
+// and the head of the source body this moment (`from`, the motion's own space, metres) against the character's (`to`,
+// their model space). `bodyLeg`: the character's thigh plus shin; `ground`: MMD's ground against the motion's floor.
+// As imported, the chest is the joint each skeleton calls its upper chest, which is not one place: on an MMD body it
+// sits at the armpits, an eighth of a metre under the head joint, on the game's bodies in the middle of the chest,
+// over a third of a metre under it. So everything between an MMD dancer's armpits and head was spread over twice
+// the length on the character and landed low, and a point beside another dancer's head, which the head and the chest
+// both answer for, was pulled down with it. `matched` puts the character's side of that landmark where the source's
+// own chest is on its body: as far up the character's spine, hips to head, as the source's chest is up its own.
+// (Leaving the landmark out was tried beside it on every MMD dance installed: the same to within half a centimetre on
+// each, matching a little steadier where six dance together - and it keeps a landmark between hips and head, so a
+// bent back is still followed. The shoulders as the landmark did no better, and a shrug moves them.)
+std::vector<MmdMark> mmdBodyMarks(const Motion& source, const std::array<Vec3, sFingers>& from, const std::array<Vec3, sFingers>& to,
+                                  float bodyLeg, float ground, bool matched);
+// The most a view may be raised or lowered by the player, metres.
+constexpr float mmdLiftMost = .6f;
+
 // The last keyed frame of anything F.A.P.S plays.
 std::uint32_t mmdLastFrame(const MmdMotion& motion);
 // Keys for the body (any bone F.A.P.S poses), not only a camera or face morphs.

@@ -20,6 +20,10 @@ pack, whatever their heights and builds, because where the parts meet comes from
 While the scene is open, the controls say **Holding: 2 mm apart** (green when the hold is closed, red when it is not)
 or **Not holding at this moment**.
 
+**Exact alignment** in the [Play window](Play-Window#exact-alignment) lets every hold of the pack go, so if nothing
+holds, look there first. With **Loop smoothly**, a hold that runs from the pack's start to its end never lets go
+between rounds.
+
 ### Or let F.A.P.S find them
 
 Got a duet where hands already rest on the partner? **Find holds** looks through the pack's animations for hands and

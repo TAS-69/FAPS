@@ -3,6 +3,7 @@
 #include "../core/fit.h"
 #include "../core/sim.h"
 #include "../core/pack.h"
+#include "../core/pov.h"
 #include "../core/timeline.h"
 #include "../core/tuning.h"
 #include "world.h"
@@ -33,7 +34,7 @@ private:
 struct Cast {
     std::uintptr_t actor = 0;
     Girth girth;
-    std::string id;  // the character's game name, for remembering their girth
+    std::string id;  // the character's game name: whoever else is at that address is not who was chosen
 };
 
 // How a scene is played (the SDK's play_pack_ex). As made, none of it: a scene holds the player and lays itself out.
@@ -43,6 +44,9 @@ struct PlayFlags {
     // Each role is drawn where the game has its character now, facing their way: no marks, nobody moved at the start
     // or at the end, every clip in place, and the ending a stay.
     bool walkAlong = false;
+    // Played from F.A.P.S's own windows and keys, not by another mod: the player's own Loop counts (setLooping). A mod
+    // that plays a pack waits for it to end.
+    bool byPlayer = false;
 };
 
 // UI thread. Everything the stage needs is copied, so the caller may go on editing.
@@ -54,11 +58,23 @@ void setCast(std::size_t role, const Cast& cast);
 void play();
 void pause();
 void seek(double seconds);   // Scrubbing: the pose holds at that moment.
+void scrub(double seconds);  // As seek, while someone drags the playhead: a moment of what sounds there is heard too.
+// Pauses, and moves the clock `frames` pictures on (or back, below 0), a thirtieth of a second of the scene each.
+void step(int frames);
 // Presses the trigger the scene waits for; with a name, only when the section or its button is called that, in any case.
 bool trigger(const std::string& named = {});
 void close();                // Gives everyone back to the game and puts every change back.
-// Any thread: runs an action on the game's next frame, outside any scene, and leaves it as it is.
-void runNow(const std::string& action, std::uintptr_t actor, const std::string& value, const std::string& extra = {});
+// Any thread: runs an action on the game's next frame, outside any scene, and leaves it as it is. False when it would
+// undress someone who may never be (a child); on someone not known to be grown yet it waits till they are.
+bool runNow(const std::string& action, std::uintptr_t actor, const std::string& value, const std::string& extra = {});
+// The full-gear toggle: everything the cast wear and carry out of the picture, or back - outfit, underwear, weapons and
+// gear, and what is in no group of its own; never the body (actions::hideGear). For everyone cast now or later in the
+// scene, or for one of them. It is the scene's: when that stops, ends or is replaced, the world goes away, or a character
+// leaves it, each part is back as the game last asked for it. False with no scene or one that has ended, or for someone
+// not in it. Any thread; taken up in the next frame.
+bool hideGear(bool hidden);
+bool hideGear(std::uintptr_t actor, bool hidden);
+bool gearHidden(std::uintptr_t actor);
 
 struct Status {
     bool open = false, playing = false, finished = false;
@@ -73,6 +89,8 @@ struct Status {
     std::vector<bool> shown; // per role: drawn with the scene's pose
     std::vector<float> lockGaps;  // per lock of the pack: metres between its parts' surfaces now; negative inside, NaN when it is not holding
     PlayFlags flags;              // how it was asked to play
+    int cast = 0, gearHidden = 0; // roles with someone in them (nobody left out of the scene), and how many of those the full-gear toggle has
+    double rate = 1.;             // the speed a mod has set (setRate)
 };
 Status status();
 
@@ -88,8 +106,38 @@ struct CameraView {
     float frame = 0.f;
     int shot = -1;
     std::string name;
+    float fieldOfView = 0.f;  // the lens it is to be filmed through, vertical degrees; 0: the game's own
 };
+// Whether the game's lens can be set to a view's `fieldOfView` (camera::lensSettable and the player's setting, told here
+// each frame): an MMD camera then stands where MMD has it and films through its own lens, shot by shot. Off, as made,
+// it films through the game's lens from nearer or farther. Any thread.
+void filmThroughOwnLens(bool possible);
 bool cameraView(float gameFieldOfView, CameraView& view);
+// The player's correction of MMD cameras (Settings and the Play window, which tell it here each frame; nothing of it
+// is ever kept in a pack). Off, as made, cameraView films exactly as it always has. On:
+// - `automatic` lays the camera over the body anew: by the floor each dance really has (core/mmd.h, mmdGroundOf)
+//   instead of one floor for every dance, and with the chest landmark put where the dancer's own chest is on their
+//   body (mmdBodyMarks). That is a change to how shots are carried, so it can move a view more than up or down.
+// - `offset` is the player's own, metres up (+) or down, on top of that or without it: by height alone too. The eye
+//   and what it looks at go up or down together, with no turn, no change of lens and nothing sideways, before the
+//   eye is kept clear of heads and of the ground - so where it was already being backed away from a head, or stopped
+//   at the ground, it still is.
+// Any thread; taken up from the next view.
+struct CameraCorrection {
+    bool on = false, automatic = true;
+    float offset = 0.f;  // metres, kept within 0.6 either way
+};
+void correctCamera(const CameraCorrection& correction);
+// What the automatic correction found for the MMD camera block the timeline is on (or else the pack's first): how far the
+// view rises (+) for the filmed role's dance's own floor, metres, at their character's size. False with no scene or no
+// MMD camera in it, or while the correction or its automatic part is off.
+struct CameraAuto {
+    bool known = false;
+    float floor = 0.f;
+    bool nobody = false;     // the camera's role has nobody in it who can be filmed
+    bool measuring = false;  // not known yet: whoever is cast there is still being measured
+};
+bool cameraAuto(CameraAuto& found);
 
 // Placed camera shots (core/pack.h, Shot) of the pack playing. The one the timeline is on now, cues aside, or -1.
 int shotNow();
@@ -113,6 +161,47 @@ bool rigView(const RigPoint& eye, const RigPoint& target, CameraView& view);
 bool shotFromView(const std::array<float, 3>& eye, const std::array<float, 3>& forward, Shot& shot);
 // Tells listeners of something that happened to the scene's camera (an event and its detail; sdk/include/faps.h).
 void note(std::uint32_t event, std::uint32_t detail);
+
+// The head a first-person view rides (core/pov.h): role `role`'s head joint and its turn from rest, in the game's world,
+// as the game last drew them - whatever moves the character (an FBX or glTF clip, an MMD dance, a Skyrim scene), with
+// the scene's blends, its holds, the simulated skeleton or none, the game's own late touches and the size the character
+// is drawn at all in it, since it is read off the drawn bone: the newest recording of it, which is of the frame last
+// drawn. The scene's own pose of them stands in - the Fit's head, put in the world as the scene places them - where
+// the drawn head is not to be had: not recorded yet (the first ask comes a frame before the first recording), no
+// longer being recorded (the game has stopped drawing them), come back but not yet steadily, or read far from where
+// the scene has that head. The eye point is a fixed offset from the joint, measured once for a rig: the middle between
+// its two eyeball joints at rest, or on a rig without them the Fit's head ball. Never kept out of anyone's fade zone:
+// an eye belongs in its head. False when the role has nobody to look through (no such role, nobody cast, not posed
+// yet, a child) or the scene is not placed.
+struct PovHead {
+    pov::Head head;
+    std::uintptr_t actor = 0;  // whose head it is
+    bool drawn = false;        // read off the drawn bone; false: from the scene's own pose of them
+    // Goes up each time the scene's clock is put elsewhere at once - a scrub, a stage going round or moved on from, the
+    // pack starting again - so a view riding the head takes the jump as a cut (pov::cut), not as a turn of the head.
+    unsigned cuts = 0;
+    // This head is of the clock as the last of those left it. A scrub is asked between two frames and the head moves
+    // a frame or two after, once posed and drawn: until then the head served is still the one from before the cut.
+    bool settled = true;
+};
+bool povHead(int role, PovHead& out);
+// The roles of the scene playing, for choosing whose eyes: each one's name, whether a character is cast in it who can
+// be looked through (never a child), and whether that is the player. Empty with no scene.
+struct RoleInfo {
+    std::string name;
+    bool cast = false, player = false;
+};
+std::vector<RoleInfo> roles();
+// Whether the game is kept from hiding characters the camera comes close to (camera::keepingClose, told here each
+// frame, as the stage never asks the camera itself). While it is, placed shots and rigs need only keep out of a
+// head (0.3 m from its joint), not out of the 0.8 m zone the game hides characters in (1.05 m from the head filmed,
+// 0.9 m from the others); otherwise they keep exactly those distances. MMD cameras keep them always: they were made for
+// other dancers, and nobody placed them that near. Any thread.
+void keepCloseCharacters(bool kept);
+// How far a placed shot or a rig keeps from the head it films and from other heads now, metres (the Camera keep-away setting
+// aside, which can only widen them).
+float nearestToSubject();
+float nearestToOthers();
 
 // The simulated skeleton's settings (core/sim.h): what they are, and changing them - at once, for the scene playing -
 // and, with `save`, in FAPS\Settings.ini (game/config.h).
@@ -143,8 +232,12 @@ std::uint32_t holdFromOutside(int heldRole, const std::string& heldSpot, std::ui
 // The scene's speed from now on, on top of everything else (0.1 to 4; 1 as authored). False with no scene.
 bool setRate(double rate);
 // Whether F.A.P.S would cast this character: 1 yes, 0 never (a child by id or by legs, not a person, the player,
-// gone), -1 not known yet (not drawn and measured: they're watched till they are). Cached; cheap; any thread.
+// gone), -1 not known yet (nobody the game's own files know, and not drawn yet: they're watched till they are and
+// measured then). Cached; cheap; any thread.
 int castable(std::uintptr_t actor);
+// The same asked in passing, with nobody waiting for the answer: whoever cannot be known by their id is looked at as soon
+// as the game draws them. Nothing for anyone known by it, or whose answer is there already.
+void getToKnow(std::uintptr_t actor);
 // Game thread: a character cast in a walk-along scene stepped to `place` (horizontal; the height is the game's),
 // facing `yaw`, at most 0.6 m from where the game has them, once a frame. False when refused.
 bool stepCharacter(std::uintptr_t actor, const Vec3& place, float yaw);
@@ -193,6 +286,9 @@ std::vector<HoldInfo> holds();
 // The scene's sections, and moving to one by its name (or button's wording).
 std::vector<std::string> sections();
 bool goToSection(const std::string& name);
+// The same by its place among them, for the player: names need not differ. Everyone goes over to it with the blend a
+// stage moved on to has. False when there is none.
+bool goTo(std::size_t section);
 // A role's simulated body now.
 struct BodyInfo {
     bool simulated = false, leads = false, held = false;
@@ -206,6 +302,27 @@ std::vector<std::pair<std::uint32_t, std::uint32_t>> takeEvents();
 std::vector<std::pair<std::uint32_t, std::uint32_t>> takeEndedEvents();
 
 void setPartnerContacts(bool on);
+// The player's own Loop, for the scene they play from F.A.P.S's own windows (PlayFlags::byPlayer; never one walking
+// along): at its end the pack goes round to its start with nobody given back to the game between, whatever its own
+// ending is, and every seam - the pack's, and those of its looping stages - is carried over: what the end of a lap
+// leaves a body apart from its start is worked off as it moves on, holds, faces and carried things that lie over the
+// seam stay on, and simulated bodies go on as they were. Sounds and cameras go round as they do for a pack that loops
+// by itself. Play-time only: neither the pack nor its files know of it. Taken up in the next frame, so off in the middle
+// of a scene, that scene ends at its end as the pack has it. Any thread.
+void setLooping(bool on);
+// The player's own pace and their stages moving on by themselves (Timeline::setPace, setMovesOn), for the scenes they
+// play themselves, as the Loop above: 1, and 0 and 0, as made. Never in a pack. Any thread; from the next frame on.
+void setPace(float pace);
+void setMovesOn(int laps, float seconds);
+// Exact alignment: everyone stands and moves as the animation has them, and nothing done for the sake of touch bends
+// them. While it is on, the pack's holds let go (and with them the simulated skeletons and what they drag along), hands
+// neither reach for partners nor keep their contacts, nobody is drawn towards a partner, and arms and thighs are not
+// kept clear of the body. An override: the settings of all those are left as the player has them, and count again once
+// it is off. Left on: one shared scale, marks, SexLab's own offsets, the feet meeting the floor (the player's own
+// setting), and holds added while the scene plays or by a character outside it. Turned on or off in the middle of a
+// scene, everyone goes over to the other pose over half a second. Any thread; taken up in the next frame.
+void setExactAlignment(bool on);
+bool exactAlignment();
 // Settings > Advanced > Animation: how each kind of animation plays (core/tuning.h), from Settings.ini over FAPS.ini.
 // A change shows at once and is saved when `save`; a scene playing takes it on then, as if its pack were edited.
 void loadTuning();

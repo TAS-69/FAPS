@@ -4,6 +4,7 @@
 
 #include "compat.h"
 
+#include "../core/lang.h"
 #include "../overlay/core/log.h"
 
 #include <atomic>
@@ -58,24 +59,25 @@ std::vector<std::string> describe() {
     {
         const auto f = plugin(L"BodyPhysics.asi");
         if (f.loaded && exported(f.module, "TwoReasonsEditorPoseAppliedV1"))
-            lines.push_back("Two Reasons body physics: loaded - it springs from the pose FAPS gives each character, holds and all.");
+            lines.push_back(TR_MARK("Two Reasons body physics: loaded - it springs from the pose FAPS gives each character, holds and all."));
         else if (f.loaded)
-            lines.push_back("Body physics (BodyPhysics.asi): loaded, but not a Two Reasons version FAPS knows; FAPS still never writes its bones.");
+            lines.push_back(TR_MARK("Body physics (BodyPhysics.asi): loaded, but not a Two Reasons version FAPS knows; FAPS still never writes its bones."));
         else if (f.present)
-            lines.push_back("Two Reasons body physics: in the game's folder but not loaded - enable it in your mod manager and restart.");
+            lines.push_back(TR_MARK("Two Reasons body physics: in the game's folder but not loaded - enable it in your mod manager and restart."));
         else
-            lines.push_back("Two Reasons body physics: not installed (optional).");
+            lines.push_back(TR_MARK("Two Reasons body physics: not installed (optional)."));
     }
+    // Translators: these stand in "{mod}: loaded - {what}."
     const struct { const wchar_t* file; const char* name; const char* with; } others[]{
-        {L"HexAppeal.asi", "Hex Appeal", "its outfit and body actions are offered in pack timelines"},
-        {L"WitchingHour.asi", "Witching Hour", "its summoned witches can be cast in any role"},
-        {L"InstantSurgery.asi", "Instant Surgery", "bodies it reshapes are measured as they are drawn"},
-        {L"Kliffhanger.asi", "Kliffhanger", "works alongside"},
+        {L"HexAppeal.asi", "Hex Appeal", TR_MARK("its outfit and body actions are offered in pack timelines")},
+        {L"WitchingHour.asi", "Witching Hour", TR_MARK("its summoned witches can be cast in any role")},
+        {L"InstantSurgery.asi", "Instant Surgery", TR_MARK("bodies it reshapes are measured as they are drawn")},
+        {L"Kliffhanger.asi", "Kliffhanger", TR_MARK("works alongside")},
     };
     for (const auto& o : others) {
         const auto f = plugin(o.file);
         if (!f.present) continue;
-        lines.push_back(std::string(o.name) + (f.loaded ? ": loaded - " + std::string(o.with) + "." : ": in the game's folder but not loaded."));
+        lines.push_back(f.loaded ? TR_SAY("{mod}: loaded - {what}.", {"mod", o.name}, lang::inner("what", o.with)) : TR_SAY("{mod}: in the game's folder but not loaded.", {"mod", o.name}));
     }
     if (!logged.exchange(true))
         for (const auto& line : lines) LOG("[compat] %s", line.c_str());

@@ -20,7 +20,7 @@ from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-SHOTS = [ROOT / "docs" / "screens-1.0.0", ROOT / "docs" / "stress-test-0.6.0"]
+SHOTS = [ROOT / "docs" / "screens-1.0.6", ROOT / "docs" / "screens-1.0.0", ROOT / "docs" / "stress-test-0.6.0"]
 OUT = ROOT / "docs" / "showcase"
 LETTERING = ROOT / "ui" / "art" / "lettering.png"
 FONTS = [Path.home() / "AppData/Local/Microsoft/Windows/Fonts/Marcellus-Regular.ttf", Path("C:/Windows/Fonts/Marcellus-Regular.ttf")]
@@ -36,23 +36,23 @@ CREAM, LAVENDER, CORAL, CORAL_TOP, ROSE, GOLD = "#fff1e8", "#d8bce0", "#f75c7c",
 # name, title, where in FAPS, three tags, screenshot, crop (left, top, right, bottom) or None for all of it.
 CARDS = [
     ("01-pose-animate-stage", "Pose, Animate, Stage Scenes", "NUMPAD ENTER  /  F.A.P.S",
-     ["IMPORT FBX, GLB OR GLTF", "ANY COMMON SKELETON", "PLAY IT ON ANYONE"], "02-menu-and-play.png", (0, 0, 1920, 1080)),
+     ["IMPORT FBX, GLB OR GLTF", "ANY COMMON SKELETON", "PLAY IT ON ANYONE"], "01-menu-and-play.png", (0, 0, 2560, 1440)),
     ("02-cast-anyone", "Cast Anyone Nearby", "PLAY  /  HOLDER  /  HELD",
-     ["THE PLAYER INCLUDED", "ANYONE WITHIN 25 M", "ONE CHARACTER PER ROLE"], "04-cast-list.png", (630, 20, 2230, 920)),
+     ["THE PLAYER INCLUDED", "ANYONE WITHIN 60 M", "ONE CHARACTER PER ROLE"], "04-cast-list.png", (630, 20, 2230, 920)),
     ("03-outfits", "Outfits, Part By Part", "PLAY  /  OUTFIT",
      ["HIDE ANY PART", "OUTFIT, UNDERWEAR, WEAPONS", "ALL BACK WHEN IT ENDS"], "06-outfit-panel.png", (520, 360, 2440, 1440)),
     ("04-body-fitting", "Every Body Fits", "PLAY  /  BODY",
      ["CHEST TO CALVES", "REMEMBERED PER CHARACTER", "SHAPING MODS MEASURED"], "32-body-panel-calves.png", (560, 300, 2160, 1200)),
     ("05-studio", "The Studio", "NUMPAD -  /  STUDIO",
-     ["A LANE FOR EVERY ROLE", "DRAG, TRIM AND SCRUB", "SAVES ITSELF, WITH UNDO"], "31-studio-hold-tour-061.png", (0, 360, 1920, 1440)),
+     ["A LANE FOR EVERY ROLE", "DRAG, TRIM AND SCRUB", "SAVES ITSELF, WITH UNDO"], "05-studio.png", (0, 360, 1920, 1440)),
     ("06-holds", "Holds That Actually Hold", "STUDIO  /  + LOCK",
      ["32 SPOTS ON EVERY BODY", "JOINT LIMITS AND GRAVITY", "WITHIN A MILLIMETRE"], "27-hold-lift-3s-close.png", (0, 110, 1300, 841)),
     ("07-fade-while-playing", "Out Of The Way", "SETTINGS  /  WINDOWS FADE",
      ["ONLY PLAY AND PAUSE STAY", "MOVE THE MOUSE TO BRING BACK", "FADE FROM 5 TO 100%"], "35-final-faded-while-playing.png", (0, 0, 2560, 1440)),
     ("08-free-camera", "Free Camera", "WHILE A SCENE PLAYS",
      ["MOUSE LOOKS, WASD MOVES", "SPACE AND CTRL RISE AND SINK", "SHIFT FASTER, ALT SLOWER"], "08-tour-free-camera.png", (440, 0, 3000, 1440)),
-    ("09-every-setting", "Every Setting, In Game", "SETTINGS  /  ADVANCED",
-     ["A SWITCH OR SLIDER FOR EACH", "RESET BY GROUP", "KEPT THROUGH UPDATES"], "34-settings-advanced-061.png", (880, 0, 2800, 1080)),
+    ("09-every-setting", "Every Setting, In Game", "SETTINGS",
+     ["A SWITCH OR SLIDER FOR EACH", "RESET BY GROUP", "KEPT THROUGH UPDATES"], "09-settings.png", (630, 20, 3154, 1440)),
     ("10-other-mods", "Plays Nicely With Others", "SETTINGS  /  ADVANCED  /  OTHER MODS",
      ["TWO REASONS BODY PHYSICS", "HEX APPEAL AND INSTANT SURGERY", "WITCHING HOUR WITCHES"], "13-settings-other-mods.png", (0, 0, 1920, 1080)),
     ("11-sdk", "For Mod Authors", "SDK 2  /  FAPS.H",
